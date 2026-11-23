@@ -39,13 +39,96 @@ public class ReportExportService {
             writePivot(pivot,workspace.dashboard(section,auth,filter.application(),filter.appTag(),filter.riskRating(),filter.compliance(),filter.environment()));
             row(commentsSheet,0,"IP Address","Application","AppTag","Finding UID","Comment","Actor User ID","Created At");
             long commentRows=writeComments(section,actor,commentsSheet,filter);
-            row(data,0,"UID","Type","Port","Compliance Status","Risk Rating","Risk Score","Severity","Results","Targets","IP Address","Tu_AppName","AppTag","Environment","OwnedBy","Application ID","HeadCount Email","CM4","CM5","CM6","Plan Application Owner 1","Plan Application Owner 2","Lifecycle","Remediation Action","Remediation Date","Source Row","Import Batch","Observed At");
+            if ("INTERNAL_VA_BRINQA".equals(section)) {
+                row(data, 0, "Display name", "Type", "Risk Score", "Risk Rating", "Compliance Status", "Date Created (UTC)",
+                        "Targets", "IP Address", "Results", "UID", "Asset", "Environment", "Tu_AppName",
+                        "AppTags/Findings", "OwnedBy", "Email", "CM4", "CM5", "CM6", "First found (UTC)",
+                        "Last found (UTC)", "Reintroduced date", "Public Facing Application", "Application ID",
+                        "Plan Application Owner 1", "Plan Application Owner 2");
+            } else if ("APPSEC_FINDINGS_PT".equals(section)) {
+                row(data, 0, "Finding ID", "Record Id", "Primary Owner", "Email", "Title", "Severity",
+                        "Detailed Finding Description", "CM4", "CM5", "CM6");
+            } else {
+                row(data, 0, "Display name", "Type", "Risk Score", "Risk Rating", "Compliance Status", "Date Created (UTC)",
+                        "Targets", "IP Address", "Results", "UID", "Environment", "Tu_AppName",
+                        "AppTags", "OwnedBy", "Email", "CM4", "CM5", "CM6", "First found (UTC)",
+                        "Last found (UTC)", "Reintroduced date", "Public Facing Application", "Application ID",
+                        "Plan Application Owner 1", "Plan Application Owner 2");
+            }
             for(int page=0;;page++) {
                 PageResponse<FindingRowDto> result=workspace.data(section,auth,page,CHUNK,"sourceRowNumber","asc",
-                        filter.ipAddress(),filter.application(),filter.appTag(),filter.riskRating(),filter.compliance(),filter.environment(),filter.query());
+                        filter.ipAddress(),filter.application(),filter.appTag(),filter.riskRating(),null,filter.compliance(),filter.environment(),filter.query());
                 for(FindingRowDto finding:result.content()) {
                     int r=(int)rows+1;
-                    row(data,r,finding.sourceUid(),finding.type(),finding.port(),finding.complianceStatus(),finding.riskRating(),finding.riskScore(),finding.severity(),finding.results(),finding.targets(),finding.ipAddress(),finding.applicationName(),finding.appTag(),finding.environment(),finding.ownedBy(),finding.applicationId(),finding.headcountEmail(),finding.cm4(),finding.cm5(),finding.cm6(),finding.planApplicationOwner1(),finding.planApplicationOwner2(),finding.lifecycleState(),finding.remediationAction(),finding.remediationDate(),finding.sourceRowNumber(),finding.importBatchId(),finding.observedAt());
+                    Map<String, String> src = finding.sourceValues() == null ? Map.of() : finding.sourceValues();
+                    if ("INTERNAL_VA_BRINQA".equals(section)) {
+                        row(data, r,
+                                src.getOrDefault("Display name", finding.displayName()),
+                                src.getOrDefault("Type", finding.type()),
+                                src.getOrDefault("Risk Score", finding.riskScore()),
+                                src.getOrDefault("Risk Rating", finding.riskRating()),
+                                src.getOrDefault("Compliance Status", finding.complianceStatus()),
+                                src.get("Date Created (UTC)"),
+                                src.getOrDefault("Targets", finding.targets()),
+                                fallback(finding.ipAddress(), "Unidentified"),
+                                src.getOrDefault("Results", finding.results()),
+                                src.getOrDefault("UID", finding.sourceUid()),
+                                fallback(finding.asset(), "Unidentified"),
+                                fallback(finding.environment(), "Unidentified"),
+                                fallback(finding.applicationName(), "Unidentified"),
+                                fallback(finding.appTag(), "Others"),
+                                fallback(finding.ownedBy(), "Unidentified"),
+                                fallback(finding.headcountEmail(), "Unidentified"),
+                                fallback(finding.cm4(), "Unidentified"),
+                                fallback(finding.cm5(), "Unidentified"),
+                                fallback(finding.cm6(), "Unidentified"),
+                                src.get("First found (UTC)"),
+                                src.get("Last found (UTC)"),
+                                src.get("Reintroduced date"),
+                                fallback(finding.publicFacingApplication(), "Unidentified"),
+                                fallback(finding.applicationId(), "Unidentified"),
+                                fallback(finding.planApplicationOwner1(), "Unidentified"),
+                                fallback(finding.planApplicationOwner2(), "Unidentified"));
+                    } else if ("APPSEC_FINDINGS_PT".equals(section)) {
+                        row(data, r,
+                                src.getOrDefault("Finding ID", finding.sourceUid()),
+                                src.get("Record Id"),
+                                src.getOrDefault("Primary Owner", finding.ownedBy()),
+                                fallback(finding.headcountEmail(), "Unidentified"),
+                                src.getOrDefault("Title", finding.displayName()),
+                                src.getOrDefault("Severity", finding.severity()),
+                                src.get("Detailed Finding Description"),
+                                fallback(finding.cm4(), "Unidentified"),
+                                fallback(finding.cm5(), "Unidentified"),
+                                fallback(finding.cm6(), "Unidentified"));
+                    } else {
+                        row(data, r,
+                                src.getOrDefault("Display name", finding.displayName()),
+                                src.getOrDefault("Type", finding.type()),
+                                src.getOrDefault("Risk Score", finding.riskScore()),
+                                src.getOrDefault("Risk Rating", finding.riskRating()),
+                                src.getOrDefault("Compliance Status", finding.complianceStatus()),
+                                src.get("Date Created (UTC)"),
+                                src.getOrDefault("Targets", finding.targets()),
+                                fallback(finding.ipAddress(), "Unidentified"),
+                                src.getOrDefault("Results", finding.results()),
+                                src.getOrDefault("UID", finding.sourceUid()),
+                                fallback(finding.environment(), "Unidentified"),
+                                fallback(finding.applicationName(), "Unidentified"),
+                                fallback(finding.appTag(), "Others"),
+                                fallback(finding.ownedBy(), "Unidentified"),
+                                fallback(finding.headcountEmail(), "Unidentified"),
+                                fallback(finding.cm4(), "Unidentified"),
+                                fallback(finding.cm5(), "Unidentified"),
+                                fallback(finding.cm6(), "Unidentified"),
+                                src.get("First found (UTC)"),
+                                src.get("Last found (UTC)"),
+                                src.get("Reintroduced date"),
+                                fallback(finding.publicFacingApplication(), "Unidentified"),
+                                fallback(finding.applicationId(), "Unidentified"),
+                                fallback(finding.planApplicationOwner1(), "Unidentified"),
+                                fallback(finding.planApplicationOwner2(), "Unidentified"));
+                    }
                     rows++;
                 }
                 if(result.last()||result.content().isEmpty()) break;
@@ -83,6 +166,7 @@ public class ReportExportService {
     }
     private int map(Sheet sheet,int row,String title,Map<String,Long> values) { row(sheet,row++,title,"Count"); for(var entry:values.entrySet()) row(sheet,row++,entry.getKey(),entry.getValue()); return row+1; }
     private void row(Sheet sheet,int index,Object... values) { Row row=sheet.createRow(index); for(int c=0;c<values.length;c++) { Object value=values[c]; Cell cell=row.createCell(c); if(value==null) continue; if(value instanceof Number n) cell.setCellValue(n.doubleValue()); else cell.setCellValue(safe(String.valueOf(value))); } }
+    private static String fallback(String value, String defaultValue) { return value == null || value.isBlank() ? defaultValue : value; }
     private String blank(String value){return value==null||value.isBlank()?null:value.trim();}
     static String safe(String value) { int i=0; while(i<value.length()&&(value.charAt(i)==' '||value.charAt(i)=='\t'||value.charAt(i)=='\r'||value.charAt(i)=='\n')) i++; return i<value.length()&&"=+-@".indexOf(value.charAt(i))>=0?"'"+value:value; }
     public record Filters(String ipAddress,String application,String appTag,String riskRating,String compliance,String environment,String query) { }

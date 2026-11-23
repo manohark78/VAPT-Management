@@ -104,6 +104,7 @@ public class EnrichmentController {
         out.put("id", run.getId()); out.put("importBatchId", run.getImportBatch().getId());
         out.put("reportSectionId", run.getReportSectionId()); out.put("status", run.getStatus());
         out.put("mappingMethod", run.getMappingMethod()); out.put("jasVersionId", run.getJasVersionId());
+        out.put("networkVersionId", run.getNetworkVersionId()); out.put("gcpVersionId", run.getGcpVersionId());
         out.put("headcountVersionId", run.getHeadcountVersionId()); out.put("appInventoryVersionId", run.getAppInventoryVersionId());
         out.put("startedAt", run.getStartedAt()); out.put("completedAt", run.getCompletedAt());
         out.put("processedRows", run.getProcessedRows()); out.put("matchedRows", run.getMatchedRows());

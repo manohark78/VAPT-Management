@@ -47,10 +47,24 @@ public class ReportFileParser {
 
     private static final int HEADER_SCAN_LIMIT = 50;
     private static final int MAX_COLUMNS = 512;
-    private static final Map<String, String> GENERAL_FIELDS = Map.of(
-            "type", "Type", "port", "Port", "risk score", "Risk Score", "risk rating", "Risk Rating",
-            "compliance status", "Compliance Status", "severity", "Severity", "results", "Results",
-            "uid", "UID", "targets", "Targets", "display name", "Display Name");
+    private static final Map<String, String> GENERAL_FIELDS = Map.ofEntries(
+            Map.entry("display name", "Display Name"),
+            Map.entry("type", "Type"),
+            Map.entry("risk score", "Risk Score"),
+            Map.entry("risk rating", "Risk Rating"),
+            Map.entry("compliance status", "Compliance Status"),
+            Map.entry("date created (utc)", "Date Created (UTC)"),
+            Map.entry("date created", "Date Created (UTC)"),
+            Map.entry("first found (utc)", "First found (UTC)"),
+            Map.entry("first found", "First found (UTC)"),
+            Map.entry("last found (utc)", "Last found (UTC)"),
+            Map.entry("last found", "Last found (UTC)"),
+            Map.entry("reintroduced date", "Reintroduced date"),
+            Map.entry("uid", "UID"),
+            Map.entry("results", "Results"),
+            Map.entry("targets", "Targets"),
+            Map.entry("severity", "Severity")
+    );
     private static final Map<String, String> APPSEC_FIELDS = Map.of(
             "record id", "Record Id", "finding id", "Finding ID", "primary owner", "Primary Owner",
             "title", "Title", "severity", "Severity", "detailed finding description", "Detailed Finding Description");
@@ -272,11 +286,18 @@ public class ReportFileParser {
             String canonical = header.columns().get(i);
             if (canonical != null) fields.put(canonical, valueAt(values, i));
         }
-        String displayName = fields.get("Display Name");
-        if (displayName != null && !displayName.isBlank()
-                && header.identityName().equals("UID")) {
-            String[] words = displayName.trim().split("\\s+");
-            fields.put("AppTag", String.join(" ", Arrays.copyOf(words, Math.min(3, words.length))));
+        String displayName = fields.get("Display Name") != null ? fields.get("Display Name") : fields.get("Display name");
+        if (displayName != null && !displayName.isBlank()) {
+            fields.put("Display Name", displayName);
+            fields.put("Display name", displayName);
+            if (header.identityName().equals("UID")) {
+                String derived = AppTagDerivation.derive(displayName);
+                fields.put("AppTag", derived);
+                fields.put("AppTags", derived);
+                if (header.sectionId() == ReportSectionId.INTERNAL_VA_BRINQA) {
+                    fields.put("AppTags/Findings", derived);
+                }
+            }
         }
         consumer.accept(new ReportRecordPersistenceService.SourceRow(rowNumber, identity, fields));
     }
@@ -303,7 +324,7 @@ public class ReportFileParser {
             if (normalizeHeader(identityName).equals(key)) identityColumn = i;
         }
         if (identityColumn < 0) throw missingIdentityHeader(sectionId);
-        return new Header(columns, identityColumn, identityName, rowNumber);
+        return new Header(sectionId, columns, identityColumn, identityName, rowNumber);
     }
 
     private boolean containsIdentityHeader(ReportSectionId sectionId, List<String> values) {
@@ -340,7 +361,7 @@ public class ReportFileParser {
 
     private record SheetHeader(int sheetIndex, int headerRow, List<String> headers) { }
     private record StreamingSheetHeader(int sheetIndex, String sheetName, int headerRow, List<String> headers) { }
-    public record Header(List<String> columns, int identityColumn, String identityName, int rowNumber) { }
+    public record Header(ReportSectionId sectionId, List<String> columns, int identityColumn, String identityName, int rowNumber) { }
 
     private final class ScanHandler implements XSSFSheetXMLHandler.SheetContentsHandler {
         private final ReportSectionId sectionId;

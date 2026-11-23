@@ -17,7 +17,7 @@ import java.util.UUID;
 /** Locks dataset pointers in a stable order so all three active versions form one snapshot. */
 @Service
 public class CmdbVersionSnapshotService {
-    private static final List<String> DATASETS = List.of("APP_INVENTORY", "HEADCOUNT", "JAS");
+    private static final List<String> DATASETS = List.of("APP_INVENTORY", "HEADCOUNT", "JAS", "NETWORK", "GCP");
     private final CmdbDatasetRepository datasets;
     private final CmdbVersionRepository versions;
 
@@ -45,7 +45,7 @@ public class CmdbVersionSnapshotService {
             }
             ids.put(key, id);
         }
-        return new CmdbVersionSnapshot(ids.get("JAS"), ids.get("HEADCOUNT"),
-                ids.get("APP_INVENTORY"), List.copyOf(missing));
+        return new CmdbVersionSnapshot(ids.get("JAS"), ids.get("NETWORK"), ids.get("GCP"),
+                ids.get("HEADCOUNT"), ids.get("APP_INVENTORY"), List.copyOf(missing));
     }
 }

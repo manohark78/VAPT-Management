@@ -151,6 +151,7 @@ public class FindingReconciliationWorker {
                     .map(Finding::getId).collect(java.util.stream.Collectors.toSet());
             Set<UUID> priorActionIds = knownFindingIds.isEmpty() ? Set.of()
                     : remediationActions.findByFindingIdIn(knownFindingIds).stream()
+                        .filter(action -> !"REMEDIATION_DATE".equals(action.getActionType()))
                         .map(action -> action.getFinding().getId()).collect(java.util.stream.Collectors.toSet());
             List<FindingObservation> observationChunk = new ArrayList<>(sourceChunk.size());
             List<FindingEvent> eventChunk = new ArrayList<>(sourceChunk.size());
@@ -256,15 +257,26 @@ public class FindingReconciliationWorker {
             String rating = fields.get("Risk Rating");
             // No approved source date is defined for SLA calculations yet. Persist no fabricated due date.
             Instant dueAt = null;
+            String asset = string(enriched.get("asset"));
+            String publicFacing = string(jas.get("Public Facing Application"));
+            if (publicFacing == null) {
+                publicFacing = string(enriched.get("publicFacingApplication"));
+            }
+            String email = string(headcount.get("Associated's Email"));
+            if (email == null) email = string(headcount.get("Email"));
+            String ownedBy = string(jas.get("OwnedBy"));
+            if (ownedBy == null) ownedBy = fields.get("Primary Owner");
+
             return new SnapshotValues(source.getSourceValues(), rating, fields.get("Risk Score"),
                     fields.get("Compliance Status"), fields.get("Severity"), fields.get("Type"), fields.get("Port"),
                     fields.get("Results"), fields.get("Targets"), fields.get("Display Name"), fields.get("AppTag"),
                     string(jas.get("IP Address")), string(jas.get("Tu_AppName")), string(jas.get("Environment")),
-                    string(jas.get("OwnedBy")), string(jas.get("Application ID")), null, dueAt,
-                    string(headcount.get("Associated's Email")), string(headcount.get("CM4")), string(headcount.get("CM5")),
+                    ownedBy, string(jas.get("Application ID")), null, dueAt,
+                    email, string(headcount.get("CM4")), string(headcount.get("CM5")),
                     string(headcount.get("CM6")), string(inventory.get("Plan Application Owner 1")),
-                    string(inventory.get("Plan Application Owner 2")));
-        } catch (Exception e) { throw new IllegalStateException("Validated finding snapshot could not be mapped"); }
+                    string(inventory.get("Plan Application Owner 2")),
+                    asset, publicFacing);
+        } catch (Exception e) { throw new IllegalStateException("Validated finding snapshot could not be mapped", e); }
     }
 
     private String string(Object value) { return value == null ? null : value.toString(); }

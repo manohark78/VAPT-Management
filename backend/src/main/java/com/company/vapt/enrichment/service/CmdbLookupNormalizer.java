@@ -17,7 +17,7 @@ public class CmdbLookupNormalizer {
         if (value == null || value.isBlank()) return null;
         String trimmed = value.trim();
         return switch (field) {
-            case "FQDN", "Host" -> hostnameNormalizer.normalizeDnsName(trimmed);
+            case "FQDN", "Host", "Hostname", "HostShortLabel" -> HostnameMatcher.normalize(trimmed);
             case "IP Address" -> trimmed;
             default -> trimmed.toLowerCase(Locale.ROOT);
         };

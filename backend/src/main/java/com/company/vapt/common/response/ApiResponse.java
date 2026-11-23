@@ -30,6 +30,11 @@ public class ApiResponse<T> {
         return new ApiResponse<>(false, null, error, correlationId);
     }
 
+    /** Returns a failed operation envelope that can include its persisted outcome. */
+    public static <T> ApiResponse<T> failed(T data, ApiError error, String correlationId) {
+        return new ApiResponse<>(false, data, error, correlationId);
+    }
+
     public boolean isSuccess() {
         return success;
     }

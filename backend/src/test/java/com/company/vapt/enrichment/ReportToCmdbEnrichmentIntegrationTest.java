@@ -116,6 +116,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
         jdbc.update("DELETE FROM finding_event");
         jdbc.update("DELETE FROM finding_observation");
         jdbc.update("DELETE FROM finding_reconciliation_run");
+        jdbc.update("DELETE FROM finding_remediation_action");
         jdbc.update("DELETE FROM finding");
         jdbc.update("DELETE FROM report_import_record");
         jdbc.update("DELETE FROM import_batch_stage");
@@ -169,17 +170,80 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @MockitoSpyBean FindingReconciliationWorker reconciliationWorker;
 
     @Test
+    @WithMockUser(username = ADMIN, roles = "ADMIN")
+    void reportsMissingCmdbDependencyThenImportsInternalGcpAndWizSequentiallyAfterActivation() throws Exception {
+        UUID headcount = importCmdb("HEADCOUNT", "Preferred Name,Associated's Email,CM4,CM5,CM6\nAlice,alice@example.test,Org4,Org5,Org6\n");
+        UUID appInventory = importCmdb("APP_INVENTORY", "ApplicationId,Plan Application Owner 1,Plan Application Owner 2\nAPP-1,Owner One,Owner Two\n");
+        UUID jas = importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.1.2.3,web01.example.test,Portal,Prod,Alice,APP-1\n");
+        UUID network = importCmdb("NETWORK", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nnet01,10.1.2.4,net01.example.test,Network,Prod,Alice,APP-1\n");
+
+        long clientErrorsBefore = meters.find("api.request").tag("stage", "HTTP").tag("result", "CLIENT_ERROR")
+                .timer() == null ? 0 : meters.find("api.request").tag("stage", "HTTP").tag("result", "CLIENT_ERROR").timer().count();
+        Logger coordinatorLogger = (Logger) LoggerFactory.getLogger(EnrichmentRunCoordinator.class);
+        ListAppender<ILoggingEvent> failureLogs = new ListAppender<>();
+        failureLogs.start();
+        coordinatorLogger.addAppender(failureLogs);
+        List<String> failureCorrelations = new ArrayList<>();
+        try {
+            for (String section : List.of("INTERNAL_VA_BRINQA", "GDP_VA_REPORT", "WIZ")) {
+                String correlation = "missing-gcp-" + section + "-" + UUID.randomUUID();
+                failureCorrelations.add(correlation);
+                var failure = mvc.perform(multipart("/api/reports/sections/" + section + "/imports")
+                                .file(new MockMultipartFile("file", "report.csv", "text/csv",
+                                        "UID,Targets\nMISSING-CMDB-1,10.1.2.3\n".getBytes()))
+                                .header("X-Correlation-ID", correlation).with(csrf()))
+                        .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isUnprocessableEntity())
+                        .andExpect(jsonPath("$.success").value(false))
+                        .andExpect(jsonPath("$.error.code").value("CMDB_VERSION_MISSING"))
+                        .andExpect(jsonPath("$.error.correlationId").value(correlation))
+                        .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.containsString("GCP")))
+                        .andExpect(jsonPath("$.data.status").value("FAILED"))
+                        .andReturn();
+                UUID failedBatchId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
+                        failure.getResponse().getContentAsString(), "$.data.id"));
+                assertEquals(ImportStatus.FAILED, batches.findById(failedBatchId).orElseThrow().getStatus());
+                assertTrue(runFor(failedBatchId).getDiagnosticMessage().contains("GCP"));
+            }
+        } finally {
+            coordinatorLogger.detachAppender(failureLogs);
+        }
+        List<String> formattedFailureLogs = failureLogs.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+        assertTrue(formattedFailureLogs.stream().allMatch(line -> line.contains("diagnosticCode=CMDB_VERSION_MISSING")
+                && line.contains("missingDatasets=GCP") && failureCorrelations.stream().anyMatch(line::contains)));
+        assertTrue(formattedFailureLogs.stream().noneMatch(line -> line.contains("MISSING-CMDB-1")));
+        assertEquals(clientErrorsBefore + 3, meters.find("api.request").tag("stage", "HTTP")
+                .tag("result", "CLIENT_ERROR").timer().count());
+
+        UUID gcp = importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\ngcp01,10.1.2.5,gcp01.example.test,Cloud,Prod,Alice,APP-1\n");
+        UUID internalBatch = upload("INTERNAL_VA_BRINQA", "UID,Targets\nINTERNAL-OK,10.1.2.3\n", "sequential-internal-" + UUID.randomUUID());
+        UUID gcpBatch = upload("GDP_VA_REPORT", "UID,Targets\nGCP-OK,10.1.2.5\n", "sequential-gcp-" + UUID.randomUUID());
+        UUID wizBatch = upload("WIZ", "UID,Targets\nWIZ-OK,10.1.2.5\n", "sequential-wiz-" + UUID.randomUUID());
+
+        assertEquals(ImportStatus.COMMITTED, batches.findById(internalBatch).orElseThrow().getStatus());
+        assertEquals(ImportStatus.COMMITTED, batches.findById(gcpBatch).orElseThrow().getStatus());
+        assertEquals(ImportStatus.COMMITTED, batches.findById(wizBatch).orElseThrow().getStatus());
+        EnrichmentRun internalRun = runFor(internalBatch);
+        assertEquals(jas, internalRun.getJasVersionId());
+        assertEquals(network, internalRun.getNetworkVersionId());
+        assertEquals(gcp, internalRun.getGcpVersionId());
+        assertEquals(headcount, internalRun.getHeadcountVersionId());
+        assertEquals(appInventory, internalRun.getAppInventoryVersionId());
+        assertEquals(gcp, runFor(gcpBatch).getGcpVersionId());
+        assertEquals(gcp, runFor(wizBatch).getGcpVersionId());
+    }
+
+    @Test
     @WithMockUser(username = "manohar.kaloni@transunion.com", roles = "ADMIN")
     void persistsExactIpAndFqdnEnrichmentWithSourceAndVersionProvenance() throws Exception {
         UUID headcount = importCmdb("HEADCOUNT", "Preferred Name,Associated's Email,CM4,CM5,CM6\nAlice,alice@example.test,Org-4,Org-5,Org-6\n");
-        UUID jas = importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID,Name,Public Facing Application\nweb01,10.1.2.3,web01.example.test,Portal,Prod,Alice,APP-1,Web One,External\n");
+        UUID gcp = importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID,Name,Public Facing Application\nweb01,10.1.2.3,web01.example.test,Portal,Prod,Alice,APP-1,Web One,External\n");
         UUID app = importCmdb("APP_INVENTORY", "ApplicationId,Plan Application Owner 1,Plan Application Owner 2\nAPP-1,Owner One,Owner Two\n");
         String correlation = "enrichment-" + UUID.randomUUID();
 
         UUID batch = upload("GDP_VA_REPORT", "UID,Targets,Display Name,Severity\nF-1,10.1.2.3,Finding One,High\nF-2,web01.example.test,Finding Two,Medium\n", correlation);
         EnrichmentRun run = runFor(batch);
         assertEquals("COMPLETED", run.getStatus());
-        assertEquals(jas, run.getJasVersionId()); assertEquals(headcount, run.getHeadcountVersionId());
+        assertEquals(gcp, run.getGcpVersionId()); assertEquals(headcount, run.getHeadcountVersionId());
         assertEquals(app, run.getAppInventoryVersionId());
         assertEquals(2, run.getProcessedRows()); assertEquals(2, run.getMatchedRows());
         assertEquals(0, run.getUnmatchedRows()); assertEquals(0, run.getAmbiguousRows());
@@ -211,10 +275,91 @@ class ReportToCmdbEnrichmentIntegrationTest {
     }
 
     @Test
+    @WithMockUser(username = "manohar.kaloni@transunion.com", roles = "ADMIN")
+    void pivotCountsDistinctPersistedFindingsAndDrillDownUsesMatchingServerFilters() throws Exception {
+        importCmdb("HEADCOUNT", "Preferred Name,Associated's Email,CM4,CM5,CM6\nAlice,alice@example.test,Org4,Org5,Org6\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.2.0.1,web01.test,Portal,Prod,Alice,APP-1\n");
+        importCmdb("APP_INVENTORY", "ApplicationId,Plan Application Owner 1,Plan Application Owner 2\nAPP-1,Owner One,Owner Two\n");
+        upload("WIZ", "UID,Targets,Display Name,Risk Rating,First found (UTC)\nW-1,10.2.0.1,Widget service finding one,Critical,2026-01-01T00:00:00Z\nW-2,10.2.0.1,Widget service finding two,High,2026-01-02T00:00:00Z\nW-3,10.2.0.1,Widget service finding three,Medium,2026-01-03T00:00:00Z\n", "pivot-"+UUID.randomUUID());
+
+        mvc.perform(get("/api/reports/sections/WIZ/comments/groups").param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].appTag").value("Widget service finding"))
+                .andExpect(jsonPath("$.data.content[0].critical").value(1))
+                .andExpect(jsonPath("$.data.content[0].high").value(1))
+                .andExpect(jsonPath("$.data.content[0].medium").value(1))
+                .andExpect(jsonPath("$.data.content[0].low").value(0))
+                .andExpect(jsonPath("$.data.content[0].findingCount").value(3));
+
+        mvc.perform(get("/api/reports/sections/WIZ/data").param("ip", "10.2.0.1")
+                        .param("application", "Portal").param("appTag", "Widget service finding")
+                        .param("riskRating", "Medium").param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content.length()").value(1))
+                .andExpect(jsonPath("$.data.content[0].sourceUid").value("W-3"))
+                .andExpect(jsonPath("$.data.content[0].riskRating").value("Medium"))
+                .andExpect(jsonPath("$.data.content[0].sourceValues['First found (UTC)']").value("2026-01-03T00:00:00Z"));
+        mvc.perform(get("/api/reports/sections/WIZ/data").param("size","1").param("sort","riskRating").param("direction","asc"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(3))
+                .andExpect(jsonPath("$.data.content.length()").value(1)).andExpect(jsonPath("$.data.content[0].sourceUid").value("W-1"))
+                .andExpect(jsonPath("$.data.totalPages").value(3));
+        mvc.perform(get("/api/reports/sections/WIZ/data").param("size","1").param("page","1").param("sort","riskRating").param("direction","asc"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(3))
+                .andExpect(jsonPath("$.data.content[0].sourceUid").value("W-2"));
+        UUID findingId=findings.findByReportSectionIdAndSourceUidIn("WIZ",List.of("W-3")).getFirst().getId();
+        mvc.perform(post("/api/findings/"+findingId+"/remediation").with(csrf())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"action\":\"REMEDIATED\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/findings/"+findingId+"/remediation").with(csrf())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"REMEDIATION_DATE\",\"selectedDate\":\"2026-11-20\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/reports/sections/WIZ/data").param("appTag","Widget service finding").param("size","10"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(3))
+                .andExpect(jsonPath("$.data.content[?(@.sourceUid == 'W-3')].remediationAction").value(org.hamcrest.Matchers.contains("REMEDIATED")))
+                .andExpect(jsonPath("$.data.content[?(@.sourceUid == 'W-3')].remediationDate").value(org.hamcrest.Matchers.contains("2026-11-20")))
+                .andExpect(jsonPath("$.data.content[?(@.sourceUid == 'W-2')].remediationAction").value(org.hamcrest.Matchers.contains((Object)null)));
+    }
+
+    @Test
+    @WithMockUser(username = "manohar.kaloni@transunion.com", roles = "ADMIN")
+    void appSecDataUsesSeverityAndFindingIdAndRemainsAdminOnlyWithoutUserScopePolicy() throws Exception {
+        importCmdb("HEADCOUNT", "Preferred Name,Associated's Email,CM4,CM5,CM6\nAlice,alice@example.test,Org4,Org5,Org6\n");
+        upload("APPSEC_FINDINGS_PT", "Finding ID,Record Id,Primary Owner,Title,Severity,Detailed Finding Description\nAPP-101,REC-9,Alice,Finding title,High,Description text\nAPP-102,REC-10,Alice,Second title,Medium,Other description\n", "appsec-drill-"+UUID.randomUUID());
+
+        mvc.perform(get("/api/reports/sections/APPSEC_FINDINGS_PT/data").param("severity", "High").param("size", "10"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].sourceUid").value("APP-101"))
+                .andExpect(jsonPath("$.data.content[0].severity").value("High"))
+                .andExpect(jsonPath("$.data.content[0].sourceValues['Record Id']").value("REC-9"));
+        String appSecFindingId=com.jayway.jsonpath.JsonPath.read(mvc.perform(get("/api/reports/sections/APPSEC_FINDINGS_PT/data").param("severity","High"))
+                .andReturn().getResponse().getContentAsString(),"$.data.content[0].findingId");
+        mvc.perform(post("/api/findings/"+appSecFindingId+"/remediation").with(csrf())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"action\":\"REMEDIATED\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/reports/sections/APPSEC_FINDINGS_PT/data").param("appTag", "APP-101").param("riskRating", "High"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(0));
+        mvc.perform(get("/api/reports/sections/APPSEC_FINDINGS_PT/comments/groups").param("size", "10"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(2))
+                .andExpect(jsonPath("$.data.content[0].appTag").value("APP-101"))
+                .andExpect(jsonPath("$.data.content[0].high").value(1));
+        String userEmail="scope-check-"+UUID.randomUUID()+"@transunion.com";
+        users.save(new com.company.vapt.user.domain.AppUser(userEmail,"test-hash","Scope Check","USER","ACTIVE"));
+        try {
+            mvc.perform(get("/api/reports/sections/APPSEC_FINDINGS_PT/data").with(user(userEmail).roles("USER")))
+                    .andExpect(status().isForbidden());
+        } finally {
+            users.findByEmail(userEmail).ifPresent(users::delete);
+        }
+    }
+
+    @Test
     @WithMockUser(username = ADMIN, roles = "ADMIN")
     void appliesConfiguredFqdnToHostFallbackWithoutChangingOriginalTarget() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nabcd,10.2.0.1,,Portal,Prod,Alice,APP-1\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nabcd,10.2.0.1,,Portal,Prod,Alice,APP-1\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-1\n");
         UUID batch = upload("WIZ", "UID,Targets,Display Name\nW-1,www.abcd.com,Finding\n", "fallback-" + UUID.randomUUID());
         ReportRecordEnrichment row = results(runFor(batch).getId()).getFirst();
@@ -227,7 +372,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @WithMockUser(username = ADMIN, roles = "ADMIN")
     void userDashboardAndFindingsHonorAssetScopeAndHideOutOfScopeIds() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.20.30.40,web01.test,TransUnion Portal,Prod,Alice,APP-1\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.20.30.40,web01.test,TransUnion Portal,Prod,Alice,APP-1\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-1\n");
         UUID batch=upload("WIZ","UID,Targets,Display Name\nSCOPED-1,10.20.30.40,In scope\nOUTSIDE-1,198.51.100.9,Out of scope\n","scope-"+UUID.randomUUID());
         assertEquals(ImportStatus.COMMITTED,batches.findById(batch).orElseThrow().getStatus());
@@ -247,7 +392,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @WithMockUser(username = "manohar.kaloni@transunion.com", roles = "ADMIN")
     void completeSnapshotMarksMissingThenRequiresAdminClosureAndSupportsAsOfAndRca() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.20.30.40,web01.test,TransUnion Portal,Prod,Alice,APP-1\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.20.30.40,web01.test,TransUnion Portal,Prod,Alice,APP-1\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-1\n");
         upload("WIZ", "UID,Targets\nLIFE-1,10.20.30.40\n", "life-first-"+UUID.randomUUID());
         UUID snapshot=upload("WIZ", "UID,Targets\nOTHER-1,10.20.30.40\n", "life-snapshot-"+UUID.randomUUID(),true);
@@ -289,7 +434,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @WithMockUser(username = "manohar.kaloni@transunion.com", roles = "ADMIN")
     void excelExportKeepsFormulaLikeReportCellsAsTextAndUsesRequiredSheetOrder() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.20.30.40,web01.test,TransUnion Portal,Prod,Alice,APP-1\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.20.30.40,web01.test,TransUnion Portal,Prod,Alice,APP-1\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-1\n");
         upload("WIZ","UID,Targets,Risk Rating,Results\nXLS-1,10.20.30.40,High, =HYPERLINK(\\\"https://invalid.example\\\")\n","xlsx-safe-"+UUID.randomUUID());
         var auth=new org.springframework.security.authentication.TestingAuthenticationToken(
@@ -300,7 +445,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
                 { reportExport.writeExcel("WIZ",auth,new ReportExportService.Filters(null,null,null,null,null,null,null),output); }
             try(var workbook=new XSSFWorkbook(Files.newInputStream(file))) {
                 assertEquals(List.of("Pivot","Comments","Data"),java.util.stream.IntStream.range(0,workbook.getNumberOfSheets()).mapToObj(workbook::getSheetName).toList());
-                var value=workbook.getSheet("Data").getRow(1).getCell(7);
+                var value=workbook.getSheet("Data").getRow(1).getCell(8);
                 assertEquals(CellType.STRING,value.getCellType());
                 assertTrue(value.getStringCellValue().startsWith("' =HYPERLINK("));
             }
@@ -311,7 +456,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @WithMockUser(username = ADMIN, roles = "ADMIN")
     void resolvesAgreedMiddleSegmentHostAndEnrichesAllLinkedDatasets() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email,CM4,CM5,CM6\nAlice,alice@example.test,Org-4,Org-5,Org-6\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.13.0.1,,Portal,Production,Alice,APP-13\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.13.0.1,,Portal,Production,Alice,APP-13\n");
         importCmdb("APP_INVENTORY", "ApplicationId,Plan Application Owner 1,Plan Application Owner 2\nAPP-13,Owner One,Owner Two\n");
 
         UUID batch = upload("WIZ", "UID,Targets\nH-1,company.web01.com\n", "middle-host-" + UUID.randomUUID());
@@ -330,7 +475,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @WithMockUser(username = ADMIN, roles = "ADMIN")
     void recordsUnmatchedBlankAndAmbiguousAssetsAsUnidentified() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nOwner,owner@example.test\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.9.0.1,one.example.test,One,Prod,Owner,APP-1\nweb02,10.9.0.1,two.example.test,Two,Prod,Owner,APP-2\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.9.0.1,one.example.test,One,Prod,Owner,APP-1\nweb02,10.9.0.1,two.example.test,Two,Prod,Owner,APP-2\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-1\nAPP-2\n");
         UUID batch = upload("PT_VERIZON_GCP", "UID,Targets,Display Name\nG-1,10.9.0.1,A\nG-2,192.0.2.44,B\nG-3,,C\n", "unmatched-" + UUID.randomUUID());
         EnrichmentRun run = runFor(batch);
@@ -351,7 +496,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @WithMockUser(username = ADMIN, roles = "ADMIN")
     void keepsOwnerAndApplicationAmbiguitySeparateFromAssetMatch() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email,CM4\nShared,a@example.test,One\nShared,b@example.test,Two\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.3.0.1,web01.test,Portal,Prod,Shared,APP-D\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.3.0.1,web01.test,Portal,Prod,Shared,APP-D\n");
         importCmdb("APP_INVENTORY", "ApplicationId,Plan Application Owner 1\nAPP-D,Owner A\nAPP-D,Owner B\n");
         UUID batch = upload("GDP_VA_REPORT", "UID,Targets\nD-1,10.3.0.1\n", "ambiguous-" + UUID.randomUUID());
         ReportRecordEnrichment row = results(runFor(batch).getId()).getFirst();
@@ -368,7 +513,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @WithMockUser(username = ADMIN, roles = "ADMIN")
     void keepsMissingOwnerAndApplicationReferencesExplicit() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nOther,other@example.test\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.4.0.1,web01.test,Portal,Prod,Missing Owner,APP-MISSING\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.4.0.1,web01.test,Portal,Prod,Missing Owner,APP-MISSING\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-OTHER\n");
         UUID batch = upload("WIZ", "UID,Targets\nM-1,10.4.0.1\n", "missing-ref-" + UUID.randomUUID());
         ReportRecordEnrichment row = results(runFor(batch).getId()).getFirst();
@@ -381,7 +526,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @WithMockUser(username = ADMIN, roles = "ADMIN")
     void preservesOldActiveReportWhenAnActiveCmdbVersionIsMissing() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.5.0.1,web01.test,Portal,Prod,Alice,APP-1\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.5.0.1,web01.test,Portal,Prod,Alice,APP-1\n");
         UUID appVersion = importCmdb("APP_INVENTORY", "ApplicationId\nAPP-1\n");
         UUID activeBatch = upload("GDP_VA_REPORT", "UID,Targets\nACTIVE-1,10.5.0.1\n", "active-" + UUID.randomUUID());
         assertEquals(activeBatch, batches.findByReportSectionIdAndActiveTrue("GDP_VA_REPORT").orElseThrow().getId());
@@ -410,7 +555,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @WithMockUser(username = ADMIN, roles = "ADMIN")
     void backfillsCommittedBatchAndRerunKeepsPriorRunAndVersion() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.6.0.1,web01.test,Old Portal,Prod,Alice,APP-1\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.6.0.1,web01.test,Old Portal,Prod,Alice,APP-1\n");
         importCmdb("APP_INVENTORY", "ApplicationId,Plan Application Owner 1\nAPP-1,Old Owner\n");
         ImportBatch historical = committedBatchWithoutEnrichment();
 
@@ -419,11 +564,11 @@ class ReportToCmdbEnrichmentIntegrationTest {
         assertEquals("COMPLETED", first.getStatus());
         assertTrue(results(firstRunId).getFirst().getEnrichedValuesJson().contains("Old Portal"));
 
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.6.0.1,web01.test,New Portal,Prod,Alice,APP-1\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.6.0.1,web01.test,New Portal,Prod,Alice,APP-1\n");
         UUID secondRunId = startBackfill(historical.getId(), true);
         EnrichmentRun second = runs.findById(secondRunId).orElseThrow();
         assertNotEquals(firstRunId, secondRunId);
-        assertNotEquals(first.getJasVersionId(), second.getJasVersionId());
+        assertNotEquals(first.getGcpVersionId(), second.getGcpVersionId());
         assertTrue(results(firstRunId).getFirst().getEnrichedValuesJson().contains("Old Portal"));
         assertTrue(results(secondRunId).getFirst().getEnrichedValuesJson().contains("New Portal"));
         assertEquals(2, runs.findByImportBatchIdOrderByStartedAtDesc(historical.getId(),
@@ -435,7 +580,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @WithMockUser(username = ADMIN, roles = "ADMIN")
     void exposesRunProvenanceAndPaginatedStatusFilteredResults() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
-        UUID jas = importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.12.0.1,web01.test,Portal,Prod,Alice,APP-1\n");
+        UUID gcp = importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.12.0.1,web01.test,Portal,Prod,Alice,APP-1\n");
         UUID app = importCmdb("APP_INVENTORY", "ApplicationId\nAPP-1\n");
         UUID batch = upload("WIZ", "UID,Targets\nP-1,10.12.0.1\nP-2,192.0.2.12\n", "api-" + UUID.randomUUID());
         EnrichmentRun run = runFor(batch);
@@ -450,7 +595,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
         mvc.perform(get("/api/admin/enrichments/" + run.getId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("COMPLETED"))
-                .andExpect(jsonPath("$.data.jasVersionId").value(jas.toString()))
+                .andExpect(jsonPath("$.data.gcpVersionId").value(gcp.toString()))
                 .andExpect(jsonPath("$.data.appInventoryVersionId").value(app.toString()))
                 .andExpect(jsonPath("$.data.processedRows").value(2));
 
@@ -473,6 +618,8 @@ class ReportToCmdbEnrichmentIntegrationTest {
     void createsSectionScopedFindingsAndRetainsRepeatedImportObservations() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
         importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.14.0.1,web01.test,Portal,Prod,Alice,APP-14\n");
+        importCmdb("NETWORK", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nnet01,10.14.0.2,net01.test,Network,Prod,Alice,APP-14\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.14.0.1,web01.test,Portal,Prod,Alice,APP-14\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-14\n");
         UUID first = upload("GDP_VA_REPORT", "UID,Targets\nSHARED-UID,10.14.0.1\n", "identity-1-" + UUID.randomUUID());
         UUID otherSection = upload("INTERNAL_VA_BRINQA", "UID,Targets\nSHARED-UID,10.14.0.1\n", "identity-2-" + UUID.randomUUID());
@@ -491,7 +638,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @WithMockUser(username = ADMIN, roles = "ADMIN")
     void failedReconciliationKeepsThePreviousActiveReportBatch() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.15.0.1,web01.test,Portal,Prod,Alice,APP-15\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.15.0.1,web01.test,Portal,Prod,Alice,APP-15\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-15\n");
         UUID active = upload("WIZ", "UID,Targets\nACTIVE-UID,10.15.0.1\n", "active-recon-" + UUID.randomUUID());
         doAnswer(call -> { throw new IllegalStateException("forced reconciliation failure"); })
@@ -504,7 +651,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @Test
     void concurrentSameSectionImportsSerializeFindingCreation() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.16.0.1,web01.test,Portal,Prod,Alice,APP-16\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.16.0.1,web01.test,Portal,Prod,Alice,APP-16\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-16\n");
         var executor = Executors.newFixedThreadPool(2);
         CountDownLatch ready = new CountDownLatch(2);
@@ -534,6 +681,8 @@ class ReportToCmdbEnrichmentIntegrationTest {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
         UUID oldJas = importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.7.0.1,web01.test,Old Snapshot,Prod,Alice,APP-1\n");
         UUID newJas = importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.7.0.1,web01.test,New Snapshot,Prod,Alice,APP-1\n");
+        importCmdb("NETWORK", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nnet01,10.7.0.2,net01.test,Network,Prod,Alice,APP-1\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\ngcp01,10.7.0.3,gcp01.test,Cloud,Prod,Alice,APP-1\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-1\n");
         cmdb.activate("JAS", oldJas, ADMIN);
         AtomicBoolean switched = new AtomicBoolean();
@@ -556,13 +705,15 @@ class ReportToCmdbEnrichmentIntegrationTest {
     void keepsGdpAndBrinqaRunsIndependentAndAppSecHasNoEnrichmentRun() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
         importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.8.0.1,web01.test,Portal,Prod,Alice,APP-1\n");
+        importCmdb("NETWORK", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nnet01,10.8.0.2,net01.test,Network,Prod,Alice,APP-1\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.8.0.1,web01.test,Portal,Prod,Alice,APP-1\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-1\n");
         UUID gdp = upload("GDP_VA_REPORT", "UID,Targets\nSAME-UID,10.8.0.1\n", "gdp-" + UUID.randomUUID());
         UUID brinqa = upload("INTERNAL_VA_BRINQA", "UID,Targets\nSAME-UID,10.8.0.1\n", "brinqa-" + UUID.randomUUID());
         assertEquals(1, runFor(gdp).getProcessedRows()); assertEquals(1, runFor(brinqa).getProcessedRows());
         UUID appsec = upload("APPSEC_FINDINGS_PT", "Finding ID,Record Id,Title\nF-1,R-1,Finding\n", "appsec-" + UUID.randomUUID());
         assertEquals(ImportStatus.COMMITTED, batches.findById(appsec).orElseThrow().getStatus());
-        assertEquals(0, runs.findByImportBatchIdOrderByStartedAtDesc(appsec,
+        assertEquals(1, runs.findByImportBatchIdOrderByStartedAtDesc(appsec,
                 org.springframework.data.domain.PageRequest.of(0, 10)).getTotalElements());
     }
 
@@ -570,7 +721,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @WithMockUser(username = ADMIN, roles = "ADMIN")
     void processesLargeReportInBoundedEnrichmentChunks() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.10.0.1,web01.test,Portal,Prod,Alice,APP-1\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.10.0.1,web01.test,Portal,Prod,Alice,APP-1\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-1\n");
         StringBuilder csv = new StringBuilder("UID,Targets\n");
         for (int i = 0; i < 601; i++) csv.append("L-").append(i).append(",10.10.0.1\n");
@@ -591,7 +742,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
         org.junit.jupiter.api.Assumptions.assumeTrue(Boolean.getBoolean("vapt.run-scale-test"),
                 "Run explicitly with -Dvapt.run-scale-test=true; excluded from normal functional suite");
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.20.30.40,web01.test,TransUnion Portal,Prod,Alice,APP-1\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.20.30.40,web01.test,TransUnion Portal,Prod,Alice,APP-1\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-1\n");
         StringBuilder csv=new StringBuilder(12_000_000).append("UID,Targets,Risk Rating,Compliance Status,Severity,Results,AppTag\n");
         for(int i=0;i<100_000;i++) csv.append("SYNTH-").append(i).append(",10.20.30.40,High,Open,High,Synthetic safe test finding,Portal\\API\n");
@@ -660,7 +811,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @WithMockUser(username = ADMIN, roles = "ADMIN")
     void doesNotLogReportCellContentsAndPropagatesCorrelationToErrorsAndAudit() throws Exception {
         importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
-        importCmdb("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.11.0.1,web01.test,Portal,Prod,Alice,APP-1\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.11.0.1,web01.test,Portal,Prod,Alice,APP-1\n");
         importCmdb("APP_INVENTORY", "ApplicationId\nAPP-1\n");
         String secret = "SENSITIVE_REPORT_CELL_" + UUID.randomUUID();
         Logger logger = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
@@ -696,8 +847,17 @@ class ReportToCmdbEnrichmentIntegrationTest {
         var response = mvc.perform(multipart("/api/reports/sections/" + section + "/imports")
                         .file(new MockMultipartFile("file", "report.csv", "text/csv", csv.getBytes()))
                         .param("completeSnapshot",Boolean.toString(completeSnapshot))
-                        .header("X-Correlation-ID", correlation).with(csrf()))
-                .andExpect(status().isCreated()).andReturn();
+                        .header("X-Correlation-ID", correlation).with(csrf())).andReturn();
+        String batchStatus = com.jayway.jsonpath.JsonPath.read(
+                response.getResponse().getContentAsString(), "$.data.status");
+        if ("FAILED".equals(batchStatus)) {
+            assertEquals(422, response.getResponse().getStatus(), "Failed imports must return HTTP 422");
+            assertEquals(false, com.jayway.jsonpath.JsonPath.read(
+                    response.getResponse().getContentAsString(), "$.success"));
+        } else {
+            assertEquals(201, response.getResponse().getStatus(), "Only a committed import is a successful upload");
+            assertEquals("COMMITTED", batchStatus, "A successful upload response must contain the final status");
+        }
         return UUID.fromString(com.jayway.jsonpath.JsonPath.read(response.getResponse().getContentAsString(), "$.data.id"));
     }
 

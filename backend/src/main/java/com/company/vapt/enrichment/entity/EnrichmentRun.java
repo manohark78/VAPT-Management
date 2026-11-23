@@ -16,6 +16,8 @@ public class EnrichmentRun {
     @JoinColumn(name = "import_batch_id", nullable = false) private ImportBatch importBatch;
     @Column(name = "report_section_id", nullable = false, length = 50) private String reportSectionId;
     @Column(name = "jas_version_id") private UUID jasVersionId;
+    @Column(name = "network_version_id") private UUID networkVersionId;
+    @Column(name = "gcp_version_id") private UUID gcpVersionId;
     @Column(name = "headcount_version_id") private UUID headcountVersionId;
     @Column(name = "app_inventory_version_id") private UUID appInventoryVersionId;
     @Column(nullable = false, length = 24) private String status;
@@ -35,10 +37,17 @@ public class EnrichmentRun {
 
     public EnrichmentRun(UUID id, ImportBatch batch, UUID jasVersionId, UUID headcountVersionId,
                          UUID appInventoryVersionId, String actorUserId, String correlationId) {
+        this(id, batch, jasVersionId, null, null, headcountVersionId, appInventoryVersionId, actorUserId, correlationId);
+    }
+
+    public EnrichmentRun(UUID id, ImportBatch batch, UUID jasVersionId, UUID networkVersionId, UUID gcpVersionId,
+                         UUID headcountVersionId, UUID appInventoryVersionId, String actorUserId, String correlationId) {
         this.id = id;
         this.importBatch = batch;
         this.reportSectionId = batch.getReportSection().getId();
         this.jasVersionId = jasVersionId;
+        this.networkVersionId = networkVersionId;
+        this.gcpVersionId = gcpVersionId;
         this.headcountVersionId = headcountVersionId;
         this.appInventoryVersionId = appInventoryVersionId;
         this.actorUserId = actorUserId;
@@ -67,6 +76,8 @@ public class EnrichmentRun {
     public ImportBatch getImportBatch() { return importBatch; }
     public String getReportSectionId() { return reportSectionId; }
     public UUID getJasVersionId() { return jasVersionId; }
+    public UUID getNetworkVersionId() { return networkVersionId; }
+    public UUID getGcpVersionId() { return gcpVersionId; }
     public UUID getHeadcountVersionId() { return headcountVersionId; }
     public UUID getAppInventoryVersionId() { return appInventoryVersionId; }
     public String getStatus() { return status; }

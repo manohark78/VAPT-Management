@@ -130,6 +130,8 @@ class ImportControllerIntegrationTest {
     void ensureActiveCmdbVersionsForSuccessfulGeneralReportImports() {
         ensureDataset("HEADCOUNT", "Preferred Name,Associated's Email,CM4,CM5,CM6\nAlice,alice@example.test,Org4,Org5,Org6\n");
         ensureDataset("JAS", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID,Name,Public Facing Application\nweb01,10.20.30.40,web01.example.test,TransUnion Portal,Production,Alice,APP-1,Web 01,Yes\n");
+        ensureDataset("NETWORK", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID,Name,Public Facing Application\nnet01,10.20.30.41,net01.example.test,TransUnion Network,Production,Alice,APP-1,Net 01,Yes\n");
+        ensureDataset("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID,Name,Public Facing Application\ngcp01,10.20.30.42,gcp01.example.test,TransUnion GCP,Production,Alice,APP-1,GCP 01,Yes\n");
         ensureDataset("APP_INVENTORY", "ApplicationId,Plan Application Owner 1,Plan Application Owner 2\nAPP-1,Owner One,Owner Two\n");
     }
 
@@ -533,9 +535,11 @@ class ImportControllerIntegrationTest {
                 "hostname,severity\nserver1,HIGH\n".getBytes());
         mockMvc.perform(multipart("/api/reports/sections/INTERNAL_VA_BRINQA/imports")
                         .file(invalid).with(csrf()))
-                .andExpect(status().isCreated())
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.data.status").value("FAILED"))
                 .andExpect(jsonPath("$.data.active").value(false))
+                .andExpect(jsonPath("$.error.code").value("IDENTITY_HEADER_MISSING"))
                 .andExpect(jsonPath("$.data.errorMessage").value(containsString("UID column is required")));
         assertTrue(importBatchRepository.findByReportSectionIdAndActiveTrue("INTERNAL_VA_BRINQA").isEmpty());
         assertEquals(0, reportImportRecordRepository.count());
@@ -548,7 +552,8 @@ class ImportControllerIntegrationTest {
                 "Record Id,Title,Severity\nREC-1,Finding,HIGH\n".getBytes());
         var failed = mockMvc.perform(multipart("/api/reports/sections/APPSEC_FINDINGS_PT/imports")
                         .file(wrongIdentity).with(csrf()))
-                .andExpect(status().isCreated())
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.data.status").value("FAILED"))
                 .andReturn();
         UUID failedBatchId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
@@ -641,7 +646,8 @@ class ImportControllerIntegrationTest {
                 "UID,Severity\nVALID,HIGH,UNMAPPED\n".getBytes());
         var failed = mockMvc.perform(multipart("/api/reports/sections/GDP_VA_REPORT/imports")
                         .file(invalid).with(csrf()))
-                .andExpect(status().isCreated())
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.data.status").value("FAILED"))
                 .andReturn();
         UUID failedBatchId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(

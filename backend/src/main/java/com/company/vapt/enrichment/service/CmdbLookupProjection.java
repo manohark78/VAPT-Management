@@ -13,10 +13,8 @@ import java.util.Map;
 @Component
 public class CmdbLookupProjection {
     private static final int MAX_LOOKUP_VALUE_LENGTH = 4096;
-    private static final Map<String, List<String>> INDEXED_FIELDS = Map.of(
-            "JAS", List.of("IP Address", "FQDN", "Host", "OwnedBy", "Application ID"),
-            "HEADCOUNT", List.of("Preferred Name"),
-            "APP_INVENTORY", List.of("ApplicationId"));
+    private static final java.util.Set<String> INVENTORY_DATASETS = java.util.Set.of("JAS", "NETWORK", "GCP");
+
     private final ObjectMapper json = JsonMapper.builder().build();
     private final CmdbLookupNormalizer normalizer;
 
@@ -30,16 +28,64 @@ public class CmdbLookupProjection {
             Object fieldObject = payload.get("fields");
             if (!(fieldObject instanceof Map<?, ?> fields)) return List.of();
             List<CmdbRecordLookup> rows = new ArrayList<>();
-            for (String field : INDEXED_FIELDS.getOrDefault(datasetKey, List.of())) {
-                Object raw = fields.get(field);
-                String value = raw == null ? null : raw.toString();
-                String normalized = normalizer.normalize(field, value);
-                if (normalized != null && normalized.length() <= MAX_LOOKUP_VALUE_LENGTH) rows.add(new CmdbRecordLookup(record.getVersionId(), record.getId(),
-                        record.getSourceRowNumber(), field, normalizer.hash(normalized), normalized));
+
+            if (INVENTORY_DATASETS.contains(datasetKey)) {
+                // Host / Hostname
+                Object hostObj = fields.get("Host") != null ? fields.get("Host") : fields.get("Hostname");
+                if (hostObj == null && payload.get("source") instanceof Map<?, ?> source) {
+                    hostObj = source.get("Hostname") != null ? source.get("Hostname") : source.get("Host");
+                }
+                String host = hostObj == null ? null : hostObj.toString();
+                String normHost = normalizer.normalize("Host", host);
+                if (normHost != null && normHost.length() <= MAX_LOOKUP_VALUE_LENGTH) {
+                    rows.add(new CmdbRecordLookup(record.getVersionId(), record.getId(),
+                            record.getSourceRowNumber(), "Host", normalizer.hash(normHost), normHost));
+                    if (normHost.contains(".")) {
+                        String firstLabel = normHost.split("\\.", -1)[0];
+                        rows.add(new CmdbRecordLookup(record.getVersionId(), record.getId(),
+                                record.getSourceRowNumber(), "HostShortLabel", normalizer.hash(firstLabel), firstLabel));
+                    }
+                }
+
+                // FQDN
+                Object fqdnObj = fields.get("FQDN");
+                if (fqdnObj == null && payload.get("source") instanceof Map<?, ?> source) {
+                    fqdnObj = source.get("Network DNS Record") != null ? source.get("Network DNS Record") : source.get("FQDN");
+                }
+                String fqdn = fqdnObj == null ? null : fqdnObj.toString();
+                String normFqdn = normalizer.normalize("FQDN", fqdn);
+                if (normFqdn != null && normFqdn.length() <= MAX_LOOKUP_VALUE_LENGTH) {
+                    rows.add(new CmdbRecordLookup(record.getVersionId(), record.getId(),
+                            record.getSourceRowNumber(), "FQDN", normalizer.hash(normFqdn), normFqdn));
+                    if (normFqdn.contains(".")) {
+                        String firstLabel = normFqdn.split("\\.", -1)[0];
+                        rows.add(new CmdbRecordLookup(record.getVersionId(), record.getId(),
+                                record.getSourceRowNumber(), "HostShortLabel", normalizer.hash(firstLabel), firstLabel));
+                    }
+                }
+
+                addLookup(record, fields, "IP Address", "IP Address", rows);
+                addLookup(record, fields, "OwnedBy", "OwnedBy", rows);
+                addLookup(record, fields, "Application ID", "Application ID", rows);
+            } else if ("HEADCOUNT".equals(datasetKey)) {
+                addLookup(record, fields, "Preferred Name", "Preferred Name", rows);
+            } else if ("APP_INVENTORY".equals(datasetKey)) {
+                addLookup(record, fields, "ApplicationId", "ApplicationId", rows);
             }
+
             return rows;
         } catch (Exception e) {
             throw new IllegalStateException("Could not project a validated CMDB record", e);
+        }
+    }
+
+    private void addLookup(CmdbRecord record, Map<?, ?> fields, String fieldKey, String indexKey, List<CmdbRecordLookup> rows) {
+        Object raw = fields.get(fieldKey);
+        String value = raw == null ? null : raw.toString();
+        String normalized = normalizer.normalize(indexKey, value);
+        if (normalized != null && normalized.length() <= MAX_LOOKUP_VALUE_LENGTH) {
+            rows.add(new CmdbRecordLookup(record.getVersionId(), record.getId(),
+                    record.getSourceRowNumber(), indexKey, normalizer.hash(normalized), normalized));
         }
     }
 }

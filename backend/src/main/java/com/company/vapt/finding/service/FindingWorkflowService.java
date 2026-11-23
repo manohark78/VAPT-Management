@@ -80,7 +80,7 @@ public class FindingWorkflowService {
     @Transactional
     public FindingRemediationAction updateRemediation(UUID findingId,String action,LocalDate date,Authentication auth) {
         FindingWorkspaceService.UserContext actor=workspace.context(auth); Finding finding=authorizedFinding(findingId,actor);
-        Set<String> allowed=Set.of("FALSE_POSITIVE_RAISED","FALSE_POSITIVE_APPROVED","REMEDIATION_DATE","ALREADY_REMEDIATED");
+        Set<String> allowed=Set.of("FALSE_POSITIVE_RAISED","FALSE_POSITIVE_APPROVED","REMEDIATION_DATE","REMEDIATED");
         if(!allowed.contains(action)) throw new ValidationException("Unknown remediation action");
         if("FALSE_POSITIVE_APPROVED".equals(action)&&!actor.admin()) throw new org.springframework.security.access.AccessDeniedException("Administrator approval is required");
         if("REMEDIATION_DATE".equals(action)!=(date!=null)) throw new ValidationException("Choose a date only for the Remediation Date action");
@@ -145,7 +145,12 @@ public class FindingWorkflowService {
             // Return the same not-found response for unknown and out-of-scope IDs to avoid IDOR probing.
             if(!scopes.hasAccess(actor.userId(),latest.getIpAddress(),latest.getApplicationName()))
                 throw new ResourceNotFoundException("Finding",id.toString());
-        } else throw new ResourceNotFoundException("Finding",id.toString());
+        } else {
+            // AppSec has no approved USER scope mapping. Keep its identity-based workflow ADMIN-only.
+            if(!actor.admin()) throw new ResourceNotFoundException("Finding",id.toString());
+            observations.findFirstByFindingIdOrderByObservedAtDesc(id)
+                    .orElseThrow(()->new ResourceNotFoundException("Finding",id.toString()));
+        }
         return finding;
     }
     private void validateContext(String section,String ip,String application,String tag,FindingWorkspaceService.UserContext actor) {

@@ -21,7 +21,10 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [health, setHealth] = useState<string>('Checking...');
-  const [activeSection, setActiveSection] = useState<string>('REPORT_SECTIONS');
+  const [activeSection, setActiveSection] = useState<string>(() => {
+    const section = new URLSearchParams(window.location.search).get('section');
+    return ['GDP_VA_REPORT','INTERNAL_VA_BRINQA','WIZ','APPSEC_FINDINGS_PT','VERIZON_26_NETWORK_PT','PT_VERIZON_GCP'].includes(section || '') ? section! : 'REPORT_SECTIONS';
+  });
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   useEffect(() => {
@@ -69,12 +72,16 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
   }
 
   const reportSections = [
-    { id: 'GDP_VA_REPORT', name: 'GDP VA Report' },
-    { id: 'INTERNAL_VA_BRINQA', name: 'Internal VA Brinqa' },
-    { id: 'WIZ', name: 'Wiz' },
-    { id: 'VERIZON_26_NETWORK_PT', name: 'VERIZON 26 Network PT' },
-    { id: 'PT_VERIZON_GCP', name: 'PT Verizon GCP' },
-    { id: 'APPSEC_FINDINGS_PT', name: 'AppSec Findings PT' },
+    { id: 'GDP_VA_REPORT', name: 'GCP VA Findings' },
+    { id: 'INTERNAL_VA_BRINQA', name: 'Internal VA Findings' },
+    { id: 'WIZ', name: 'Wiz VA Findings' },
+    { id: 'APPSEC_FINDINGS_PT', name: 'AppSec PT Findings' },
+    { id: 'VERIZON_26_NETWORK_PT', name: 'Verizon Network PT Findings' },
+    { id: 'PT_VERIZON_GCP', name: 'Verizon GCP PT Findings' },
+  ];
+  const reportGroups = [
+    { label: 'Vulnerability Assessment (VA)', ids: ['GDP_VA_REPORT', 'INTERNAL_VA_BRINQA', 'WIZ'] },
+    { label: 'Penetration Testing (PT)', ids: ['APPSEC_FINDINGS_PT', 'VERIZON_26_NETWORK_PT', 'PT_VERIZON_GCP'] },
   ];
 
   const selectedReportSection = reportSections.find((section) => section.id === activeSection);
@@ -166,84 +173,39 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
       {/* Main body: sidebar + content */}
       <div style={{ display: 'flex', flex: 1 }}>
         {/* Left Sidebar */}
-        <aside
-          style={{
-            width: '260px',
-            backgroundColor: 'var(--color-surface)',
-            borderRight: '1px solid var(--color-border)',
-            padding: '1rem 0',
-          }}
-        >
-          <div style={{ padding: '0.5rem 1.25rem', fontSize: '0.75rem', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>
-            Overview
-          </div>
-          <div
-            onClick={() => setActiveSection('EXECUTIVE')}
-            style={{
-              padding: '0.6rem 1.25rem',
-              cursor: 'pointer',
-              backgroundColor: activeSection === 'EXECUTIVE' ? '#e6f0f7' : 'transparent',
-              color: activeSection === 'EXECUTIVE' ? 'var(--color-primary)' : 'var(--color-text-main)',
-              fontWeight: activeSection === 'EXECUTIVE' ? 600 : 400,
-              borderLeft: activeSection === 'EXECUTIVE' ? '4px solid var(--color-primary)' : '4px solid transparent',
-            }}
-          >
-            Executive Dashboard
-          </div>
-
-          <div onClick={() => setActiveSection('REPORT_SECTIONS')} style={{ padding: '1rem 1.25rem 0.5rem', fontSize: '0.75rem', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', cursor: 'pointer' }}>
-            Report Sections (6)
-          </div>
-          {reportSections.map((sec) => (
-            <div
-              key={sec.id}
-              onClick={() => setActiveSection(sec.id)}
-              style={{
-                padding: '0.55rem 1.25rem',
-                cursor: 'pointer',
-                fontSize: '0.9rem',
-                backgroundColor: activeSection === sec.id ? '#e6f0f7' : 'transparent',
-                color: activeSection === sec.id ? 'var(--color-primary)' : 'var(--color-text-main)',
-                fontWeight: activeSection === sec.id ? 600 : 400,
-                borderLeft: activeSection === sec.id ? '4px solid var(--color-primary)' : '4px solid transparent',
-              }}
-            >
-              {sec.name}
-            </div>
+        <aside className="app-sidebar" aria-label="Primary navigation">
+          <button className={`sidebar-link sidebar-link-bold ${activeSection === 'EXECUTIVE' ? 'active' : ''}`} onClick={() => setActiveSection('EXECUTIVE')}>
+            Executive Summary
+          </button>
+          {reportGroups.map((group) => (
+            <section className="sidebar-group" key={group.label} aria-label={group.label}>
+              <h2>{group.label}</h2>
+              {group.ids.map((id) => {
+                const report = reportSections.find((item) => item.id === id);
+                if (!report) return null;
+                return <button key={id} className={`sidebar-link sidebar-link-nested ${activeSection === id ? 'active' : ''}`} onClick={() => setActiveSection(id)}>{report.name}</button>;
+              })}
+            </section>
           ))}
-
           {currentUser.role === 'ADMIN' && (
-            <>
-              <div style={{ padding: '1rem 1.25rem 0.5rem', fontSize: '0.75rem', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>
-                Administration
-              </div>
-              <div
+            <section className="sidebar-group" aria-label="CMDB">
+              <button
+                className={`sidebar-link sidebar-link-bold ${activeSection.startsWith('CMDB') ? 'active' : ''}`}
                 onClick={() => setActiveSection('CMDB')}
-                style={{
-                  padding: '0.55rem 1.25rem', cursor: 'pointer', fontSize: '0.9rem',
-                  backgroundColor: activeSection === 'CMDB' ? '#e6f0f7' : 'transparent',
-                  color: activeSection === 'CMDB' ? 'var(--color-primary)' : 'var(--color-text-main)',
-                  fontWeight: activeSection === 'CMDB' ? 600 : 400,
-                  borderLeft: activeSection === 'CMDB' ? '4px solid var(--color-primary)' : '4px solid transparent',
-                }}
               >
-                CMDB Management
-              </div>
-              <div
+                CMDB
+              </button>
+            </section>
+          )}
+          {currentUser.role === 'ADMIN' && (
+            <section className="sidebar-group" aria-label="User Management">
+              <button
+                className={`sidebar-link sidebar-link-bold ${activeSection === 'ADMIN_USERS' ? 'active' : ''}`}
                 onClick={() => setActiveSection('ADMIN_USERS')}
-                style={{
-                  padding: '0.55rem 1.25rem',
-                  cursor: 'pointer',
-                  fontSize: '0.9rem',
-                  backgroundColor: activeSection === 'ADMIN_USERS' ? '#e6f0f7' : 'transparent',
-                  color: activeSection === 'ADMIN_USERS' ? 'var(--color-primary)' : 'var(--color-text-main)',
-                  fontWeight: activeSection === 'ADMIN_USERS' ? 600 : 400,
-                  borderLeft: activeSection === 'ADMIN_USERS' ? '4px solid var(--color-primary)' : '4px solid transparent',
-                }}
               >
-                User & Scope Management
-              </div>
-            </>
+                User &amp; Scope Management
+              </button>
+            </section>
           )}
         </aside>
 
@@ -253,8 +215,8 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
             <ReportSectionPage section={selectedReportSection} role={currentUser.role} email={currentUser.email} />
           ) : activeSection === 'ADMIN_USERS' && currentUser.role === 'ADMIN' ? (
             <AdminUsersPage />
-          ) : activeSection === 'CMDB' && currentUser.role === 'ADMIN' ? (
-            <CmdbManagementPage />
+          ) : activeSection.startsWith('CMDB') && currentUser.role === 'ADMIN' ? (
+            <CmdbManagementPage focusDatasetId={activeSection.split(':')[1]} />
           ) : activeSection === 'EXECUTIVE' ? (
             <ExecutiveDashboardPage sections={reportSections} onSelect={setActiveSection} />
           ) : activeSection === 'REPORT_SECTIONS' ? (

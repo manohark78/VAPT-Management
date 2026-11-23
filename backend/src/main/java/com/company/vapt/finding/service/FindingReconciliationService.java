@@ -29,6 +29,7 @@ public class FindingReconciliationService {
         try {
             return worker.process(run.getId());
         } catch (Exception failure) {
+            log.error("Finding reconciliation failed for run {}", run.getId(), failure);
             String code = "RECONCILIATION_FAILED";
             String safeMessage = "Finding reconciliation failed. The previous active report import was retained.";
             try {

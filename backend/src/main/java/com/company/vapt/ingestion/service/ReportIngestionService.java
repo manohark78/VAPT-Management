@@ -86,37 +86,35 @@ public class ReportIngestionService {
 
             failedStage.set("ENRICHING");
             stageStarted.set(Instant.now());
-            if (sectionId == ReportSectionId.APPSEC_FINDINGS_PT) {
-                importBatchService.recordStageExecution(batchId, "ENRICHING", StageStatus.SKIPPED,
-                        0, stageStarted.get(), stageStarted.get(), "AppSec CMDB mapping is not defined");
-            } else {
-                var run = enrichmentService.enrichNewImport(batchId, sectionId.name(), createdBatch.getSourceFile().getUploadedBy());
-                complete(batchId, "ENRICHING", ImportStatus.RECONCILING, stageStarted.get(),
-                        "Enriched " + run.getProcessedRows() + " report records using pinned CMDB versions "
-                                + run.getJasVersionId() + "," + run.getHeadcountVersionId() + "," + run.getAppInventoryVersionId());
-            }
-            if (sectionId == ReportSectionId.APPSEC_FINDINGS_PT) importBatchService.transitionTo(batchId, ImportStatus.RECONCILING);
+            var run = enrichmentService.enrichNewImport(batchId, sectionId.name(), createdBatch.getSourceFile().getUploadedBy());
+            complete(batchId, "ENRICHING", ImportStatus.RECONCILING, stageStarted.get(),
+                    "Enriched " + run.getProcessedRows() + " report records using pinned CMDB versions "
+                            + run.getJasVersionId() + "," + run.getHeadcountVersionId() + "," + run.getAppInventoryVersionId());
 
             failedStage.set("RECONCILING");
             stageStarted.set(Instant.now());
-            if (sectionId == ReportSectionId.APPSEC_FINDINGS_PT) {
-                importBatchService.recordStageExecution(batchId, "RECONCILING", StageStatus.SKIPPED,
-                        0, stageStarted.get(), stageStarted.get(), "AppSec Finding ID reconciliation is outside Phase 6A");
-            } else {
-                var result = reconciliationService.reconcileNewImport(
-                        batchId, sectionId.name(), createdBatch.getSourceFile().getUploadedBy());
-                long durationMs = Math.max(0, Duration.between(stageStarted.get(), Instant.now()).toMillis());
-                importBatchService.recordStageExecution(batchId, "RECONCILING", StageStatus.COMPLETED,
-                        durationMs, stageStarted.get(), Instant.now(),
-                        "processed=" + result.processedRows() + ";new=" + result.newFindings()
-                                + ";existingOpen=" + result.existingOpen()
-                                + ";unmatchedIdentity=" + result.unmatchedIdentity());
-            }
+            var result = reconciliationService.reconcileNewImport(
+                    batchId, sectionId.name(), createdBatch.getSourceFile().getUploadedBy());
+            long durationMs = Math.max(0, Duration.between(stageStarted.get(), Instant.now()).toMillis());
+            importBatchService.recordStageExecution(batchId, "RECONCILING", StageStatus.COMPLETED,
+                    durationMs, stageStarted.get(), Instant.now(),
+                    "identity=" + (sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? "Finding ID" : "UID")
+                            + ";processed=" + result.processedRows() + ";new=" + result.newFindings()
+                            + ";existingOpen=" + result.existingOpen()
+                            + ";unmatchedIdentity=" + result.unmatchedIdentity());
             return importBatchService.commitAndActivate(batchId);
         } catch (Exception e) {
             String safeMessage = safeMessage(e);
             String diagnosticCode = e instanceof ImportProcessingException p ? p.getDiagnosticCode() : "PROCESSING_FAILED";
             String stage = e instanceof ImportProcessingException p ? p.getStage() : failedStage.get();
+            Throwable rootCause = rootCause(e);
+            String dependency = "CMDB_VERSION_MISSING".equals(diagnosticCode)
+                    ? safeMissingDatasetNames(e.getMessage())
+                    : "ENRICHING".equals(stage) ? "CMDB_ENRICHMENT" : "REPORT_IMPORT";
+            log.error("Report import pipeline failed: batchId={} section={} stage={} diagnosticCode={} "
+                            + "dependency={} failureType={} rootType={} correlationId={}",
+                    batchId, sectionId.name(), stage, diagnosticCode, dependency,
+                    e.getClass().getSimpleName(), rootCause.getClass().getSimpleName(), correlationId());
             try {
                 recordPersistenceService.deleteBatchRows(batchId);
             } catch (Exception cleanupFailure) {
@@ -172,6 +170,19 @@ public class ReportIngestionService {
     private String safeMessage(Exception e) {
         if (e instanceof ImportProcessingException) return e.getMessage();
         return "The report import failed while processing. No rows were activated.";
+    }
+
+    private Throwable rootCause(Throwable failure) {
+        Throwable root = failure;
+        while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+        return root;
+    }
+
+    private String safeMissingDatasetNames(String message) {
+        String prefix = "Active CMDB version is missing or not ready for datasets: ";
+        if (message == null || !message.startsWith(prefix)) return "ACTIVE_CMDB_VERSION";
+        String names = message.substring(prefix.length());
+        return names.matches("[A-Z_,]+") ? names : "ACTIVE_CMDB_VERSION";
     }
 
     private String correlationId() {

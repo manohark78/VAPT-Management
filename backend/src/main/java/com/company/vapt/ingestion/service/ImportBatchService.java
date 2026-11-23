@@ -349,6 +349,13 @@ public class ImportBatchService {
     }
 
     @Transactional(readOnly = true)
+    public List<ImportBatch> getCommittedVersions(ReportSectionId sectionId) {
+        if (sectionId == null) throw new ValidationException("Report section ID must not be null");
+        return importBatchRepository.findByReportSectionIdAndStatusOrderByCreatedAtAsc(
+                sectionId.name(), ImportStatus.COMMITTED);
+    }
+
+    @Transactional(readOnly = true)
     public List<ImportBatchStage> getBatchStages(UUID batchId) {
         if (batchId == null) {
             throw new ValidationException("Batch ID must not be null");

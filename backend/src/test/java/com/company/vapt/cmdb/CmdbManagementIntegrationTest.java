@@ -49,13 +49,15 @@ class CmdbManagementIntegrationTest {
  @AfterEach void cleanFiles() throws IOException {if(Files.exists(ROOT))try(var paths=Files.walk(ROOT)){paths.sorted(Comparator.reverseOrder()).forEach(p->{try{Files.deleteIfExists(p);}catch(IOException e){throw new RuntimeException(e);}});}}
  @AfterAll static void removeRoot() throws IOException {if(Files.exists(ROOT))try(var paths=Files.walk(ROOT)){paths.sorted(Comparator.reverseOrder()).forEach(p->{try{Files.deleteIfExists(p);}catch(IOException e){throw new RuntimeException(e);}});}assertFalse(Files.exists(ROOT));}
 
- @Test @WithMockUser(roles="ADMIN") void importsAllThreeIndependentDatasetsAndPersistsRows(){
+ @Test @WithMockUser(roles="ADMIN") void importsAllFiveIndependentDatasetsAndPersistsRows(){
   var head=importCsv("HEADCOUNT","Preferred Name,Associated's Email,CM4\nAlice,alice@example.test,Engineering\n");
   var jas=importCsv("JAS","Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.1.2.3,web01.example.test,Portal,Prod,Alice,APP-1\n");
+  var net=importCsv("NETWORK","Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nnet01,10.2.3.4,net01.example.test,NetworkGateway,Prod,Alice,APP-1\n");
+  var gcp=importCsv("GCP","Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\ngcp01,10.3.4.5,gcp01.example.test,CloudService,Prod,Alice,APP-1\n");
   var app=importCsv("APP_INVENTORY","ApplicationId,Plan Application Owner 1,Plan Application Owner 2\nAPP-1,Owner One,Owner Two\n");
-  assertEquals("READY",head.get("status"));assertEquals("READY",jas.get("status"));assertEquals("READY",app.get("status"));
+  assertEquals("READY",head.get("status"));assertEquals("READY",jas.get("status"));assertEquals("READY",net.get("status"));assertEquals("READY",gcp.get("status"));assertEquals("READY",app.get("status"));
   assertNotEquals(datasets.findById("HEADCOUNT").orElseThrow().getActiveVersionId(),datasets.findById("JAS").orElseThrow().getActiveVersionId());
-  assertEquals(1,records.countVersionRows(UUID.fromString(head.get("id").toString())));assertEquals(1,records.countVersionRows(UUID.fromString(jas.get("id").toString())));assertEquals(1,records.countVersionRows(UUID.fromString(app.get("id").toString())));
+  assertEquals(1,records.countVersionRows(UUID.fromString(head.get("id").toString())));assertEquals(1,records.countVersionRows(UUID.fromString(jas.get("id").toString())));assertEquals(1,records.countVersionRows(UUID.fromString(net.get("id").toString())));assertEquals(1,records.countVersionRows(UUID.fromString(gcp.get("id").toString())));assertEquals(1,records.countVersionRows(UUID.fromString(app.get("id").toString())));
   assertTrue(records.findByVersionIdOrderBySourceRowNumber(UUID.fromString(jas.get("id").toString())).get(0).getValuesJson().contains("web01.example.test"));
  }
 
@@ -115,7 +117,7 @@ class CmdbManagementIntegrationTest {
  @Test @WithMockUser(roles="ADMIN") void databaseMetadataFailureCleansPhysicalUpload(){doThrow(new RuntimeException("simulated database write failure")).when(versions).saveAndFlush(any(CmdbVersion.class));assertThrows(RuntimeException.class,()->service.beginUpload("APP_INVENTORY",csv("ApplicationId\nAPP-1\n"),"admin"));Path folder=ROOT.resolve("cmdb").resolve("APP_INVENTORY");if(Files.exists(folder))try(var paths=Files.list(folder)){assertEquals(0,paths.count());}catch(IOException e){throw new UncheckedIOException(e);}assertEquals(0,versions.count());}
 
  @Test @WithMockUser(roles="USER") void normalUserCannotAccessCmdbAdministration() throws Exception {mvc.perform(get("/api/admin/cmdb/datasets")).andExpect(status().isForbidden());}
- @Test @WithMockUser(roles="ADMIN") void adminCanListThreeIndependentDatasets() throws Exception {mvc.perform(get("/api/admin/cmdb/datasets")).andExpect(status().isOk());assertEquals(3,datasets.count());}
+ @Test @WithMockUser(roles="ADMIN") void adminCanListFiveIndependentDatasets() throws Exception {mvc.perform(get("/api/admin/cmdb/datasets")).andExpect(status().isOk());assertEquals(5,datasets.count());}
  @Test @WithMockUser(roles="ADMIN") void uploadInspectionEndpointReturnsDetectedHeaderAndDraftStatus() throws Exception {mvc.perform(multipart("/api/admin/cmdb/datasets/APP_INVENTORY/uploads").file(csv("ApplicationId,Plan Application Owner 1\nAPP-1,Owner\n")).with(csrf())).andExpect(status().isCreated()).andExpect(jsonPath("$.data.status").value("INSPECTING")).andExpect(jsonPath("$.data.candidates[0].sheetName").value("CSV"));}
 
  @Test @WithMockUser(roles="ADMIN") void canSwitchBetweenHistoricalVersionsWithinSameDataset(){var first=importCsv("APP_INVENTORY","ApplicationId,Plan Application Owner 1\nAPP-1,A\n");var second=importCsv("APP_INVENTORY","ApplicationId,Plan Application Owner 1\nAPP-2,B\n");UUID v1=UUID.fromString(first.get("id").toString()),v2=UUID.fromString(second.get("id").toString());assertEquals(v2,datasets.findById("APP_INVENTORY").orElseThrow().getActiveVersionId());service.activate("APP_INVENTORY",v1,"admin");assertEquals(v1,datasets.findById("APP_INVENTORY").orElseThrow().getActiveVersionId());assertTrue(versions.findById(v1).orElseThrow().isActive());assertFalse(versions.findById(v2).orElseThrow().isActive());}

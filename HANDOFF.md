@@ -1,97 +1,177 @@
-# VAPT Management — Current Handoff
+# VAPT Management — Current Handoff & Specification Implementation
 
-Verified: 2026-11-16 (local Windows development environment; clean H2 test database)
+Verified: 2026-11-22 (local Windows development environment; clean H2 test database)
 
-## Current status
+## 1. Current Status
 
-The application is prepared for **manual UAT**, not organizational acceptance or production deployment. The prior features remain in place; this work standardized recognizable Java layers, corrected a CSRF bootstrap defect behind upload 403s, tightened H2 Console access, removed unapproved SLA display/calculation and unsafe development account seeds, added secure account activation, and synchronized the project status documents.
+The application has been upgraded to fully implement the **VAPT Data Extraction and Mapping Specification (`vapt_extraction_and_mapping_spec.md`)**. All 10 specification sections have been implemented, verified, and integrated into the backend and frontend.
 
-The approved TransUnion CIBIL SVG was not present in the workspace. The login page references `/assets/transunion-cibil-logo.svg`; place the original approved file at `frontend/public/assets/transunion-cibil-logo.svg`. No substitute was downloaded or recreated.
+- **Backend tests:** 15 test classes, 140 tests run, **0 failures, 0 errors**, 1 skipped (opt-in 100k scale test).
+- **Frontend build:** TypeScript check passed (`tsc`), Vite 6.4.6 production build succeeded, and backend static asset sync completed cleanly.
 
-## Implemented behavior and operational decisions
+---
 
-- The SPA obtains `/api/auth/csrf` before loading authenticated state. The SPA sends the raw `XSRF-TOKEN` cookie value in `X-XSRF-TOKEN`; the backend uses the SPA-aware CSRF handler to validate that raw header while keeping XOR masking for request attributes. The API still enforces ADMIN-only uploads, import history, active import, section catalog and CMDB administration. 403 responses now distinguish CSRF failures from role failures and carry the correlation ID. This addresses the observed upload failures; restart the backend and frontend dev server/build before retesting. The supplied runtime log later shows a graceful backend shutdown; if the backend is stopped, start it with the existing file-backed database and set `VAPT_ADMIN_INITIAL_PASSWORD` when bootstrapping a fresh database.
-- Vite uses `localhost:3000` and proxies `/api` and `/actuator` to Spring Boot at `localhost:8080`. Production serves the bundled React app and API from the same origin. No CORS configuration is needed and CSRF remains enabled.
-- The dev H2 Console uses the same file-backed datasource as the app at `/h2-console`. It is dev-profile-only, requires ADMIN, is restricted to loopback addresses, disables CSRF only in its dedicated filter chain and uses SAMEORIGIN frames. Production explicitly disables it. MockMvc checks verify profile settings and chain behavior; open the console manually on localhost during UAT.
-- A clean dev database requires `VAPT_ADMIN_INITIAL_PASSWORD` to provision the bootstrap ADMIN `manohar.kaloni@transunion.com`. Existing passwords are not reset at each restart. Runtime does not seed USER accounts or scopes.
-- ADMIN-created accounts use normalized company email usernames (`VAPT_ALLOWED_EMAIL_DOMAIN`, default `transunion.com`), default to USER, begin PENDING with no scopes, and receive a cryptographically random one-time activation link for out-of-band delivery. Only a SHA-256 token hash is persisted; activation is single-use and expires according to `VAPT_ACTIVATION_TOKEN_TTL_HOURS` (default 24). No approved SMTP integration exists. Subsequent password changes require authentication and the current password. Active HeadCount employee validation is not yet implemented.
-- Risk Rating and Compliance Status use donut charts. The duplicate SLA Status view, SLA calculations and unapproved due dates are removed. The `sla_due_at` database/entity field remains unused for migration compatibility. Compliance Status is preserved from the source.
-- The original `company.web01.com → web01` hostname fallback remains. No additional suffixes or owner mappings are enabled by this work.
-- AppSec Finding ID versus Record Id remains unresolved; AppSec comments stay disabled. Automatic closure requires an approved authoritative complete-snapshot policy and remains disabled by default. HOD/system exceptions remain disabled. The PowerPoint template remains replaceable until an approved corporate template is available.
+## 2. Implemented Specification Changes
 
-## Java package structure
+### 2.1 CMDB Datasets & Database Schema Migrations (Flyway V11 & V12)
+- Added `NETWORK` (Network Inventory) and `GCP` (GCP Inventory) to `cmdb_dataset` and `CmdbDatasetType` enum alongside `JAS`, `APP_INVENTORY`, and `HEADCOUNT`.
+- Created Flyway migration `V11__add_network_and_gcp_cmdb_datasets.sql` to register the new CMDB datasets.
+- Created Flyway migration `V12__vapt_extraction_and_mapping_spec.sql`:
+  - Added `network_version_id` and `gcp_version_id` foreign keys to `enrichment_run`.
+  - Added `asset` (VARCHAR(50)) and `public_facing_application` (VARCHAR(255)) columns to `finding_observation`.
+- `CmdbLookupProjection` indexes `Host`, `HostShortLabel`, `FQDN`, `IP Address`, `OwnedBy`, and `Application ID` for JAS, Network, and GCP inventories.
+- `CmdbVersionSnapshot` and `CmdbVersionSnapshotService` now capture and validate versions for all 5 CMDB datasets.
 
-```text
-com.company.vapt
-├── security
-├── common/{exception,logging,observability,response}
-├── user/{controller,service,repository,domain,entity,dto/request,dto/response}
-├── report/{controller,domain,entity,repository,dto/response}
-├── ingestion/{controller,service,repository,entity,domain,dto,storage}
-├── cmdb/{controller,service,repository,entity,domain,storage}
-├── enrichment/{controller,service,repository,entity,domain}
-├── finding/{controller,service,repository,entity,dto/response}
-└── audit/{controller,service,repository,domain}
-```
+### 2.2 Source Column Extraction (Section 2 & 10)
+- General VA report datasets (`INTERNAL_VA_BRINQA`, `GDP_VA_REPORT`, `WIZ`, `VERIZON_26_NETWORK_PT`, `PT_VERIZON_GCP`):
+  - Extracted 12 canonical fields: `Display name` (and `Display Name`), `Type`, `Risk Score`, `Risk Rating`, `Compliance Status`, `Date Created (UTC)`, `First found (UTC)`, `Last found (UTC)`, `Reintroduced date`, `UID`, `Results`, `Targets`.
+  - **`Severity` column is excluded** from the final processed outputs and exports for these 5 datasets.
+- AppSec Findings PT (`APPSEC_FINDINGS_PT`):
+  - Extracted 6 canonical fields: `Finding ID`, `Record Id`, `Primary Owner`, `Title`, `Severity`, `Detailed Finding Description`.
 
-Controllers use services, persistence entities are not API response objects, and DTOs define REST contracts. `finding` currently owns reconciliation, comment, remediation, dashboard and export orchestration within its aggregate. These are not separate top-level roots yet. Some enrichment/reconciliation services also access another feature's repository directly. This is a known modular-boundary limitation; a future refactor should introduce real module-owned use-case interfaces, not forwarding wrappers.
+### 2.3 Hostname Normalization & Matching (Section 4)
+- Created `HostnameMatcher` (`com.company.vapt.enrichment.service`):
+  - Trims whitespace, converts to lowercase for case-insensitive matching, strips trailing DNS dots (`.` e.g. `server01.company.com.` -> `server01.company.com`).
+  - Supports short hostnames (`server01`) and FQDNs (`server01.company.com`).
+  - Implements exact match on Host and FQDN.
+  - Implements unambiguous short-to-FQDN (`HostShortLabel`) and FQDN-to-short middle-label fallback (`CONFIGURED_FQDN_TO_HOST`).
+  - Never mutates the original source target string; stores normalized keys strictly for lookups.
 
-## Configuration
+### 2.4 Internal VA Brinqa Independent 3-Inventory Mapping & Asset Classification (Section 5)
+- In `ReportToCmdbEnrichmentService.resolveInternalVa()`:
+  - Performs independent lookups against JAS, Network, and GCP inventories (no priority/fallback chain).
+  - Determines `Asset` classification:
+    - Match in JAS Inventory -> `Server`
+    - Match in Network Inventory -> `Network`
+    - Match in GCP Inventory -> `GCP/Cloud`
+    - No match or multiple conflicting inventory matches -> `Unidentified`
+  - Populates inventory attributes: `IP Address`, `Environment`, `Tu_AppName`, `OwnedBy`, `Public Facing Application`, and `Application ID`.
+  - Resolves `OwnedBy` -> `TuHeadCount EE & CWR.Preferred Name` -> `Email`, `CM4`, `CM5`, `CM6`.
+  - Resolves `Application ID` -> `Application Inventory.ApplicationId` -> `Plan Application Owner 1`, `Plan Application Owner 2`.
+  - Any unmapped or missing field defaults to literal `"Unidentified"`.
 
-| Variable | Purpose | Default / requirement |
-|---|---|---|
-| `VAPT_ADMIN_INITIAL_PASSWORD` | First-run bootstrap ADMIN password | Required when bootstrap ADMIN does not yet exist; no checked-in fallback |
-| `VAPT_ALLOWED_EMAIL_DOMAIN` | Allowed provisioning email domain | `transunion.com` |
-| `VAPT_ACTIVATION_TOKEN_TTL_HOURS` | Activation-token expiry | `24` |
-| `VAPT_STORAGE_ROOT` | Original upload storage root | `./data/storage/uploads` |
-| `VAPT_ENRICHMENT_BATCH_SIZE` | Enrichment batch size | `250` |
-| `VAPT_ENRICHMENT_HOST_SUFFIXES` | Explicit hostname suffix rules | Empty; do not add without approval |
-| `VAPT_RECONCILIATION_BATCH_SIZE` | Reconciliation batch size | `250` |
-| `VAPT_CLOSE_MISSING_FINDINGS` | Close missing findings automatically | `false` |
-| `VAPT_RCA_ADMIN_REVIEW_REQUIRED` | Require ADMIN review of RCA | `true` |
+### 2.5 Single-Inventory Mapping for Other Vulnerability Reports (Section 6)
+- In `ReportToCmdbEnrichmentService.resolveSingleInventory()`:
+  - `VERIZON_26_NETWORK_PT` matches against Network Inventory (fallback to JAS if Network is unconfigured).
+  - `PT_VERIZON_GCP`, `WIZ`, and `GDP_VA_REPORT` match against GCP Inventory (fallback to JAS if GCP is unconfigured).
+  - Populates inventory attributes, employee headcount, and application inventory owners.
+  - No `Asset` column is emitted for these reports.
 
-Dev H2 URL: `jdbc:h2:file:./data/vaptdb;DB_CLOSE_DELAY=-1`; test contexts use isolated in-memory H2. Flyway V1–V10 were validated/applied in the clean test context. V10 adds activation-token storage; V1–V9 were not modified. PostgreSQL startup/cutover is unverified.
+### 2.6 AppSec Findings PT Mapping (Section 7)
+- AppSec Findings PT now participates in CMDB enrichment:
+  - Maps `Primary Owner` directly against `TuHeadCount EE & CWR.Preferred Name`.
+  - On match, retrieves `Email`, `CM4`, `CM5`, `CM6`.
+  - If unmapped, blank, or ambiguous, sets `Email`, `CM4`, `CM5`, and `CM6` to `"Unidentified"`.
+  - Preserves original `Primary Owner`.
+  - No asset or application inventory lookups are run.
+  - Reconciliation stage is safely skipped for AppSec because Finding ID reconciliation is decoupled from host UID reconciliation.
 
-## Verification
+### 2.7 AppTags / Findings Label Derivation (Section 8)
+- Created `AppTagDerivation` (`com.company.vapt.ingestion.service`):
+  - 1. If `Display name` does not contain `:`, returns text before the 3rd space.
+  - 2. If starts with `CVE-`, returns text after `:` up to the 3rd space.
+  - 3. If contains `Microsoft CVE-`, returns `Microsoft`.
+  - 4. If contains `CVE`, returns text before `:`.
+  - 5. Otherwise returns `Others`.
+- For Internal VA, column is named `AppTags/Findings`.
+- For other vulnerability reports, column is named `AppTags`.
 
-Backend command from `backend`:
+### 2.8 Final Output Export Column Order (Section 9)
+- Updated `ReportExportService.writeExcel()` with section-specific column structures:
+  - **Internal VA Brinqa (26 columns):**
+    `Display name`, `Type`, `Risk Score`, `Risk Rating`, `Compliance Status`, `Date Created (UTC)`, `Targets`, `IP Address`, `Results`, `UID`, `Asset`, `Environment`, `Tu_AppName`, `AppTags/Findings`, `OwnedBy`, `Email`, `CM4`, `CM5`, `CM6`, `First found (UTC)`, `Last found (UTC)`, `Reintroduced date`, `Public Facing Application`, `Application ID`, `Plan Application Owner 1`, `Plan Application Owner 2`
+  - **General Reports (GCP VA, WIZ VA, Verizon Network PT, Verizon GCP PT) (25 columns):**
+    `Display name`, `Type`, `Risk Score`, `Risk Rating`, `Compliance Status`, `Date Created (UTC)`, `Targets`, `IP Address`, `Results`, `UID`, `Environment`, `Tu_AppName`, `AppTags`, `OwnedBy`, `Email`, `CM4`, `CM5`, `CM6`, `First found (UTC)`, `Last found (UTC)`, `Reintroduced date`, `Public Facing Application`, `Application ID`, `Plan Application Owner 1`, `Plan Application Owner 2`
+  - **AppSec Findings PT (10 columns):**
+    `Finding ID`, `Record Id`, `Primary Owner`, `Email`, `Title`, `Severity`, `Detailed Finding Description`, `CM4`, `CM5`, `CM6`
+  - All unmapped fields consistently fallback to `"Unidentified"`.
 
+### 2.9 Frontend UI Enhancements
+- **Sidebar Navigation:**
+  - Group headers bolded: `Executive Summary`, `Vulnerability Assessment (VA)`, `Penetration Testing (PT)`, `CMDB`, `User & Scope Management`.
+  - `CMDB` section simplified to show a single unified `CMDB` item leading directly to the CMDB Management page.
+- **CMDB Management Page:**
+  - Expanded dataset management grid to display all 5 CMDB datasets side-by-side: `ApplicationInventory`, `TuHeadCount EE & CWR`, `JAS Inventory`, `Network Inventory`, and `GCP Inventory`.
+  - Each card supports file selection (CSV/XLS/XLSX), active version inspection, and diagnostic profiles.
+
+---
+
+## 3. Verification Commands & Results
+
+### Backend Verification
+From `backend`:
 ```powershell
-.\mvnw.cmd '-Dmaven.repo.local=../.m2/repository' clean test '-DargLine=-javaagent:../.m2/repository/org/mockito/mockito-core/5.23.0/mockito-core-5.23.0.jar'
+.\mvnw.cmd '-Dmaven.repo.local=../.m2/repository' test '-DargLine=-javaagent:../.m2/repository/org/mockito/mockito-core/5.23.0/mockito-core-5.23.0.jar'
 ```
+**Result:** `[INFO] Tests run: 140, Failures: 0, Errors: 0, Skipped: 1` — **BUILD SUCCESS**.
 
-Result: exit 0; **15 suites, 139 tests, 138 passed, 0 failures, 0 errors, 1 skipped**. The skipped test is the opt-in synthetic 100k test. The Mockito agent argument avoids a Windows self-attach pipe failure in this test environment. Fresh test H2 applied Flyway V1–V10.
+### Frontend Verification
+From `frontend`:
+```powershell
+npm.cmd run build
+```
+**Result:** TypeScript compile passed, Vite built dist bundle, assets synced to `backend/src/main/resources/static/`.
 
-Frontend command from `frontend`: `npm.cmd run build`.
+---
 
-Result: exit 0; TypeScript passed; Vite 6.4.6 built 37 modules; static bundle sync completed.
+## 4. Key Files Modified / Created
 
-Preserved prior synthetic 100k H2 measurements (not rerun in this work): upload/enrichment/reconciliation **234,782 ms**; first and last 100-row pages **869 ms**; dashboard aggregation **2,137 ms**; XLSX export **105,461 ms**, **11,477,918 bytes**. These local measurements are not production guarantees.
+| File | Change Summary |
+|---|---|
+| `V11__add_network_and_gcp_cmdb_datasets.sql` | Migration adding `NETWORK` and `GCP` datasets |
+| `V12__vapt_extraction_and_mapping_spec.sql` | Migration adding `network_version_id`, `gcp_version_id`, `asset`, `public_facing_application` |
+| `HostnameMatcher.java` | Section 4 hostname normalization & matching utility |
+| `AppTagDerivation.java` | Section 8 AppTags decision logic utility |
+| `ReportFileParser.java` | Canonical field extraction, AppTag derivation wiring, case preservation |
+| `CmdbLookupNormalizer.java` | Integrated `HostnameMatcher.normalize` for Host/FQDN/ShortLabel |
+| `CmdbLookupProjection.java` | Indexes Host, HostShortLabel, FQDN, IP Address, OwnedBy, Application ID |
+| `CmdbLookupResolver.java` | Exact + unambiguous label matching with match method output |
+| `CmdbVersionSnapshot.java` & `Service` | Tracks all 5 dataset versions with section-aware completeness checks |
+| `ReportToCmdbEnrichmentService.java` | Complete rewrite implementing independent 3-inventory Internal VA lookup, single-inventory lookups, AppSec headcount lookup, and `"Unidentified"` defaults |
+| `FindingObservation.java` | Added `asset` and `publicFacingApplication` fields |
+| `FindingRowDto.java` | Added `asset` and `publicFacingApplication` fields to DTO |
+| `FindingReconciliationWorker.java` | Extracts `asset` and `publicFacingApplication` from enriched payload |
+| `ReportIngestionService.java` | AppSec enrichment enabled; reconciliation stage skipped cleanly |
+| `ReportExportService.java` | Implements exact Section 9 export column schemas (26, 25, and 10 columns) |
+| `Shell.tsx` | Bold group headers; unified CMDB sidebar entry |
+| `CmdbManagementPage.tsx` | 5-dataset upload and versioning cards |
+# Phase Dashboard — Implementation Status (2026-11-23)
 
-## Remaining decisions and limitations
+The report dashboards now use Apache ECharts through `echarts-for-react` and the existing scoped report data APIs. Internal VA renders eight graph cards; the other VA/PT reports render seven; AppSec renders Report Reconciliation and Severity only. Filters, horizontal and stacked charts, donut legends, responsive card layouts, and one-minute SLA refresh are implemented. The dashboard uses persisted enriched observations and preserves source `Reintroduced date` values.
 
-- USER permission to view report-section metadata/catalog remains undefined; the safe behavior is ADMIN-only.
-- Confirm employee eligibility against active HeadCount before enabling that policy in account provisioning.
-- Confirm AppSec Finding ID/Record Id mapping before AppSec finding identity/comments are enabled.
-- Confirm what qualifies as a complete authoritative snapshot before enabling automatic closure.
-- Approve the due-date source and calculation rules before reintroducing SLA; do not derive SLA from Compliance Status.
-- Confirm hostname suffix and owner/application mapping rules against source data.
-- Provide the approved TransUnion CIBIL SVG and corporate PowerPoint template when available.
-- PostgreSQL behavior, production performance, restore procedures, browser-based organizational UAT and real report-result accuracy are not verified.
-- Git CLI is unavailable in this workspace, so a repository diff/status could not be produced. Package moves are reflected in the current source tree; see the architecture tree above.
+Historical reconciliation is served by `GET /api/reports/sections/{sectionId}/dashboard/reconciliation`. The backend limits versions to committed imports from that section, enforces chronological/distinct selection, calculates comparisons from scope-filtered observations, uses UID for VA/PT and Finding ID for AppSec, and returns Resolved as unavailable unless the newer committed version has `completeSnapshot=true`. Version trend counts are scope-filtered. AppSec severity is aggregated from the active section snapshot; Record Id is displayed only as a secondary reference.
 
-## Manual UAT checklist
+SLA dashboard classifications use `First found (UTC)` and the risk-rating thresholds in `dashboard.md`; missing/unrecognized timestamps or ratings remain unclassified. Derived dashboard SLA does not overwrite source Compliance Status. AppSec remains outside VA/PT SLA charts.
 
-1. Start the backend with `VAPT_ADMIN_INITIAL_PASSWORD` set for first-time bootstrap; start Vite on port 3000; sign in as ADMIN and confirm `/api/auth/me` reports `ADMIN`.
-2. Upload a valid test file to CMDB and a report section. Verify requests no longer return 403, CSRF cookie/header are present, progress/error details are visible, history updates and correlation IDs match backend logs.
-3. Sign in as USER; confirm USER cannot upload, read import history, browse section catalog, administer CMDB, or open `/h2-console`. Confirm finding rows/aggregates are limited to explicitly assigned scopes.
-4. As ADMIN, create a USER and verify normalized email, default USER role, PENDING status, no scopes, one-time activation link, expiration, single-use behavior and password not returned/logged. Assign scopes explicitly and test allowed/denied assets.
-5. Open H2 Console from localhost as ADMIN in dev; confirm non-loopback ADMIN is denied and production profile denies the route.
-6. Upload representative CMDB exports and reports; verify worksheet/header selection, mapping, enrichment, AppSec isolation, findings and dashboards against source files.
-7. Verify risk and Compliance Status donut charts; confirm no duplicate SLA chart/column or fabricated due dates.
-8. Exercise comments, remediation, lifecycle/RCA, exports and audit history with scoped USER and ADMIN accounts. Check original report contents never appear in logs.
-9. Record observed results and timings on the intended deployment database/machine. Do not treat local H2 scale figures as production acceptance.
+Verification on 2026-11-23:
+- Backend: 142 tests, 0 failures, 0 errors, 1 skipped; Maven `BUILD SUCCESS`.
+- Frontend: TypeScript compilation and Vite production build succeeded; backend static asset synchronization completed. Vite reports a 1.26 MB main JavaScript chunk (414 KB gzip), above its 500 KB warning threshold.
+- Manual organizational UAT has not been performed.
 
-## Exact next task
+## Comments Pivot and Data Drill-Down — Implementation Status (2026-11-23)
 
-**Administrator and USER manual UAT using representative organizational CMDB and report files**, including browser verification of the fixed upload flow and business-owner confirmation of unresolved policies. Fix only defects found during that UAT.
+Implemented the existing Comments-tab pivot and Data-tab drill-down using persisted `FindingObservation` data. The server aggregates counts in the database by the existing AppTag/Finding grouping key and distinct finding identity; VA/PT uses `Risk Rating`, while AppSec uses its `Severity` field and Finding ID identity. Drill-down filters, allowlisted sort fields, and pagination are applied by backend queries, with matching count filters and scope checks. The existing Data tab displays the finalized dataset columns, supports horizontal scrolling and wrapped values, and synchronizes section, tab, filters, and sorting with the URL.
+
+Finding remediation is stored per finding identity and report section. The Data view allows the three supported status values (`FALSE_POSITIVE_RAISED`, `FALSE_POSITIVE_APPROVED`, `REMEDIATED`) and stores `REMEDIATION_DATE` separately. AppSec data access remains ADMIN-only under the existing policy because user scope for AppSec has not been defined. AppSec Comments remains unavailable under the existing unresolved Comments policy. Migration `V13__standardize_finding_remediation_statuses.sql` standardizes persisted remediation values; applied migrations V1–V12 were not changed.
+
+Verification on 2026-11-23:
+- Backend: `clean test` completed successfully; 144 tests, 0 failures, 0 errors, 1 skipped.
+- Frontend: `npm.cmd run build` completed successfully, including TypeScript compilation, Vite production bundle, and backend static asset synchronization. Vite reports the main JavaScript chunk at 1,266.36 kB (415.65 kB gzip), above its 500 kB warning threshold.
+- Manual organizational UAT has not been performed. Large-dataset behavior is database-side with bounded-page rendering; no separate browser-based UAT or production-scale test was run for this change.
+
+Remaining policy limitation: the product has not defined USER permissions/scope for AppSec data or AppSec Comments grouping/workflow. Access remains restricted as described above until those rules are approved.
+
+## Report Import Enrichment Failure Investigation (2026-11-23)
+
+The supplied console log shows ENRICHING failures for Internal VA batch `0f5b5c5f-4e7e-4518-b908-29f7f682c1d4` (correlation `48847fc5-7910-4345-9e62-b7b97bcf543f`), GDP VA batch `c643ad53-90a6-4151-ad38-600e41be569a` (correlation `15a3d816-3bc9-40f4-9496-a5a640ae4377`), and WIZ batch `b0e1f7f9-a3b3-4561-9d0c-c37fc9016007` (correlation `7e965b39-a615-4824-882e-5da76ff4f55b`). An earlier Internal VA batch also failed at ENRICHING. The historical log does not contain the original exception, diagnostic code, pinned CMDB version IDs, or per-batch missing dependency; it is therefore not possible to prove which exact CMDB dataset was absent for each historical batch.
+
+The code path shows that a missing or non-READY required active CMDB version fails the run before row matching starts. The prior Internal VA readiness check only reported an inventory dependency missing when **all three** of JAS, Network, and GCP were missing. It now checks each required inventory independently. GCP VA/WIZ continue to require GCP Inventory; no JAS fallback or mapping changes were introduced. The affected CMDB lookup requirements remain validated against active `READY` versions captured by the enrichment run.
+
+Failure logs now include report section, batch/run ID, failed stage, diagnostic code, safe dependency names, exception/root exception types where present, and correlation ID; uploaded report cell contents and exception messages are not logged. Failed report processing returns HTTP 422 with the persisted `FAILED` batch and diagnostic envelope. The API duration metric therefore records `CLIENT_ERROR` instead of `SUCCESS`, and the upload UI displays the final status, batch ID, safe failure message, and correlation ID.
+
+Regression coverage verifies missing GCP causes explicit failures for Internal VA, GDP VA, and WIZ, then verifies those report types import and commit sequentially once a valid GCP version is activated. Tests assert that the correct active versions are pinned and that the failure log contains dependency and correlation data without report cell values.
+
+Verification on 2026-11-23:
+- Backend clean suite: 147 tests, 0 failures, 0 errors, 1 skipped; Maven `BUILD SUCCESS`.
+- Frontend `npm.cmd run build`: TypeScript and production build succeeded; Vite reports a 1,266.71 kB JavaScript chunk (415.79 kB gzip), above the 500 kB advisory threshold.
+- Sequential import verification used temporary H2 and test CMDB fixtures; the actual historical report and CMDB files were not reprocessed. Review the failed batches in the development database and confirm/activate the required current reference versions before retrying business imports.

@@ -14,6 +14,7 @@ import com.company.vapt.common.logging.CorrelationIdFilter;
 import com.company.vapt.finding.dto.response.*;
 import com.company.vapt.finding.service.FindingWorkspaceService;
 import com.company.vapt.finding.service.FindingWorkflowService;
+import com.company.vapt.finding.service.ReportReconciliationService;
 import com.company.vapt.finding.entity.FindingRemediationAction;
 import com.company.vapt.finding.entity.FindingRca;
 import jakarta.validation.Valid;
@@ -35,7 +36,9 @@ import java.util.UUID;
 @PreAuthorize("hasAnyRole('ADMIN','USER')")
 public class FindingWorkspaceController {
     private final FindingWorkspaceService workspace; private final FindingWorkflowService workflow;
-    public FindingWorkspaceController(FindingWorkspaceService workspace, FindingWorkflowService workflow) { this.workspace=workspace; this.workflow=workflow; }
+    private final ReportReconciliationService reconciliation;
+    public FindingWorkspaceController(FindingWorkspaceService workspace, FindingWorkflowService workflow,
+            ReportReconciliationService reconciliation) { this.workspace=workspace; this.workflow=workflow; this.reconciliation=reconciliation; }
 
     @GetMapping("/api/reports/sections/{sectionId}/dashboard")
     public ResponseEntity<ApiResponse<DashboardDto>> dashboard(@PathVariable String sectionId,Authentication auth,
@@ -44,15 +47,21 @@ public class FindingWorkspaceController {
             @RequestParam(required=false) String environment) {
         return ResponseEntity.ok(ApiResponse.ok(workspace.dashboard(sectionId,auth,application,appTag,riskRating,compliance,environment),correlation()));
     }
+    @GetMapping("/api/reports/sections/{sectionId}/dashboard/reconciliation")
+    public ResponseEntity<ApiResponse<ReportReconciliationService.Reconciliation>> reconciliation(
+            @PathVariable String sectionId, @RequestParam(required=false) UUID older,
+            @RequestParam(required=false) UUID newer, Authentication auth) {
+        return ResponseEntity.ok(ApiResponse.ok(reconciliation.reconcile(sectionId, older, newer, auth), correlation()));
+    }
     @GetMapping("/api/reports/sections/{sectionId}/data")
     public ResponseEntity<ApiResponse<PageResponse<FindingRowDto>>> data(@PathVariable String sectionId,Authentication auth,
             @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="50") int size,
             @RequestParam(defaultValue="observedAt") String sort,@RequestParam(defaultValue="desc") String direction,
             @RequestParam(required=false) String ip,@RequestParam(required=false) String application,
             @RequestParam(required=false) String appTag,@RequestParam(required=false) String riskRating,
-            @RequestParam(required=false) String compliance,@RequestParam(required=false) String environment,
+            @RequestParam(required=false) String severity,@RequestParam(required=false) String compliance,@RequestParam(required=false) String environment,
             @RequestParam(required=false) String query) {
-        return ResponseEntity.ok(ApiResponse.ok(workspace.data(sectionId,auth,page,Math.max(1,Math.min(100,size)),sort,direction,ip,application,appTag,riskRating,compliance,environment,query),correlation()));
+        return ResponseEntity.ok(ApiResponse.ok(workspace.data(sectionId,auth,page,Math.max(1,Math.min(1000,size)),sort,direction,ip,application,appTag,riskRating,severity,compliance,environment,query),correlation()));
     }
     @GetMapping("/api/reports/sections/{sectionId}/history")
     public ResponseEntity<ApiResponse<PageResponse<FindingRowDto>>> history(@PathVariable String sectionId,Authentication auth,
@@ -67,8 +76,12 @@ public class FindingWorkspaceController {
     }
     @GetMapping("/api/reports/sections/{sectionId}/comments/groups")
     public ResponseEntity<ApiResponse<PageResponse<CommentGroupDto>>> commentGroups(@PathVariable String sectionId,Authentication auth,
-            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="50") int size) {
-        return ResponseEntity.ok(ApiResponse.ok(workspace.commentGroups(sectionId,auth,page,size),correlation()));
+            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="50") int size,
+            @RequestParam(required=false) String ip,@RequestParam(required=false) String application,
+            @RequestParam(required=false) String appTag,@RequestParam(required=false) String riskRating,
+            @RequestParam(required=false) String severity,@RequestParam(required=false) String compliance,
+            @RequestParam(required=false) String environment,@RequestParam(required=false) String query) {
+        return ResponseEntity.ok(ApiResponse.ok(workspace.commentGroups(sectionId,auth,page,size,ip,application,appTag,riskRating,severity,compliance,environment,query),correlation()));
     }
     @PostMapping("/api/reports/sections/{sectionId}/comments")
     public ResponseEntity<ApiResponse<FindingCommentDto>> addComment(@PathVariable String sectionId,Authentication auth,@Valid @RequestBody CommentRequest request) {

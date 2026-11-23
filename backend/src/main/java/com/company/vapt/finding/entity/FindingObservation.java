@@ -72,13 +72,16 @@ public class FindingObservation {
     @Column(name = "cm6", length = 1000) private String cm6;
     @Column(name = "plan_application_owner_1", length = 1000) private String planApplicationOwner1;
     @Column(name = "plan_application_owner_2", length = 1000) private String planApplicationOwner2;
+    @Column(name = "asset", length = 120) private String asset;
+    @Column(name = "public_facing_application", length = 120) private String publicFacingApplication;
 
     public record SnapshotValues(String sourceValues, String riskRating, String riskScore,
             String complianceStatus, String severity, String findingType, String port,
             String results, String targets, String displayName, String appTag, String ipAddress,
             String applicationName, String environment, String ownedBy, String applicationId,
             LocalDate remediationDate, Instant slaDueAt, String headcountEmail, String cm4, String cm5, String cm6,
-            String planApplicationOwner1, String planApplicationOwner2) { }
+            String planApplicationOwner1, String planApplicationOwner2,
+            String asset, String publicFacingApplication) { }
 
     protected FindingObservation() { }
 
@@ -111,6 +114,8 @@ public class FindingObservation {
             this.slaDueAt = values.slaDueAt();
             this.headcountEmail = values.headcountEmail(); this.cm4 = values.cm4(); this.cm5 = values.cm5(); this.cm6 = values.cm6();
             this.planApplicationOwner1 = values.planApplicationOwner1(); this.planApplicationOwner2 = values.planApplicationOwner2();
+            this.asset = values.asset();
+            this.publicFacingApplication = values.publicFacingApplication();
         }
     }
 
@@ -146,9 +151,12 @@ public class FindingObservation {
     public String getCm4() { return cm4; } public String getCm5() { return cm5; } public String getCm6() { return cm6; }
     public String getPlanApplicationOwner1() { return planApplicationOwner1; }
     public String getPlanApplicationOwner2() { return planApplicationOwner2; }
+    public String getAsset() { return asset; }
+    public String getPublicFacingApplication() { return publicFacingApplication; }
     public SnapshotValues snapshotValues() {
         return new SnapshotValues(sourceValues,riskRating,riskScore,complianceStatus,severity,findingType,port,results,targets,
                 displayName,appTag,ipAddress,applicationName,environment,ownedBy,applicationId,remediationDate,slaDueAt,
-                headcountEmail,cm4,cm5,cm6,planApplicationOwner1,planApplicationOwner2);
+                headcountEmail,cm4,cm5,cm6,planApplicationOwner1,planApplicationOwner2,
+                asset,publicFacingApplication);
     }
 }

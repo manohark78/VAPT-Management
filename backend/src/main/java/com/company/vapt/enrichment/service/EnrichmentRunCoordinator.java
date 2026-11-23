@@ -7,6 +7,8 @@ import com.company.vapt.audit.service.AuditService;
 import com.company.vapt.common.logging.CorrelationIdFilter;
 import com.company.vapt.common.exception.ResourceNotFoundException;
 import com.company.vapt.common.exception.ValidationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.company.vapt.enrichment.entity.EnrichmentRun;
 import com.company.vapt.user.repository.AppUserRepository;
 import com.company.vapt.ingestion.domain.ImportStatus;
@@ -16,10 +18,12 @@ import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.UUID;
 
 @Service
 public class EnrichmentRunCoordinator {
+    private static final Logger log = LoggerFactory.getLogger(EnrichmentRunCoordinator.class);
     private final ImportBatchRepository batches;
     private final EnrichmentRunRepository runs;
     private final CmdbVersionSnapshotService snapshots;
@@ -39,9 +43,6 @@ public class EnrichmentRunCoordinator {
         if (!batch.getReportSection().getId().equals(sectionId)) {
             throw new ResourceNotFoundException("ImportBatch", batchId.toString());
         }
-        if (ReportSectionId.APPSEC_FINDINGS_PT.name().equals(sectionId)) {
-            throw new ValidationException("AppSec Findings PT does not have an approved CMDB mapping");
-        }
         if (backfill && batch.getStatus() != ImportStatus.COMMITTED) {
             throw new ValidationException("Only committed report imports can be enriched through backfill");
         }
@@ -57,26 +58,36 @@ public class EnrichmentRunCoordinator {
         String correlationId = MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY);
         if (correlationId == null || correlationId.isBlank()) correlationId = "SYSTEM";
         EnrichmentRun run = new EnrichmentRun(UUID.randomUUID(), batch, snapshot.jasVersionId(),
+                snapshot.networkVersionId(), snapshot.gcpVersionId(),
                 snapshot.headcountVersionId(), snapshot.appInventoryVersionId(), actorId, correlationId);
-        if (!snapshot.complete()) {
-            run.fail("CMDB_VERSION_MISSING", "Active CMDB version is missing or not ready for: "
-                    + String.join(",", snapshot.missingDatasets()));
+        boolean isComplete = snapshot.completeFor(sectionId);
+        List<String> missing = snapshot.missingFor(sectionId);
+        if (!isComplete) {
+            String diagnostic = "Active CMDB version is missing or not ready for datasets: "
+                    + String.join(",", missing);
+            run.fail("CMDB_VERSION_MISSING", diagnostic);
+            log.warn("Report enrichment prerequisites unavailable: section={} batchId={} diagnosticCode={} "
+                            + "missingDatasets={} correlationId={}",
+                    sectionId, batchId, "CMDB_VERSION_MISSING", String.join(",", missing), correlationId);
         }
         EnrichmentRun saved = runs.saveAndFlush(run);
-        if (snapshot.complete()) {
+        if (isComplete) {
             audit.recordInWorkflowTransaction(actorId, "ADMIN", "REPORT_ENRICHMENT_STARTED", "ENRICHMENT_RUN",
                     saved.getId().toString(), safeAuditDetails(saved));
         } else {
             audit.recordInWorkflowTransaction(actorId, "ADMIN", "REPORT_ENRICHMENT_FAILED", "ENRICHMENT_RUN",
                     saved.getId().toString(), "batchId=" + batchId + ";diagnostic=CMDB_VERSION_MISSING;datasets="
-                            + String.join(",", snapshot.missingDatasets()));
+                            + String.join(",", missing));
         }
         return saved;
     }
 
     private String safeAuditDetails(EnrichmentRun run) {
         return "section=" + run.getReportSectionId() + ";batchId=" + run.getImportBatch().getId()
-                + ";jasVersion=" + run.getJasVersionId() + ";headcountVersion=" + run.getHeadcountVersionId()
+                + ";jasVersion=" + run.getJasVersionId()
+                + ";networkVersion=" + run.getNetworkVersionId()
+                + ";gcpVersion=" + run.getGcpVersionId()
+                + ";headcountVersion=" + run.getHeadcountVersionId()
                 + ";appInventoryVersion=" + run.getAppInventoryVersionId();
     }
 }

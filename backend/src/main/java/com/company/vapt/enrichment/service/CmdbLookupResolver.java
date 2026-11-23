@@ -58,6 +58,62 @@ public class CmdbLookupResolver {
         return result;
     }
 
+    public MatchSet resolveTarget(UUID versionId, String target, String targetType) {
+        return resolveTarget(versionId, target, targetType, null);
+    }
+
+    public MatchSet resolveTarget(UUID versionId, String target, String targetType, String[] matchMethodOut) {
+        if (versionId == null || target == null || target.isBlank()) {
+            return MatchSet.unmatched();
+        }
+        if ("IP".equals(targetType)) {
+            Map<String, MatchSet> ipMap = resolve(versionId, "IP Address", List.of(target.trim()));
+            MatchSet result = ipMap.getOrDefault(target.trim(), MatchSet.unmatched());
+            if (matchMethodOut != null && !"UNMATCHED".equals(result.status()))
+                matchMethodOut[0] = "EXACT_IP";
+            return result;
+        }
+        String norm = HostnameMatcher.normalize(target);
+        if (norm == null) return MatchSet.unmatched();
+
+        // 1. Exact Host match
+        Map<String, MatchSet> exactMap = resolve(versionId, "Host", List.of(norm));
+        MatchSet exact = exactMap.getOrDefault(norm, MatchSet.unmatched());
+        if (!"UNMATCHED".equals(exact.status())) {
+            if (matchMethodOut != null) matchMethodOut[0] = "EXACT_HOST";
+            return exact;
+        }
+        // 2. Exact FQDN match
+        Map<String, MatchSet> fqdnMap = resolve(versionId, "FQDN", List.of(norm));
+        MatchSet fqdn = fqdnMap.getOrDefault(norm, MatchSet.unmatched());
+        if (!"UNMATCHED".equals(fqdn.status())) {
+            if (matchMethodOut != null) matchMethodOut[0] = "EXACT_FQDN";
+            return fqdn;
+        }
+
+        // 3. Short-to-FQDN or FQDN-to-short / middle-label match
+        if (HostnameMatcher.isShortHostname(norm)) {
+            Map<String, MatchSet> shortLabelMap = resolve(versionId, "HostShortLabel", List.of(norm));
+            MatchSet shortResult = shortLabelMap.getOrDefault(norm, MatchSet.unmatched());
+            if (!"UNMATCHED".equals(shortResult.status()) && matchMethodOut != null)
+                matchMethodOut[0] = "CONFIGURED_FQDN_TO_HOST";
+            return shortResult;
+        } else if (HostnameMatcher.isFqdn(norm)) {
+            // Try each label in the FQDN (first, middle segments) against Host
+            String[] labels = norm.split("\\.", -1);
+            for (String label : labels) {
+                if (label.isBlank()) continue;
+                Map<String, MatchSet> shortHostMap = resolve(versionId, "Host", List.of(label));
+                MatchSet shortHost = shortHostMap.getOrDefault(label, MatchSet.unmatched());
+                if (!"UNMATCHED".equals(shortHost.status())) {
+                    if (matchMethodOut != null) matchMethodOut[0] = "CONFIGURED_FQDN_TO_HOST";
+                    return shortHost;
+                }
+            }
+        }
+        return MatchSet.unmatched();
+    }
+
     private String readText(Object value) {
         if (value == null) return null;
         if (value instanceof java.sql.Clob clob) {

@@ -26,13 +26,14 @@ public interface FindingObservationRepository extends JpaRepository<FindingObser
     java.util.Optional<FindingObservation> findFirstByFindingIdAndClassificationOrderByObservedAtDesc(UUID findingId, String classification);
 
     @Query(value = """
-        select o.* from finding_observation o join import_batch b on b.id=o.import_batch_id
+        select o.* from finding_observation o join import_batch b on b.id=o.import_batch_id left join finding f on f.id=o.finding_id
         left join report_import_record rr on rr.id=o.report_import_record_id
         where o.report_section_id=:sectionId and b.is_active=true
           and (:ip is null or lower(o.ip_address)=lower(:ip))
           and (:application is null or lower(o.application_name)=lower(:application))
-          and (:appTag is null or lower(o.app_tag)=lower(:appTag))
+          and (:appTag is null or lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else o.app_tag end)=lower(:appTag))
           and (:riskRating is null or lower(o.risk_rating)=lower(:riskRating))
+          and (:severity is null or lower(o.severity)=lower(:severity))
           and (:compliance is null or lower(o.compliance_status)=lower(:compliance))
           and (:environment is null or lower(o.environment)=lower(:environment))
           and (:query is null or lower(coalesce(o.display_name,'')) like concat('%',lower(:query),'%')
@@ -61,12 +62,13 @@ public interface FindingObservationRepository extends JpaRepository<FindingObser
           o.id asc
         """,
         countQuery = """
-        select count(*) from finding_observation o join import_batch b on b.id=o.import_batch_id
+        select count(*) from finding_observation o join import_batch b on b.id=o.import_batch_id left join finding f on f.id=o.finding_id
         where o.report_section_id=:sectionId and b.is_active=true
           and (:ip is null or lower(o.ip_address)=lower(:ip))
           and (:application is null or lower(o.application_name)=lower(:application))
-          and (:appTag is null or lower(o.app_tag)=lower(:appTag))
+          and (:appTag is null or lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else o.app_tag end)=lower(:appTag))
           and (:riskRating is null or lower(o.risk_rating)=lower(:riskRating))
+          and (:severity is null or lower(o.severity)=lower(:severity))
           and (:compliance is null or lower(o.compliance_status)=lower(:compliance))
           and (:environment is null or lower(o.environment)=lower(:environment))
           and (:query is null or lower(coalesce(o.display_name,'')) like concat('%',lower(:query),'%')
@@ -81,7 +83,7 @@ public interface FindingObservationRepository extends JpaRepository<FindingObser
             @Param("ip") String ip, @Param("application") String application,
             @Param("appTag") String appTag, @Param("riskRating") String riskRating,
             @Param("compliance") String compliance, @Param("environment") String environment,
-            @Param("query") String query, @Param("sortBy") String sortBy,
+            @Param("query") String query, @Param("severity") String severity, @Param("sortBy") String sortBy,
             @Param("direction") String direction, Pageable pageable);
 
     @Query("select o.riskRating, count(o) from FindingObservation o join o.importBatch b where o.finding is not null and o.reportSection.id=:sectionId and b.active=true and (:application is null or lower(o.applicationName)=lower(:application)) and (:appTag is null or lower(o.appTag)=lower(:appTag)) and (:riskRating is null or lower(o.riskRating)=lower(:riskRating)) and (:compliance is null or lower(o.complianceStatus)=lower(:compliance)) and (:environment is null or lower(o.environment)=lower(:environment)) and (:admin=true or exists (select s.id from com.company.vapt.user.domain.UserScope s where s.user.id=:userId and ((s.ipAddress is not null and lower(s.ipAddress)=lower(o.ipAddress)) or (s.applicationName is not null and lower(s.applicationName)=lower(o.applicationName))))) group by o.riskRating")
@@ -96,7 +98,7 @@ public interface FindingObservationRepository extends JpaRepository<FindingObser
     List<Object[]> aggregateEnvironment(@Param("sectionId") String sectionId,@Param("admin") boolean admin,@Param("userId") Long userId,@Param("application") String application,@Param("appTag") String appTag,@Param("riskRating") String riskRating,@Param("compliance") String compliance,@Param("environment") String environment);
     @Query("select o.riskScore, count(o) from FindingObservation o join o.importBatch b where o.finding is not null and o.reportSection.id=:sectionId and b.active=true and (:application is null or lower(o.applicationName)=lower(:application)) and (:appTag is null or lower(o.appTag)=lower(:appTag)) and (:riskRating is null or lower(o.riskRating)=lower(:riskRating)) and (:compliance is null or lower(o.complianceStatus)=lower(:compliance)) and (:environment is null or lower(o.environment)=lower(:environment)) and (:admin=true or exists (select s.id from com.company.vapt.user.domain.UserScope s where s.user.id=:userId and ((s.ipAddress is not null and lower(s.ipAddress)=lower(o.ipAddress)) or (s.applicationName is not null and lower(s.applicationName)=lower(o.applicationName))))) group by o.riskScore")
     List<Object[]> aggregateRiskScore(@Param("sectionId") String sectionId,@Param("admin") boolean admin,@Param("userId") Long userId,@Param("application") String application,@Param("appTag") String appTag,@Param("riskRating") String riskRating,@Param("compliance") String compliance,@Param("environment") String environment);
-    @Query("select o.severity, count(o) from FindingObservation o join o.importBatch b where o.finding is not null and o.reportSection.id=:sectionId and b.active=true and (:application is null or lower(o.applicationName)=lower(:application)) and (:appTag is null or lower(o.appTag)=lower(:appTag)) and (:riskRating is null or lower(o.riskRating)=lower(:riskRating)) and (:compliance is null or lower(o.complianceStatus)=lower(:compliance)) and (:environment is null or lower(o.environment)=lower(:environment)) and (:admin=true or exists (select s.id from com.company.vapt.user.domain.UserScope s where s.user.id=:userId and ((s.ipAddress is not null and lower(s.ipAddress)=lower(o.ipAddress)) or (s.applicationName is not null and lower(s.applicationName)=lower(o.applicationName))))) group by o.severity")
+    @Query("select o.severity, count(o) from FindingObservation o join o.importBatch b where o.reportSection.id=:sectionId and b.active=true and (:application is null or lower(o.applicationName)=lower(:application)) and (:appTag is null or lower(o.appTag)=lower(:appTag)) and (:riskRating is null or lower(o.riskRating)=lower(:riskRating)) and (:compliance is null or lower(o.complianceStatus)=lower(:compliance)) and (:environment is null or lower(o.environment)=lower(:environment)) and (:admin=true or exists (select s.id from com.company.vapt.user.domain.UserScope s where s.user.id=:userId and ((s.ipAddress is not null and lower(s.ipAddress)=lower(o.ipAddress)) or (s.applicationName is not null and lower(s.applicationName)=lower(o.applicationName))))) group by o.severity")
     List<Object[]> aggregateSeverity(@Param("sectionId") String sectionId,@Param("admin") boolean admin,@Param("userId") Long userId,@Param("application") String application,@Param("appTag") String appTag,@Param("riskRating") String riskRating,@Param("compliance") String compliance,@Param("environment") String environment);
 
     @Query("select f.lifecycleState, count(f) from Finding f where f.reportSection.id=:sectionId and exists (select o.id from FindingObservation o join o.importBatch b where o.finding=f and b.active=true and (:application is null or lower(o.applicationName)=lower(:application)) and (:appTag is null or lower(o.appTag)=lower(:appTag)) and (:riskRating is null or lower(o.riskRating)=lower(:riskRating)) and (:compliance is null or lower(o.complianceStatus)=lower(:compliance)) and (:environment is null or lower(o.environment)=lower(:environment)) and (:admin=true or exists (select s.id from com.company.vapt.user.domain.UserScope s where s.user.id=:userId and ((s.ipAddress is not null and lower(s.ipAddress)=lower(o.ipAddress)) or (s.applicationName is not null and lower(s.applicationName)=lower(o.applicationName)))))) group by f.lifecycleState")
@@ -113,6 +115,53 @@ public interface FindingObservationRepository extends JpaRepository<FindingObser
     boolean existsCurrentContext(@Param("sectionId") String sectionId, @Param("ip") String ip,
             @Param("application") String application, @Param("appTag") String appTag,
             @Param("admin") boolean admin, @Param("userId") Long userId);
+
+    @Query(value="""
+        select coalesce(o.ip_address,''),coalesce(o.application_name,''),
+          case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else coalesce(o.app_tag,'') end,
+          count(distinct case when lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then o.severity else o.risk_rating end)='critical' then f.id end),
+          count(distinct case when lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then o.severity else o.risk_rating end)='high' then f.id end),
+          count(distinct case when lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then o.severity else o.risk_rating end)='medium' then f.id end),
+          count(distinct case when lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then o.severity else o.risk_rating end)='low' then f.id end),
+          count(distinct f.id)
+        from finding_observation o join import_batch b on b.id=o.import_batch_id join finding f on f.id=o.finding_id
+        where b.is_active=true and o.report_section_id=:sectionId
+          and (:ip is null or lower(o.ip_address)=lower(:ip))
+          and (:application is null or lower(o.application_name)=lower(:application))
+          and (:appTag is null or lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else o.app_tag end)=lower(:appTag))
+          and (:riskRating is null or lower(o.risk_rating)=lower(:riskRating))
+          and (:severity is null or lower(o.severity)=lower(:severity))
+          and (:compliance is null or lower(o.compliance_status)=lower(:compliance))
+          and (:environment is null or lower(o.environment)=lower(:environment))
+          and (:query is null or lower(coalesce(o.display_name,'')) like concat('%',lower(:query),'%') or lower(f.source_uid) like concat('%',lower(:query),'%'))
+          and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId and
+             ((s.ip_address is not null and lower(s.ip_address)=lower(o.ip_address)) or
+              (s.application_name is not null and lower(s.application_name)=lower(o.application_name)))))
+        group by coalesce(o.ip_address,''),coalesce(o.application_name,''),
+          case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else coalesce(o.app_tag,'') end
+        order by 1,2,3
+        """,countQuery="""
+        select count(*) from (select coalesce(o.ip_address,'') as ip_address_group,coalesce(o.application_name,'') as application_group,
+          case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else coalesce(o.app_tag,'') end as finding_group
+          from finding_observation o join import_batch b on b.id=o.import_batch_id join finding f on f.id=o.finding_id
+          where b.is_active=true and o.report_section_id=:sectionId
+            and (:ip is null or lower(o.ip_address)=lower(:ip))
+            and (:application is null or lower(o.application_name)=lower(:application))
+            and (:appTag is null or lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else o.app_tag end)=lower(:appTag))
+            and (:riskRating is null or lower(o.risk_rating)=lower(:riskRating)) and (:severity is null or lower(o.severity)=lower(:severity))
+            and (:compliance is null or lower(o.compliance_status)=lower(:compliance)) and (:environment is null or lower(o.environment)=lower(:environment))
+            and (:query is null or lower(coalesce(o.display_name,'')) like concat('%',lower(:query),'%') or lower(f.source_uid) like concat('%',lower(:query),'%'))
+            and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId and
+              ((s.ip_address is not null and lower(s.ip_address)=lower(o.ip_address)) or
+               (s.application_name is not null and lower(s.application_name)=lower(o.application_name)))))
+          group by coalesce(o.ip_address,''),coalesce(o.application_name,''),
+            case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else coalesce(o.app_tag,'') end) grouped_rows
+        """,nativeQuery=true)
+    Page<Object[]> pivotGroups(@Param("sectionId") String sectionId,@Param("admin") boolean admin,
+            @Param("userId") Long userId,@Param("ip") String ip,@Param("application") String application,
+            @Param("appTag") String appTag,@Param("riskRating") String riskRating,@Param("severity") String severity,
+            @Param("compliance") String compliance,@Param("environment") String environment,@Param("query") String query,
+            Pageable pageable);
 
     @Query(value="""
         select o.ip_address,o.application_name,o.app_tag,

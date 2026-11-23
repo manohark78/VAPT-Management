@@ -32,7 +32,9 @@ import java.util.*;
 
 @Service
 public class FindingWorkspaceService {
-    private static final Set<String> SECTIONS = Set.of("GDP_VA_REPORT", "INTERNAL_VA_BRINQA", "WIZ", "VERIZON_26_NETWORK_PT", "PT_VERIZON_GCP");
+    private static final Set<String> SECTIONS = Set.of("GDP_VA_REPORT", "INTERNAL_VA_BRINQA", "WIZ", "VERIZON_26_NETWORK_PT", "PT_VERIZON_GCP", "APPSEC_FINDINGS_PT");
+    private static final Set<String> SORT_FIELDS = Set.of("observedAt", "sourceRowNumber", "riskRating", "severity",
+            "appTag", "applicationName", "ipAddress", "environment");
     private final FindingObservationRepository observations; private final FindingRemediationActionRepository actions; private final FindingEventRepository events;
     private final AppUserRepository users; private final ReportSectionRegistry sections;
     private final PerformanceTimer timer; private final MeterRegistry meters; private final ObjectMapper json=JsonMapper.builder().build();
@@ -45,8 +47,18 @@ public class FindingWorkspaceService {
     public PageResponse<FindingRowDto> data(String sectionId, Authentication auth, int page, int size,
             String sort, String direction, String ip, String application, String appTag, String riskRating,
             String compliance, String environment, String query) {
+        return data(sectionId,auth,page,size,sort,direction,ip,application,appTag,riskRating,null,compliance,environment,query);
+    }
+
+    @Transactional(readOnly=true)
+    public PageResponse<FindingRowDto> data(String sectionId, Authentication auth, int page, int size,
+            String sort, String direction, String ip, String application, String appTag, String riskRating,
+            String severity, String compliance, String environment, String query) {
         String section=resolve(sectionId); UserContext user=context(auth);
-        String property=switch (sort==null?"observedAt":sort) {
+        requireAppSecAdmin(section,user);
+        String requestedSort=sort==null||sort.isBlank()?"observedAt":sort;
+        if(!SORT_FIELDS.contains(requestedSort)) throw new ValidationException("Unsupported finding sort field");
+        String property=switch (requestedSort) {
             case "riskRating" -> "riskRating"; case "severity" -> "severity"; case "appTag" -> "appTag";
             case "applicationName" -> "applicationName"; case "ipAddress" -> "ipAddress"; case "environment" -> "environment";
             case "sourceRowNumber" -> "sourceRecord.sourceRowNumber"; default -> "observedAt";
@@ -56,13 +68,20 @@ public class FindingWorkspaceService {
         // controller separately caps interactive requests at 100 rows.
         Pageable pageable=PageRequest.of(Math.max(0,page),Math.max(1,Math.min(1000,size)));
         long started=System.nanoTime();
-        Page<FindingObservation> found=observations.findCurrentPage(section,user.admin,user.userId,blankToNull(ip),blankToNull(application),blankToNull(appTag),blankToNull(riskRating),blankToNull(compliance),blankToNull(environment),blankToNull(query),property,order,pageable);
+        Page<FindingObservation> found=observations.findCurrentPage(section,user.admin,user.userId,blankToNull(ip),blankToNull(application),blankToNull(appTag),blankToNull(riskRating),blankToNull(compliance),blankToNull(environment),blankToNull(query),blankToNull(severity),property,order,pageable);
         List<UUID> ids=found.getContent().stream().filter(o->o.getFinding()!=null).map(o->o.getFinding().getId()).toList();
-        Map<UUID,FindingRemediationAction> latest=new HashMap<>();
-        if(!ids.isEmpty()) actions.findByFindingIdIn(ids).stream().forEach(a->latest.merge(a.getFinding().getId(),a,(x,y)->x.getCreatedAt().isAfter(y.getCreatedAt())?x:y));
+        Map<UUID,FindingRemediationAction> latestStatus=new HashMap<>();
+        Map<UUID,FindingRemediationAction> latestDate=new HashMap<>();
+        if(!ids.isEmpty()) actions.findByFindingIdIn(ids).forEach(a->{
+            UUID id=a.getFinding().getId();
+            if("REMEDIATION_DATE".equals(a.getActionType())) latestDate.merge(id,a,FindingWorkspaceService::newer);
+            else latestStatus.merge(id,a,FindingWorkspaceService::newer);
+        });
         Page<FindingRowDto> result=found.map(o->{
-            FindingRemediationAction action=o.getFinding()==null?null:latest.get(o.getFinding().getId());
-            return FindingRowDto.from(o,action==null?null:action.getActionType(),action==null?null:action.getSelectedDate(),sourceValues(o));
+            UUID id=o.getFinding()==null?null:o.getFinding().getId();
+            FindingRemediationAction status=id==null?null:latestStatus.get(id), date=id==null?null:latestDate.get(id);
+            String statusValue=status==null?null:"ALREADY_REMEDIATED".equals(status.getActionType())?"REMEDIATED":status.getActionType();
+            return FindingRowDto.from(o,statusValue,date==null?null:date.getSelectedDate(),sourceValues(o));
         });
         duration("data.search.total",section,"SUCCESS",started); meters.counter("data.search.rows","section",section).increment(result.getNumberOfElements());
         return PageResponse.from(result);
@@ -105,9 +124,11 @@ public class FindingWorkspaceService {
     }
 
     @Transactional(readOnly=true)
-    public PageResponse<CommentGroupDto> commentGroups(String sectionId,Authentication auth,int page,int size) {
+    public PageResponse<CommentGroupDto> commentGroups(String sectionId,Authentication auth,int page,int size,
+            String ip,String application,String appTag,String riskRating,String severity,String compliance,String environment,String query) {
         String section=resolve(sectionId); UserContext user=context(auth);
-        Page<Object[]> rows=observations.commentGroups(section,user.admin,user.userId,PageRequest.of(Math.max(0,page),Math.max(1,Math.min(100,size))));
+        requireAppSecAdmin(section,user);
+        Page<Object[]> rows=observations.pivotGroups(section,user.admin,user.userId,blankToNull(ip),blankToNull(application),blankToNull(appTag),blankToNull(riskRating),blankToNull(severity),blankToNull(compliance),blankToNull(environment),blankToNull(query),PageRequest.of(Math.max(0,page),Math.max(1,Math.min(100,size))));
         return PageResponse.from(rows.map(r->new CommentGroupDto(Objects.toString(r[0],""),Objects.toString(r[1],""),Objects.toString(r[2],""),
                 number(r[3]),number(r[4]),number(r[5]),number(r[6]),number(r[7]))));
     }
@@ -118,10 +139,17 @@ public class FindingWorkspaceService {
         boolean admin="ADMIN".equalsIgnoreCase(user.getRole());
         return new UserContext(user.getId(),user.getId().toString(),admin);
     }
-    private String resolve(String sectionId) { String id=sections.resolve(sectionId).name(); if(!SECTIONS.contains(id)) throw new ValidationException("AppSec Findings PT is excluded from this UID-based workspace"); return id; }
+    private String resolve(String sectionId) { String id=sections.resolve(sectionId).name(); if(!SECTIONS.contains(id)) throw new ValidationException("Unsupported report section: " + id); return id; }
     private String blankToNull(String value) { return value==null||value.isBlank()?null:value.trim(); }
     private Map<String,Long> aggregate(List<Object[]> rows) { Map<String,Long> values=new LinkedHashMap<>(); for(Object[] row:rows) values.put(row[0]==null?"UNSPECIFIED":row[0].toString(),((Number)row[1]).longValue()); return values; }
     private long number(Object value){return value==null?0:((Number)value).longValue();}
+    private static FindingRemediationAction newer(FindingRemediationAction previous,FindingRemediationAction next) {
+        return previous.getCreatedAt().isAfter(next.getCreatedAt())?previous:next;
+    }
+    private void requireAppSecAdmin(String section,UserContext user) {
+        if("APPSEC_FINDINGS_PT".equals(section)&&!user.admin())
+            throw new org.springframework.security.access.AccessDeniedException("AppSec findings are restricted to administrators until user scope rules are defined");
+    }
     private Map<String,String> sourceValues(FindingObservation o) {
         if(o.getSourceValues()==null) return Map.of();
         try { return json.readValue(o.getSourceValues(),json.getTypeFactory().constructMapType(Map.class,String.class,String.class)); }

@@ -18,6 +18,7 @@ import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
 import java.util.UUID;
+import java.util.List;
 
 @Repository
 public interface ImportBatchRepository extends JpaRepository<ImportBatch, UUID> {
@@ -31,6 +32,10 @@ public interface ImportBatchRepository extends JpaRepository<ImportBatch, UUID> 
     @EntityGraph(attributePaths = {"sourceFile", "reportSection"})
     Page<ImportBatch> findByReportSectionIdAndStatusOrderByCreatedAtDesc(
             String reportSectionId, com.company.vapt.ingestion.domain.ImportStatus status, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"sourceFile", "reportSection"})
+    List<ImportBatch> findByReportSectionIdAndStatusOrderByCreatedAtAsc(
+            String reportSectionId, com.company.vapt.ingestion.domain.ImportStatus status);
 
     @EntityGraph(attributePaths = {"sourceFile", "reportSection"})
     @Query("select b from ImportBatch b where b.id = :id")

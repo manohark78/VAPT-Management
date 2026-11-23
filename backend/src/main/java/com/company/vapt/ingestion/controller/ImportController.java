@@ -9,6 +9,7 @@ import com.company.vapt.user.service.UserScopeService;
 
 import com.company.vapt.common.response.ApiResponse;
 import com.company.vapt.common.response.PageResponse;
+import com.company.vapt.common.exception.ApiError;
 import com.company.vapt.common.exception.ResourceNotFoundException;
 import com.company.vapt.common.exception.ValidationException;
 import com.company.vapt.common.logging.CorrelationIdFilter;
@@ -105,7 +106,16 @@ public class ImportController {
         try {
             ResponseEntity<ApiResponse<ImportBatchDto>> response = uploadImportInternal(sectionId, file, completeSnapshot, authentication);
             ImportBatchDto uploadedBatch = response.getBody() != null ? response.getBody().getData() : null;
-            result = uploadedBatch != null && "FAILED".equals(uploadedBatch.status()) ? "FAILURE" : "SUCCESS";
+            if (uploadedBatch != null && "FAILED".equals(uploadedBatch.status())) {
+                result = "FAILURE";
+                String correlationId = correlationId();
+                String code = diagnosticCode(uploadedBatch);
+                ApiError error = ApiError.of(code, uploadedBatch.errorMessage(), correlationId,
+                        List.of("batchId=" + uploadedBatch.id(), "batchStatus=FAILED"));
+                return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
+                        .body(ApiResponse.failed(uploadedBatch, error, correlationId));
+            }
+            result = "SUCCESS";
             return response;
         } finally {
             Duration duration = Duration.between(startedAt, Instant.now());
@@ -279,5 +289,18 @@ public class ImportController {
     private String correlationId() {
         String id = MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY);
         return id != null ? id : "unknown";
+    }
+
+    private String diagnosticCode(ImportBatchDto batch) {
+        String details = importBatchRepository.findById(batch.id()).map(ImportBatch::getErrorDetails).orElse(null);
+        if (details != null) {
+            for (String field : details.split(";")) {
+                if (field.startsWith("code=")) {
+                    String code = field.substring("code=".length());
+                    if (code.matches("[A-Z0-9_]{1,80}")) return code;
+                }
+            }
+        }
+        return "IMPORT_PROCESSING_FAILED";
     }
 }

@@ -14,7 +14,6 @@ import com.company.vapt.finding.entity.FindingReconciliationRun;
 import com.company.vapt.user.repository.AppUserRepository;
 import com.company.vapt.ingestion.domain.ImportStatus;
 import com.company.vapt.ingestion.entity.ImportBatch;
-import com.company.vapt.report.domain.ReportSectionId;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,9 +44,6 @@ public class FindingReconciliationCoordinator {
                 .orElseThrow(() -> new ResourceNotFoundException("ImportBatch", batchId.toString()));
         if (!batch.getReportSection().getId().equals(sectionId)) {
             throw new ResourceNotFoundException("ImportBatch", batchId.toString());
-        }
-        if (ReportSectionId.APPSEC_FINDINGS_PT.name().equals(sectionId)) {
-            throw new ValidationException("AppSec Findings PT is excluded from UID reconciliation");
         }
         if (batch.getStatus() != ImportStatus.RECONCILING) {
             throw new ValidationException("The report import is not at the reconciliation stage");

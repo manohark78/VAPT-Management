@@ -52,8 +52,23 @@ public class CmdbManagementService {
         this.lookupProjection=lookupProjection;
     }
 
+    private static final List<String> DATASET_ORDER = List.of("JAS", "NETWORK", "GCP", "APP_INVENTORY", "HEADCOUNT");
+
     public List<Map<String,Object>> listDatasets(){
-        return datasets.findAll(Sort.by("datasetKey")).stream().map(d->{
+        Map<String, CmdbDataset> datasetMap = datasets.findAll().stream()
+                .collect(java.util.stream.Collectors.toMap(CmdbDataset::getDatasetKey, d -> d));
+        List<CmdbDataset> ordered = new ArrayList<>();
+        for (String key : DATASET_ORDER) {
+            if (datasetMap.containsKey(key)) {
+                ordered.add(datasetMap.get(key));
+            }
+        }
+        for (CmdbDataset d : datasetMap.values()) {
+            if (!DATASET_ORDER.contains(d.getDatasetKey())) {
+                ordered.add(d);
+            }
+        }
+        return ordered.stream().map(d->{
             Map<String,Object> m=new LinkedHashMap<>();m.put("id",d.getDatasetKey());m.put("name",d.getDisplayName());
             m.put("activeVersion",d.getActiveVersionId()==null?null:versionDto(versions.findById(d.getActiveVersionId()).orElse(null)));
             m.put("fields",type(d.getDatasetKey()).fields());m.put("requiredFields",type(d.getDatasetKey()).fields().stream().filter(f->type(d.getDatasetKey()).required(f)).toList());return m;
@@ -160,7 +175,22 @@ public class CmdbManagementService {
         return new Inspection(worksheetList,candidates.isEmpty()?fallbacks:candidates);
     }
     private Map<String,Object> candidate(int sheet,String name,int row,List<String> headers,Map<String,Object> mapping){Map<String,Object> c=new LinkedHashMap<>();c.put("sheetIndex",sheet);c.put("sheetName",name);c.put("headerRow",row);c.put("headers",headers);c.put("suggestedMapping",mapping);c.put("matchedFields",mapping.size());return c;}
-    private Map<String,Object> suggest(CmdbDatasetType type,List<String> headers){Map<String,Object> map=new LinkedHashMap<>();for(int i=0;i<headers.size();i++){String normalized=normalize(headers.get(i));for(String field:type.fields())if(normalized.equals(normalize(field)) && !map.containsKey(field)){map.put(field,i);break;}}return map;}
+    private Map<String,Object> suggest(CmdbDatasetType type,List<String> headers){
+        Map<String,Object> map=new LinkedHashMap<>();
+        for(int i=0;i<headers.size();i++){
+            String normalized=normalize(headers.get(i));
+            for(String field:type.fields()){
+                boolean match = normalized.equals(normalize(field))
+                        || (field.equals("Host") && (normalized.equals("hostname") || normalized.equals("host")))
+                        || (field.equals("FQDN") && (normalized.equals("networkdnsrecord") || normalized.equals("dnsname")));
+                if(match && !map.containsKey(field)){
+                    map.put(field,i);
+                    break;
+                }
+            }
+        }
+        return map;
+    }
     private void validateMapping(CmdbDatasetType type,List<String> headers,Map<String,Integer> mapping){if(mapping==null)throw new ValidationException("Column mapping is required");Set<Integer> used=new HashSet<>();for(var e:mapping.entrySet()){if(!type.fields().contains(e.getKey())||e.getValue()==null||e.getValue()<0||e.getValue()>=headers.size()||!used.add(e.getValue()))throw new ValidationException("Mapping contains an unknown field, invalid column, or duplicate source column");}for(String field:type.fields())if(type.required(field)&&!mapping.containsKey(field))throw new ValidationException("Required field is not mapped: "+field);}
     private Map<String,Object> profileSample(CmdbVersion v,CmdbDatasetType type,int sheet,int header,List<String> headers,Map<String,?> suggested){Map<String,Integer> m=new LinkedHashMap<>();suggested.forEach((k,val)->{if(val instanceof Number n)m.put(k,n.intValue());});for(var e:m.entrySet())if(!type.fields().contains(e.getKey())||e.getValue()<0||e.getValue()>=headers.size())throw new ValidationException("Preview mapping contains an invalid source column");Map<String,ColumnProfile> p=new LinkedHashMap<>();m.keySet().forEach(k->p.put(k,new ColumnProfile()));final int[] seen={0};readRows(v,sheet,header,(r,c)->{if(r>header&&seen[0]<500&&!blank(c)){for(var e:m.entrySet())p.get(e.getKey()).accept(at(c,e.getValue()));seen[0]++;}});Map<String,Object> out=new LinkedHashMap<>();p.forEach((k,val)->out.put(k,val.toMap()));out.put("sampleRows",seen[0]);return out;}
     private void readRows(CmdbVersion v,int sheet,int header,RowConsumer consumer){try{workbookReader.read(storage.resolve(v.getStoragePath()),extension(v.getOriginalFilename()),r->{if(r.sheetIndex()==sheet)consumer.accept(r.rowNumber(),r.values());});}catch(RuntimeException e){throw new ValidationException("Unable to stream selected worksheet");}}
