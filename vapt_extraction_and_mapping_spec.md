@@ -25,8 +25,6 @@ Extract the following columns from each report. **Do not extract or include the 
 ### 2.2 AppSec Findings PT
 
 Extract:
-
-- `Finding ID`
 - `Record Id`
 - `Primary Owner`
 - `Title`
@@ -388,16 +386,15 @@ The processed datasets must contain the following columns in the stated order. D
 
 ### 9.6 AppSec Findings PT
 
-1. `Finding ID`
-2. `Record Id`
-3. `Primary Owner`
-4. `Email`
-5. `Title`
-6. `Severity`
-7. `Detailed Finding Description`
-8. `CM4`
-9. `CM5`
-10. `CM6`
+1. `Record Id`
+2. `Primary Owner`
+3.  `Email`
+4.  `Title`
+5. `Severity`
+6. `Detailed Finding Description`
+7. `CM4`
+8. `CM5`
+9. `CM6`
 
 ---
 
