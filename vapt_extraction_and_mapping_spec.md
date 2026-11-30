@@ -36,7 +36,7 @@ Extract:
 | Dataset | Columns to extract |
 |---|---|
 | TuHeadCount EE & CWR | `Preferred Name`, `Associate's Email`, `CM4`, `CM5`, `CM6` |
-| JAS Inventory | `Name`, `Hostname`, `IP Address`, `Environment`, `Tu_AppName`, `OwnedBy`, `Public Facing Application`, `Application ID` |
+| Server Inventory | `Name`, `Hostname`, `IP Address`, `Environment`, `Tu_AppName`, `OwnedBy`, `Public Facing Application`, `Application ID` |
 | GCP Inventory | `Name`, `Hostname`, `IP Address`, `Environment`, `Tu_AppName`, `OwnedBy`, `Public Facing Application`, `Application ID` |
 | Network Inventory | `Name`, `Hostname`, `IP Address`, `Environment`, `Tu_AppName`, `OwnedBy`, `Public Facing Application`, `Application ID` |
 | Application Inventory | `ApplicationId`, `Plan Application Owner 1`, `Plan Application Owner 2` |
@@ -107,7 +107,7 @@ Normalize `Targets` and compare it independently against the `Hostname` column i
 
 | Inventory | `Asset` classification when matched |
 |---|---|
-| JAS Inventory | `Server` |
+| Server Inventory | `Server` |
 | Network Inventory | `Network` |
 | GCP Inventory | `GCP/Cloud` |
 | No match in any of the three inventories | `Unidentified` |
