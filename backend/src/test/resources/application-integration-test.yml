@@ -1,0 +1,20 @@
+spring:
+  config:
+    import: classpath:application-postgresql.yml
+  datasource:
+    url: ${VAPT_PG_TEST_URL:${VAPT_DB_URL}}
+    username: ${VAPT_PG_TEST_USERNAME:${VAPT_DB_USERNAME}}
+    password: ${VAPT_PG_TEST_PASSWORD:${VAPT_DB_PASSWORD}}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    target: 23
+
+vapt:
+  observations:
+    storage-mode: section
+  storage:
+    root-dir: ./target/pg-test-storage
+  security:
+    admin-initial-password: PgIntegrationTestAdmin!42

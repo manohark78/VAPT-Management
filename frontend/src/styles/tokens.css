@@ -1,0 +1,96 @@
+:root {
+  /* ==========================================================================
+     VAPT Management Platform — Design Tokens
+     TransUnion CIBIL–inspired Enterprise Security Palette (100% Offline)
+     ========================================================================== */
+
+  /* Surface & Canvas */
+  --color-bg: #f5f7fa;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f8fafc;
+  --color-surface-muted: #f1f5f9;
+  --color-surface-hover: #f0f7fb;
+
+  /* Borders */
+  --color-border: #dce4ee;
+  --color-border-strong: #c2d0e0;
+
+  /* Brand & Accents */
+  --color-navy-900: #0a2240;
+  --color-navy-800: #112e51;
+  --color-primary: #007aa3;
+  --color-primary-dark: #0a2240;
+  --color-primary-light: #00a6ca;
+  --color-primary-hover: #005f80;
+  --color-primary-soft: #e6f4f9;
+  --color-teal-accent: #00a6ca;
+
+  /* Selective Yellow Highlight */
+  --color-accent: #fcd800;
+  --color-accent-hover: #e5c300;
+  --color-accent-soft: #fef9c3;
+
+  /* Typography Colors */
+  --color-text-main: #0f2537;
+  --color-text-secondary: #334e68;
+  --color-text-muted: #5c7089;
+  --color-text-on-dark: #ffffff;
+
+  /* Semantic Status */
+  --color-success: #0d9488;
+  --color-success-bg: #e6f7f5;
+  --color-success-border: #99e2d8;
+  --color-success-text: #0f5c54;
+
+  --color-warning: #d97706;
+  --color-warning-bg: #fef3c7;
+  --color-warning-border: #fcd34d;
+  --color-warning-text: #854d0e;
+
+  --color-danger: #dc2626;
+  --color-danger-bg: #fef2f2;
+  --color-danger-border: #fecaca;
+  --color-danger-text: #991b1b;
+
+  /* Offline Typography System */
+  --font-family: 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'Cascadia Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+
+  /* Type Scale */
+  --text-eyebrow: 0.6875rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.625rem;
+
+  /* Spacing Scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+
+  /* Radii */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgba(10, 34, 64, 0.05);
+  --shadow-md: 0 4px 12px rgba(10, 34, 64, 0.08);
+  --shadow-modal: 0 20px 45px rgba(10, 34, 64, 0.22);
+
+  /* Focus Ring */
+  --focus-ring: 0 0 0 3px rgba(0, 122, 163, 0.24);
+
+  /* Layout */
+  --header-height: 60px;
+  --sidebar-width: 264px;
+  --content-max-width: 1380px;
+}

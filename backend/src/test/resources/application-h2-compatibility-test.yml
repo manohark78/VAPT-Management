@@ -1,0 +1,25 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:vapt_h2_compatibility;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    database-platform: org.hibernate.dialect.H2Dialect
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    clean-disabled: false
+    target: 23
+
+vapt:
+  observations:
+    storage-mode: section
+  security:
+    admin-initial-password: test-admin-secret-pass
+  storage:
+    root-dir: ./target/h2-compatibility-test-storage
+
+logging:
+  level:
+    org.flywaydb: INFO
