@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import org.hibernate.Length;
 
 import java.util.UUID;
 
@@ -17,7 +18,7 @@ public class CmdbRecordLookup {
     @Column(name = "source_row_number", nullable = false) private int sourceRowNumber;
     @Column(name = "field_name", nullable = false, length = 120) private String fieldName;
     @Column(name = "value_hash", nullable = false, length = 64) private String valueHash;
-    @Column(name = "normalized_value", nullable = false, columnDefinition = "CLOB") private String normalizedValue;
+    @Column(name = "normalized_value", nullable = false, length = Length.LONG32) private String normalizedValue;
 
     protected CmdbRecordLookup() { }
 

@@ -3,6 +3,7 @@ package com.company.vapt.ingestion.entity;
 import com.company.vapt.ingestion.domain.ImportStatus;
 import com.company.vapt.report.entity.ReportSection;
 import jakarta.persistence.*;
+import org.hibernate.Length;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -59,8 +60,7 @@ public class ImportBatch {
     @Column(name = "error_message", length = 2000)
     private String errorMessage;
 
-    @Lob
-    @Column(name = "error_details")
+    @Column(name = "error_details", length = Length.LONG32)
     private String errorDetails;
 
     @Column(name = "created_at", nullable = false)
@@ -94,6 +94,8 @@ public class ImportBatch {
         this.active = true;
         this.activeSectionId = this.reportSection.getId();
         this.completedAt = Instant.now();
+        this.errorMessage = null;
+        this.errorDetails = null;
     }
 
     public void deactivate() {

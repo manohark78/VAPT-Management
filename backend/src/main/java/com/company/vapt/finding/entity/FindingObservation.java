@@ -4,6 +4,7 @@ import com.company.vapt.ingestion.entity.ImportBatch;
 import com.company.vapt.ingestion.entity.ReportImportRecord;
 import com.company.vapt.report.entity.ReportSection;
 import jakarta.persistence.*;
+import org.hibernate.Length;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -36,6 +37,10 @@ public class FindingObservation {
     @JoinColumn(name = "report_import_record_id")
     private ReportImportRecord sourceRecord;
 
+    /** Exact run containing the CMDB versions used to enrich this source observation. */
+    @Column(name = "enrichment_run_id")
+    private UUID enrichmentRunId;
+
     @Column(nullable = false, length = 32)
     private String classification;
 
@@ -48,15 +53,15 @@ public class FindingObservation {
     @Column(name = "observed_at", nullable = false)
     private Instant observedAt;
 
-    @Column(name = "source_values", columnDefinition = "CLOB") private String sourceValues;
+    @Column(name = "source_values", length = Length.LONG32) private String sourceValues;
     @Column(name = "risk_rating", length = 120) private String riskRating;
     @Column(name = "risk_score", length = 120) private String riskScore;
     @Column(name = "compliance_status", length = 120) private String complianceStatus;
     @Column(name = "severity", length = 120) private String severity;
     @Column(name = "finding_type", length = 500) private String findingType;
     @Column(name = "port", length = 120) private String port;
-    @Column(name = "results", columnDefinition = "CLOB") private String results;
-    @Column(name = "targets", columnDefinition = "CLOB") private String targets;
+    @Column(name = "results", length = Length.LONG32) private String results;
+    @Column(name = "targets", length = Length.LONG32) private String targets;
     @Column(name = "display_name", length = 2000) private String displayName;
     @Column(name = "app_tag", length = 500) private String appTag;
     @Column(name = "ip_address", length = 255) private String ipAddress;
@@ -94,11 +99,18 @@ public class FindingObservation {
     public FindingObservation(UUID id, Finding finding, ImportBatch batch, ReportSection section,
                               ReportImportRecord sourceRecord, String classification,
                               String identityIssue, Instant observedAt, SnapshotValues values) {
+        this(id, finding, batch, section, sourceRecord, classification, identityIssue, observedAt, values, null);
+    }
+
+    public FindingObservation(UUID id, Finding finding, ImportBatch batch, ReportSection section,
+                              ReportImportRecord sourceRecord, String classification,
+                              String identityIssue, Instant observedAt, SnapshotValues values, UUID enrichmentRunId) {
         this.id = id;
         this.finding = finding;
         this.importBatch = batch;
         this.reportSection = section;
         this.sourceRecord = sourceRecord;
+        this.enrichmentRunId = enrichmentRunId;
         this.classification = classification;
         this.identityIssue = identityIssue;
         this.observedAt = observedAt;
@@ -124,6 +136,7 @@ public class FindingObservation {
     public ImportBatch getImportBatch() { return importBatch; }
     public ReportSection getReportSection() { return reportSection; }
     public ReportImportRecord getSourceRecord() { return sourceRecord; }
+    public UUID getEnrichmentRunId() { return enrichmentRunId; }
     public String getClassification() { return classification; }
     public String getPreviousStateClassification() { return previousStateClassification; }
     public void setPreviousStateClassification(String classification) { this.previousStateClassification=classification; }

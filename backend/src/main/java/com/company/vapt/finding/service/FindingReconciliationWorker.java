@@ -8,7 +8,6 @@ import com.company.vapt.finding.entity.FindingEvent;
 import com.company.vapt.finding.entity.FindingObservation;
 import com.company.vapt.finding.entity.FindingReconciliationRun;
 import com.company.vapt.finding.repository.FindingEventRepository;
-import com.company.vapt.finding.repository.FindingObservationRepository;
 import com.company.vapt.finding.repository.FindingReconciliationRunRepository;
 import com.company.vapt.finding.repository.FindingRemediationActionRepository;
 import com.company.vapt.finding.repository.FindingRepository;
@@ -33,6 +32,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.*;
@@ -40,12 +41,13 @@ import java.util.*;
 /** Serializes reconciliation per report section and flushes bounded row chunks in one transaction. */
 @Service
 public class FindingReconciliationWorker {
+    private static final Logger log = LoggerFactory.getLogger(FindingReconciliationWorker.class);
     private final FindingReconciliationRunRepository runs;
     private final ImportBatchRepository batches;
     private final ReportSectionRepository sections;
     private final ReportImportRecordRepository reportRecords;
     private final FindingRepository findings;
-    private final FindingObservationRepository observations;
+    private final SectionObservationRepository sectionObservations;
     private final FindingEventRepository events;
     private final AuditService audit;
     private final PerformanceTimer performanceTimer;
@@ -58,7 +60,7 @@ public class FindingReconciliationWorker {
 
     public FindingReconciliationWorker(FindingReconciliationRunRepository runs, ImportBatchRepository batches,
             ReportSectionRepository sections, ReportImportRecordRepository reportRecords,
-            FindingRepository findings, FindingObservationRepository observations, FindingEventRepository events,
+            FindingRepository findings, SectionObservationRepository sectionObservations, FindingEventRepository events,
             AuditService audit, PerformanceTimer performanceTimer, EntityManager entityManager,
             EnrichmentRunRepository enrichmentRuns, ReportRecordEnrichmentRepository enrichments,
             FindingRemediationActionRepository remediationActions,
@@ -68,7 +70,7 @@ public class FindingReconciliationWorker {
         this.sections = sections;
         this.reportRecords = reportRecords;
         this.findings = findings;
-        this.observations = observations;
+        this.sectionObservations = sectionObservations;
         this.events = events;
         this.audit = audit;
         this.performanceTimer = performanceTimer;
@@ -91,19 +93,22 @@ public class FindingReconciliationWorker {
         sections.findByIdWithPessimisticLock(sectionId).orElseThrow();
         long started = System.nanoTime();
         long processed = 0;
+        long baselineRows = 0;
         long newRows = 0;
         long existingRows = 0;
         long unmatchedRows = 0;
         long closedRows = 0, reopenedRows = 0, returnedRows = 0, missingRows = 0;
-        int lastRow = 0;
+        int lastRow = run.getLastSourceRowNumber();
+        boolean baseline = !batches.existsByReportSectionIdAndStatus(sectionId,
+                com.company.vapt.ingestion.domain.ImportStatus.COMMITTED);
         UUID enrichmentRunId = enrichmentRuns.findFirstByImportBatchIdAndStatusOrderByStartedAtDesc(batchId, "COMPLETED")
                 .map(enrichmentRun -> enrichmentRun.getId()).orElse(null);
 
-        while (true) {
+        if ("SOURCE".equals(run.getReconciliationPhase())) {
             List<ReportImportRecord> sourceChunk = reportRecords
                     .findByImportBatchIdAndSourceRowNumberGreaterThanOrderBySourceRowNumberAsc(
                             batchId, lastRow, PageRequest.of(0, chunkSize));
-            if (sourceChunk.isEmpty()) break;
+            if (!sourceChunk.isEmpty()) {
             lastRow = sourceChunk.getLast().getSourceRowNumber();
             Instant observedAt = Instant.now();
             List<UUID> sourceIds = sourceChunk.stream().map(ReportImportRecord::getId).toList();
@@ -177,7 +182,10 @@ public class FindingReconciliationWorker {
                         unmatchedRows++;
                     } else {
                         selected = candidates.getFirst();
-                        if (newByIdentity.containsKey(identity)) { classification = "NEW"; newRows++; }
+                        if (newByIdentity.containsKey(identity)) {
+                            if (baseline) { classification = "BASELINE"; baselineRows++; }
+                            else { classification = "NEW"; newRows++; }
+                        }
                         else if ("CLOSED".equals(selected.getLifecycleState())) {
                             classification = "REOPENED"; closedRows++; reopenedRows++;
                             eventChunk.add(new FindingEvent(UUID.randomUUID(), selected, batchRef, source,
@@ -185,63 +193,97 @@ public class FindingReconciliationWorker {
                             selected.reopen(observedAt);
                         } else if (priorActionIds.contains(selected.getId())) {
                             classification = "RETURNED_UNRESOLVED"; returnedRows++;
-                        } else { classification = "EXISTING_OPEN"; existingRows++; }
+                        } else { classification = "CARRIED"; existingRows++; }
                     }
                 }
                 FindingObservation observation=new FindingObservation(UUID.randomUUID(), selected, batchRef, sectionRef,
-                        source, classification, issue, observedAt, snapshot(source, enrichmentBySource.get(source.getId()), selected));
+                        source, classification, issue, observedAt, snapshot(source, enrichmentBySource.get(source.getId()), selected),
+                        enrichmentRunId);
                 if("REOPENED".equals(classification)) observation.setPreviousStateClassification("EXISTING_CLOSED");
                 observationChunk.add(observation);
                 if (selected != null) eventChunk.add(new FindingEvent(UUID.randomUUID(), selected, batchRef,
                         source, classification, observedAt, run.getActorUserId(), null));
             }
-            observations.saveAll(observationChunk);
+            sectionObservations.saveAll(sectionId, observationChunk);
             events.saveAll(eventChunk);
             entityManager.flush();
             entityManager.clear();
+            FindingReconciliationRun progress = runs.findById(runId).orElseThrow();
+            progress.recordChunk(lastRow, "SOURCE", processed, baselineRows, newRows, existingRows,
+                    unmatchedRows, closedRows, reopenedRows, returnedRows, 0);
+            log.info("operation=observation.persistence event=chunk_completed status=SUCCESS batchId={} runId={} reportType={} targetTables={} rowsProcessed={} rowsPersisted={} durationMs={} checkpointPhase=SOURCE lastSourceRow={}",
+                    batchId, runId, sectionId, String.join(",", sectionObservations.writeTargets(sectionId)),
+                    sourceChunk.size(), observationChunk.size(), elapsedMillis(started), lastRow);
+            log.info("operation=finding.reconciliation event=checkpoint status=COMMITTED batchId={} runId={} reportType={} phase=SOURCE lastSourceRow={} chunkRows={} baseline={} added={} carried={} reopened={} unmatched={}",
+                    batchId, runId, sectionId, lastRow, processed, baselineRows, newRows, existingRows,
+                    reopenedRows, unmatchedRows);
+            return result(progress, false);
+            }
+            if (!batch.isCompleteSnapshot()) {
+                run.recordChunk(lastRow, "COMPLETE", 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            } else {
+                run.recordChunk(lastRow, "MISSING", 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            }
         }
 
-        if (batch.isCompleteSnapshot()) {
-            int page = 0;
-            org.springframework.data.domain.Page<Finding> missing;
-            do {
-                missing = findings.findOpenMissingFromBatch(sectionId, batchId, PageRequest.of(page++, chunkSize,
-                        org.springframework.data.domain.Sort.by("sourceUid").ascending().and(org.springframework.data.domain.Sort.by("id").ascending())));
-                List<FindingObservation> missingObservations = new ArrayList<>(missing.getNumberOfElements());
-                List<FindingEvent> missingEvents = new ArrayList<>(missing.getNumberOfElements());
-                Map<UUID,FindingObservation> priorByFinding=missing.isEmpty()?Map.of():observations.findLatestForFindings(
-                        missing.getContent().stream().map(Finding::getId).toList()).stream().collect(java.util.stream.Collectors.toMap(o->o.getFinding().getId(),o->o));
+        if ("MISSING".equals(run.getReconciliationPhase())) {
+                List<Finding> missing = sectionObservations.findOpenMissingFromBatch(sectionId, batchId,
+                        run.getLastMissingFindingId(), chunkSize);
+                if (!missing.isEmpty()) {
+                List<FindingObservation> missingObservations = new ArrayList<>(missing.size());
+                List<FindingEvent> missingEvents = new ArrayList<>(missing.size());
+                Map<UUID,FindingObservation> priorByFinding=sectionObservations.findLatestForFindings(
+                        sectionId, missing.stream().map(Finding::getId).toList()).stream()
+                        .collect(java.util.stream.Collectors.toMap(o->o.getFinding().getId(),o->o));
                 Instant at = Instant.now();
-                for (Finding finding : missing.getContent()) {
+                for (Finding finding : missing) {
                     ImportBatch batchRef = entityManager.getReference(ImportBatch.class, batchId);
                     ReportSection sectionRef = entityManager.getReference(ReportSection.class, sectionId);
                     missingObservations.add(new FindingObservation(UUID.randomUUID(), finding, batchRef, sectionRef,
                             null, "MISSING_FROM_COMPLETE_SNAPSHOT", null, at,
-                            priorByFinding.containsKey(finding.getId())?priorByFinding.get(finding.getId()).snapshotValues():null));
+                            priorByFinding.containsKey(finding.getId())?priorByFinding.get(finding.getId()).snapshotValues():null,
+                            priorByFinding.containsKey(finding.getId())?priorByFinding.get(finding.getId()).getEnrichmentRunId():null));
                     missingEvents.add(new FindingEvent(UUID.randomUUID(), finding, batchRef, null,
                             "MISSING_FROM_COMPLETE_SNAPSHOT", at, run.getActorUserId(),
                             "Complete snapshot indicates absence; closure requires administrator review"));
                 }
-                observations.saveAll(missingObservations); events.saveAll(missingEvents);
-                missingRows += missing.getNumberOfElements();
+                sectionObservations.saveAll(sectionId, missingObservations); events.saveAll(missingEvents);
+                missingRows += missing.size();
                 entityManager.flush(); entityManager.clear();
-            } while (missing.hasNext());
+                FindingReconciliationRun progress = runs.findById(runId).orElseThrow();
+                progress.advanceMissingCursor(missing.getLast().getId());
+                progress.recordChunk(progress.getLastSourceRowNumber(), "MISSING", 0, 0, 0, 0, 0, 0, 0, 0, missingRows);
+                log.info("operation=observation.persistence event=chunk_completed status=SUCCESS batchId={} runId={} reportType={} targetTables={} rowsProcessed={} rowsPersisted={} durationMs={} checkpointPhase=MISSING lastFindingId={}",
+                        batchId, runId, sectionId, String.join(",", sectionObservations.writeTargets(sectionId)),
+                        missing.size(), missingObservations.size(), elapsedMillis(started), missing.getLast().getId());
+                log.info("operation=finding.reconciliation event=checkpoint status=COMMITTED batchId={} runId={} reportType={} phase=MISSING lastFindingId={} chunkRows={} missing={}",
+                        batchId, runId, sectionId, missing.getLast().getId(), missing.size(), missingRows);
+                return result(progress, false);
+                }
         }
 
         FindingReconciliationRun completed = runs.findById(runId).orElseThrow();
-        completed.complete(processed, newRows, existingRows, unmatchedRows, closedRows, reopenedRows,
-                returnedRows, missingRows, Instant.now());
+        completed.completeFromProgress(Instant.now());
         audit.recordInWorkflowTransaction(completed.getActorUserId(), "ADMIN",
                 "FINDING_RECONCILIATION_COMPLETED", "FINDING_RECONCILIATION_RUN", runId.toString(),
-                "section=" + sectionId + ";batchId=" + batchId + ";processed=" + processed
-                        + ";new=" + newRows + ";existingOpen=" + existingRows
-                        + ";unmatchedIdentity=" + unmatchedRows + ";existingClosed=" + closedRows
-                        + ";reopened=" + reopenedRows + ";returnedUnresolved=" + returnedRows
-                        + ";missingFromCompleteSnapshot=" + missingRows);
+                "section=" + sectionId + ";batchId=" + batchId + ";processed=" + completed.getProcessedRows()
+                        + ";baseline=" + completed.getBaselineFindings() + ";new=" + completed.getNewFindings() + ";carried=" + completed.getExistingOpen()
+                        + ";unmatchedIdentity=" + completed.getUnmatchedIdentity() + ";existingClosed=" + completed.getExistingClosed()
+                        + ";reopened=" + completed.getReopenedFindings() + ";returnedUnresolved=" + completed.getReturnedUnresolved()
+                        + ";missingFromCompleteSnapshot=" + completed.getMissingSnapshot());
         performanceTimer.recordDuration("finding.reconciliation", "RECONCILING", "SUCCESS",
                 java.time.Duration.ofNanos(Math.max(0, System.nanoTime() - started)));
-        return new ReconciliationResult(processed, newRows, existingRows, unmatchedRows,
-                closedRows, reopenedRows, returnedRows, missingRows);
+        return result(completed, true);
+    }
+
+    private long elapsedMillis(long startedNanos) {
+        return Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000L);
+    }
+
+    private ReconciliationResult result(FindingReconciliationRun run, boolean complete) {
+        return new ReconciliationResult(run.getProcessedRows(), run.getBaselineFindings(), run.getNewFindings(),
+                run.getExistingOpen(), run.getUnmatchedIdentity(), run.getExistingClosed(), run.getReopenedFindings(),
+                run.getReturnedUnresolved(), run.getMissingSnapshot(), complete);
     }
 
     @SuppressWarnings("unchecked")
@@ -262,7 +304,8 @@ public class FindingReconciliationWorker {
             if (publicFacing == null) {
                 publicFacing = string(enriched.get("publicFacingApplication"));
             }
-            String email = string(headcount.get("Associated's Email"));
+            String email = string(headcount.get("Associate's Email"));
+            if (email == null) email = string(headcount.get("Associated's Email"));
             if (email == null) email = string(headcount.get("Email"));
             String ownedBy = string(jas.get("OwnedBy"));
             if (ownedBy == null) ownedBy = fields.get("Primary Owner");
@@ -281,6 +324,7 @@ public class FindingReconciliationWorker {
 
     private String string(Object value) { return value == null ? null : value.toString(); }
 
-    public record ReconciliationResult(long processedRows, long newFindings, long existingOpen,
-            long unmatchedIdentity, long existingClosed, long reopened, long returnedUnresolved, long missingFromCompleteSnapshot) { }
+    public record ReconciliationResult(long processedRows, long baselineFindings, long newFindings, long existingOpen,
+            long unmatchedIdentity, long existingClosed, long reopened, long returnedUnresolved,
+            long missingFromCompleteSnapshot, boolean complete) { }
 }

@@ -8,12 +8,15 @@ import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import org.hibernate.Length;
+import org.hibernate.annotations.BatchSize;
 
 import java.time.Instant;
 import java.util.UUID;
 
 /** Recognised source values for one validated report row in a particular import snapshot. */
 @Entity
+@BatchSize(size = 100)
 @Table(name = "report_import_record", uniqueConstraints = {
         @jakarta.persistence.UniqueConstraint(name = "uq_report_import_record_row", columnNames = {"import_batch_id", "source_row_number"})
 })
@@ -33,7 +36,7 @@ public class ReportImportRecord {
     @Column(name = "source_identity", nullable = false, length = 1000)
     private String sourceIdentity;
 
-    @Column(name = "source_values", nullable = false, columnDefinition = "CLOB")
+    @Column(name = "source_values", nullable = false, length = Length.LONG32)
     private String sourceValues;
 
     @Column(name = "created_at", nullable = false)

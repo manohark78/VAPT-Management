@@ -2,6 +2,7 @@ package com.company.vapt.enrichment.entity;
 
 import com.company.vapt.ingestion.entity.ReportImportRecord;
 import jakarta.persistence.*;
+import org.hibernate.Length;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -16,7 +17,7 @@ public class ReportRecordEnrichment {
     @JoinColumn(name = "report_import_record_id", nullable = false) private ReportImportRecord sourceRecord;
     @Column(name = "source_row_number", nullable = false) private int sourceRowNumber;
     @Column(name = "target_ordinal", nullable = false) private int targetOrdinal;
-    @Column(name = "original_target", columnDefinition = "CLOB") private String originalTarget;
+    @Column(name = "original_target", length = Length.LONG32) private String originalTarget;
     @Column(name = "target_type", nullable = false, length = 24) private String targetType;
     @Column(name = "target_match_status", nullable = false, length = 24) private String targetMatchStatus;
     @Column(name = "match_reason", length = 80) private String matchReason;
@@ -25,8 +26,8 @@ public class ReportRecordEnrichment {
     @Column(name = "application_name_status", length = 40) private String applicationNameStatus;
     @Column(name = "owner_resolution_status", nullable = false, length = 24) private String ownerResolutionStatus;
     @Column(name = "application_resolution_status", nullable = false, length = 24) private String applicationResolutionStatus;
-    @Column(name = "enriched_values_json", nullable = false, columnDefinition = "CLOB") private String enrichedValuesJson;
-    @Column(name = "candidate_details_json", nullable = false, columnDefinition = "CLOB") private String candidateDetailsJson;
+    @Column(name = "enriched_values_json", nullable = false, length = Length.LONG32) private String enrichedValuesJson;
+    @Column(name = "candidate_details_json", nullable = false, length = Length.LONG32) private String candidateDetailsJson;
     @Column(name = "created_at", nullable = false) private Instant createdAt;
 
     protected ReportRecordEnrichment() { }

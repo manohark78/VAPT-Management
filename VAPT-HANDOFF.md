@@ -183,3 +183,11 @@ Verification on 2026-11-23:
 - Backend clean suite: 147 tests, 0 failures, 0 errors, 1 skipped; Maven `BUILD SUCCESS`.
 - Frontend `npm.cmd run build`: TypeScript and production build succeeded; Vite reports a 1,266.71 kB JavaScript chunk (415.79 kB gzip), above the 500 kB advisory threshold.
 - Sequential import verification used temporary H2 and test CMDB fixtures; the actual historical report and CMDB files were not reprocessed. Review the failed batches in the development database and confirm/activate the required current reference versions before retrying business imports.
+
+## Current implementation handoff — 2026-11-29
+
+The newer status is recorded in `IMPLEMENTATION-PROGRESS.md` and `BASELINE-STATUS.md`; those files supersede this document's older verification claims for the current working tree. Phase 8 has started with a PowerShell API latency probe and a read-only PostgreSQL table/index footprint and `EXPLAIN` script. The probe's PowerShell parser check and `git diff --check` passed, but it has not been run against an application or dataset. No Phase 8 performance numbers are verified. Maven, PostgreSQL measurements, scale runs and Phase 6/7 database acceptance remain pending. See `backend/scripts/performance/README.md` for safe invocation and limitations.
+
+## Phase 9 handoff — 2026-11-29
+
+The README now uses direct Maven commands and current Node/Java prerequisites. `SECOND-LAPTOP-SETUP.md` documents fresh-clone setup and coordinated H2/PostgreSQL plus upload backup/restore procedures. Root ignore rules cover local PostgreSQL data and common dump files. These procedures have not been exercised; no fresh-clone build or restore result is claimed. Continue recording verified status in `IMPLEMENTATION-PROGRESS.md` and `BASELINE-STATUS.md`.

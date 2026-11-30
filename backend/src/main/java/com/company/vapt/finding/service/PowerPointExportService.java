@@ -37,7 +37,7 @@ public class PowerPointExportService {
         var sectionMeta=sections.getMetadata(sectionId); String section=sectionMeta.id().name(); String displayName=sectionMeta.displayName();
         var user=workspace.context(auth); long started=System.nanoTime(); String result="FAILURE";
         try(XMLSlideShow deck=openTemplate()) {
-            DashboardDto data=workspace.dashboard(sectionId,auth,filters.application(),filters.appTag(),filters.riskRating(),filters.compliance(),filters.environment());
+            DashboardDto data=workspace.dashboard(sectionId,auth,filters.application(),filters.appTag(),filters.riskRating(),filters.compliance(),filters.environment(),null,null);
             titleSlide(deck,displayName,data);
             chartSlide(deck,"Risk and compliance",data.riskRating(),data.complianceStatus());
             chartSlide(deck,"Application and remediation",data.applications(),data.remediation());

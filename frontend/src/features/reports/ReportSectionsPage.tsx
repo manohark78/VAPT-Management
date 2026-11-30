@@ -19,7 +19,7 @@ export const ReportSectionsPage: React.FC<Props> = ({ sections, onSelect }) => (
     <div className="report-section-grid">
       {sections.map((section) => (
         <article className="report-section-tile" key={section.id}>
-          <div className="eyebrow">{section.id === 'APPSEC_FINDINGS_PT' ? 'FINDING ID SOURCE' : 'UID SOURCE'}</div>
+          <div className="eyebrow">{section.id === 'APPSEC_FINDINGS_PT' ? 'RECORD ID SOURCE' : 'UID SOURCE'}</div>
           <h3>{section.name}</h3>
           <p>Independent import history and active dataset for this report section.</p>
           <button className="primary-button" type="button" onClick={() => onSelect(section.id)}>

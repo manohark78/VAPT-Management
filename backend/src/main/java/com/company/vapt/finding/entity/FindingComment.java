@@ -2,6 +2,7 @@ package com.company.vapt.finding.entity;
 
 import com.company.vapt.report.entity.ReportSection;
 import jakarta.persistence.*;
+import org.hibernate.Length;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -14,9 +15,11 @@ public class FindingComment {
     @Column(name = "ip_address", nullable = false) private String ipAddress;
     @Column(name = "application_name", nullable = false) private String applicationName;
     @Column(name = "app_tag", nullable = false) private String appTag;
-    @Column(name = "comment_text", nullable = false, columnDefinition = "CLOB") private String commentText;
+    @Column(name = "comment_text", nullable = false, length = Length.LONG32) private String commentText;
     @Column(name = "actor_user_id", nullable = false) private String actorUserId;
     @Column(name = "created_at", nullable = false) private Instant createdAt;
+    @Column(name = "updated_at") private Instant updatedAt;
+    @Column(name = "deleted", nullable = false) private boolean deleted = false;
     protected FindingComment() { }
     public FindingComment(UUID id, ReportSection section, Finding finding, String ip, String application,
                           String appTag, String text, String actor, Instant createdAt) {
@@ -29,4 +32,8 @@ public class FindingComment {
     public String getApplicationName(){return applicationName;} public String getAppTag(){return appTag;}
     public String getCommentText(){return commentText;} public String getActorUserId(){return actorUserId;}
     public Instant getCreatedAt(){return createdAt;}
+    public Instant getUpdatedAt(){return updatedAt;}
+    public boolean isDeleted(){return deleted;}
+    public void updateText(String text, Instant at){this.commentText=text;this.updatedAt=at;}
+    public void softDelete(Instant at){this.deleted=true;this.updatedAt=at;}
 }

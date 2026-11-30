@@ -1,122 +1,172 @@
 package com.company.vapt.finding.service;
 
 import com.company.vapt.common.exception.ValidationException;
-import com.company.vapt.common.response.PageResponse;
-import com.company.vapt.finding.dto.response.FindingRowDto;
-import com.company.vapt.finding.entity.FindingObservation;
-import com.company.vapt.finding.repository.FindingObservationRepository;
+import com.company.vapt.finding.repository.FourSnapshotComparisonRepository;
+import com.company.vapt.finding.repository.FourSnapshotComparisonRepository.Counts;
 import com.company.vapt.ingestion.entity.ImportBatch;
 import com.company.vapt.ingestion.service.ImportBatchService;
 import com.company.vapt.report.domain.ReportSectionId;
 import com.company.vapt.report.domain.ReportSectionRegistry;
-import com.company.vapt.user.service.UserScopeService;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import com.company.vapt.common.logging.SanitizedLogException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
-import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 
-/** Builds report-version comparisons from persisted, section-scoped finding observations. */
+/** Four-version comparisons use bounded database pages and never build report-wide identity sets in the JVM. */
 @Service
 public class ReportReconciliationService {
-    private static final int PAGE_SIZE = 100;
+    private static final Logger log = LoggerFactory.getLogger(ReportReconciliationService.class);
+    private static final int PAGE_SIZE = 25;
     private static final DateTimeFormatter VERSION_LABEL = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").withZone(ZoneOffset.UTC);
+    private static final Map<String, String> FIELD_LABELS = Map.ofEntries(
+            Map.entry("risk_rating", "Risk Rating"), Map.entry("risk_score", "Risk Score"),
+            Map.entry("compliance_status", "Compliance Status"), Map.entry("severity", "Severity"),
+            Map.entry("finding_type", "Type"), Map.entry("port", "Port"), Map.entry("results", "Results"),
+            Map.entry("targets", "Targets"), Map.entry("display_name", "Display Name"),
+            Map.entry("app_tag", "AppTag"), Map.entry("ip_address", "IP Address"),
+            Map.entry("application_name", "Application Name"), Map.entry("environment", "Environment"),
+            Map.entry("owned_by", "Owner"), Map.entry("application_id", "Application ID"),
+            Map.entry("remediation_date", "Remediation Date"), Map.entry("sla_due_at", "SLA Due At"),
+            Map.entry("headcount_email", "Headcount Email"), Map.entry("cm4", "CM4"),
+            Map.entry("cm5", "CM5"), Map.entry("cm6", "CM6"),
+            Map.entry("plan_application_owner_1", "Plan Application Owner 1"),
+            Map.entry("plan_application_owner_2", "Plan Application Owner 2"),
+            Map.entry("asset", "Asset"), Map.entry("public_facing_application", "Public Facing Application"),
+            Map.entry("enrichment_run_id", "CMDB Enrichment Run"));
+
     private final ImportBatchService batches;
     private final FindingWorkspaceService workspace;
     private final ReportSectionRegistry sections;
-    private final FindingObservationRepository observations;
-    private final UserScopeService scopes;
+    private final FourSnapshotComparisonRepository comparisons;
+    private final ObjectMapper json = JsonMapper.builder().build();
 
     public ReportReconciliationService(ImportBatchService batches, FindingWorkspaceService workspace,
-            ReportSectionRegistry sections, FindingObservationRepository observations, UserScopeService scopes) {
+            ReportSectionRegistry sections, FourSnapshotComparisonRepository comparisons) {
         this.batches = batches;
         this.workspace = workspace;
         this.sections = sections;
-        this.observations = observations;
-        this.scopes = scopes;
+        this.comparisons = comparisons;
     }
 
     @Transactional(readOnly = true)
-    public Reconciliation reconcile(String sectionKey, UUID olderId, UUID newerId, Authentication auth) {
+    public Reconciliation reconcile(String sectionKey, List<UUID> selectedIds, Authentication auth, int page, int requestedSize) {
+        java.time.Instant startedAt = java.time.Instant.now();
+        long startedNanos = System.nanoTime();
         ReportSectionId section = sections.resolve(sectionKey);
+        FindingWorkspaceService.UserContext user = workspace.context(auth);
         List<ImportBatch> committed = batches.getCommittedVersions(section).stream()
                 .filter(batch -> batch.getCompletedAt() != null)
-                .sorted(Comparator.comparing(ImportBatch::getCompletedAt))
-                .toList();
+                .sorted(Comparator.comparing(ImportBatch::getCompletedAt).thenComparing(ImportBatch::getId)).toList();
         List<Version> versions = committed.stream().map(batch -> new Version(batch.getId(), batch.getCreatedAt(),
                 batch.getCompletedAt(), VERSION_LABEL.format(batch.getCompletedAt()), batch.isCompleteSnapshot())).toList();
-        Map<UUID, Set<String>> identityCache = new HashMap<>();
-        List<TrendPoint> trend = committed.stream().skip(Math.max(0, committed.size() - 4L))
+        List<TrendPoint> trend = committed.stream().skip(Math.max(0, committed.size() - 8L))
                 .map(batch -> new TrendPoint(batch.getId(), VERSION_LABEL.format(batch.getCompletedAt()),
-                        batch.getCompletedAt(), identities(batch, section, auth, identityCache).size())).toList();
-        if (olderId == null || newerId == null) return new Reconciliation(versions, trend, null);
+                        batch.getCompletedAt(), batch.getAcceptedRows())).toList();
+        if (selectedIds == null || selectedIds.isEmpty())
+            return new Reconciliation(versions, trend, null, List.of(), 0, 0, 0, 4);
+        if (selectedIds.size() != 4 || new HashSet<>(selectedIds).size() != 4)
+            throw new ValidationException("Select four distinct committed snapshots from this report type");
 
-        int olderIndex = indexOf(committed, olderId);
-        int newerIndex = indexOf(committed, newerId);
-        if (olderIndex < 0 || newerIndex < 0 || olderIndex >= newerIndex)
-            throw new ValidationException("Select two distinct committed versions in chronological order");
-
-        Set<String> older = identities(committed.get(olderIndex), section, auth, identityCache);
-        Set<String> newer = identities(committed.get(newerIndex), section, auth, identityCache);
-        Set<String> seenBeforeNewer = new HashSet<>();
-        for (int index = 0; index < newerIndex; index++)
-            seenBeforeNewer.addAll(identities(committed.get(index), section, auth, identityCache));
-        Set<String> seenBeforeOlder = new HashSet<>();
-        for (int index = 0; index < olderIndex; index++)
-            seenBeforeOlder.addAll(identities(committed.get(index), section, auth, identityCache));
-
-        long newCount = newer.stream().filter(id -> !seenBeforeNewer.contains(id)).count();
-        long repeated = newer.stream().filter(older::contains).count();
-        long returned = newer.stream().filter(id -> !older.contains(id) && seenBeforeOlder.contains(id)).count();
-        ImportBatch newerBatch = committed.get(newerIndex);
-        Long resolved = newerBatch.isCompleteSnapshot()
-                ? older.stream().filter(id -> !newer.contains(id)).count() : null;
-        return new Reconciliation(versions, trend, new Counts(newCount, repeated, resolved, returned,
-                "APPSEC_FINDINGS_PT".equals(section.name()) ? "Finding ID" : "UID"));
-    }
-
-    private Set<String> identities(ImportBatch batch, ReportSectionId section, Authentication auth,
-            Map<UUID, Set<String>> cache) {
-        return cache.computeIfAbsent(batch.getId(), ignored -> {
-            Set<String> result = new HashSet<>();
-            if (section == ReportSectionId.APPSEC_FINDINGS_PT) {
-                FindingWorkspaceService.UserContext user = workspace.context(auth);
-                for (FindingObservation observation : observations.findByImportBatchIdOrderBySourceRecordSourceRowNumberAsc(batch.getId())) {
-                    boolean permitted = user.admin() || scopes.hasAccess(user.userId(), observation.getIpAddress(), observation.getApplicationName());
-                    if (permitted && observation.getSourceRecord() != null && observation.getSourceRecord().getSourceIdentity() != null)
-                        result.add(observation.getSourceRecord().getSourceIdentity().trim());
-                }
-                return result;
-            }
-            Instant completedAt = batch.getCompletedAt();
-            if (completedAt == null) return result;
-            PageResponse<FindingRowDto> page = workspace.history(section.name(), auth, completedAt, 0, PAGE_SIZE);
-            append(page, batch.getId(), result);
-            for (int index = 1; index < page.totalPages(); index++)
-                append(workspace.history(section.name(), auth, completedAt, index, PAGE_SIZE), batch.getId(), result);
-            return result;
-        });
-    }
-
-    private void append(PageResponse<FindingRowDto> page, UUID batchId, Set<String> result) {
-        for (FindingRowDto finding : page.content()) {
-            if (batchId.equals(finding.importBatchId()) && finding.sourceUid() != null && !finding.sourceUid().isBlank())
-                result.add(finding.sourceUid().trim());
+        List<UUID> ordered = new ArrayList<>(selectedIds);
+        int prior = -1;
+        List<ImportBatch> selected = new ArrayList<>(4);
+        for (UUID id : ordered) {
+            int index = indexOf(committed, id);
+            if (index <= prior) throw new ValidationException("Select four committed snapshots in chronological order");
+            prior = index;
+            selected.add(committed.get(index));
         }
+        boolean complete = selected.get(3).isCompleteSnapshot();
+        int size = Math.max(1, Math.min(100, requestedSize <= 0 ? PAGE_SIZE : requestedSize));
+        int pageNumber = Math.max(0, page);
+        Counts counts;
+        long total;
+        int totalPages;
+        List<ComparisonEntry> entries;
+        try {
+            counts = comparisons.counts(section.name(), ordered, user.admin(), user.userId(), complete);
+            total = comparisons.countIdentities(section.name(), ordered, user.admin(), user.userId());
+            totalPages = total == 0 ? 0 : (int) Math.ceil((double) total / size);
+            if (totalPages > 0) pageNumber = Math.min(pageNumber, totalPages - 1);
+            else pageNumber = 0;
+            long offset = (long) pageNumber * size;
+            entries = comparisons.page(section.name(), ordered, user.admin(), user.userId(),
+                    Math.toIntExact(offset), size).stream().map(this::entry).toList();
+        } catch (RuntimeException failure) {
+            log.error("operation=snapshot.comparison event=completed status=FAILED reportType={} scope={} actorId={} snapshotIds={} startedAt={} completedAt={} durationMs={} errorType={}",
+                    section.name(), user.admin() ? "ADMIN_ALL" : "USER_SCOPED", user.userId(), List.copyOf(ordered),
+                    startedAt, java.time.Instant.now(), Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000L),
+                    failure.getClass().getSimpleName(), SanitizedLogException.from(failure));
+            throw failure;
+        }
+        CountsDto dto = new CountsDto(counts.newFindings(), counts.carriedFindings(),
+                complete ? counts.resolvedFindings() : null, complete ? counts.pendingReview() : null,
+                counts.returnedFindings(), counts.reopenedFindings(),
+                "APPSEC_FINDINGS_PT".equals(section.name()) ? "Record Id" : "UID");
+        java.util.List<UUID> selectedSnapshotIds = List.copyOf(ordered);
+        log.info("operation=snapshot.comparison event=completed status=SUCCESS reportType={} scope={} actorId={} snapshotIds={} completeSnapshot={} page={} pageSize={} totalIdentities={} pageRows={} added={} carried={} resolved={} pendingReview={} returned={} reopened={} startedAt={} completedAt={} durationMs={}",
+                section.name(), user.admin() ? "ADMIN_ALL" : "USER_SCOPED", user.userId(), selectedSnapshotIds,
+                complete, pageNumber, size, total, entries.size(), counts.newFindings(), counts.carriedFindings(),
+                complete ? counts.resolvedFindings() : 0, complete ? counts.pendingReview() : 0,
+                counts.returnedFindings(), counts.reopenedFindings(), startedAt, java.time.Instant.now(),
+                Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000L));
+        return new Reconciliation(versions, trend, dto, entries, total, pageNumber, totalPages, 4);
     }
 
-    private int indexOf(List<ImportBatch> batches, UUID id) {
-        for (int index = 0; index < batches.size(); index++)
-            if (batches.get(index).getId().equals(id)) return index;
+    @SuppressWarnings("unchecked")
+    private ComparisonEntry entry(Object[] row) {
+        String identity = Objects.toString(row[0], "");
+        List<Boolean> presence = new ArrayList<>(4);
+        List<String> classifications = new ArrayList<>(4);
+        List<Map<String, String>> valuesBySnapshot = new ArrayList<>(4);
+        int offset = 1;
+        for (int snapshot = 0; snapshot < 4; snapshot++) {
+            presence.add(Boolean.TRUE.equals(row[offset++]));
+            classifications.add((String) row[offset++]);
+            String raw = (String) row[offset++];
+            Map<String, String> values = new LinkedHashMap<>();
+            if (raw != null) {
+                try { values.putAll(json.readValue(raw, json.getTypeFactory().constructMapType(Map.class, String.class, String.class))); }
+                catch (Exception ignored) { values.put("Source Values", raw); }
+            }
+            for (String column : FourSnapshotComparisonRepository.valueColumns().subList(1,
+                    FourSnapshotComparisonRepository.valueColumns().size())) {
+                Object value = row[offset++];
+                if (value != null) values.put(FIELD_LABELS.getOrDefault(column, column), value.toString());
+            }
+            valuesBySnapshot.add(values);
+        }
+        Set<String> names = new TreeSet<>();
+        valuesBySnapshot.forEach(values -> names.addAll(values.keySet()));
+        Map<String, List<String>> history = new LinkedHashMap<>();
+        List<String> changed = new ArrayList<>();
+        for (String field : names) {
+            List<String> values = valuesBySnapshot.stream().map(snapshot -> snapshot.get(field)).toList();
+            if (values.stream().filter(Objects::nonNull).distinct().count() > 1) changed.add(field);
+            if (values.stream().anyMatch(Objects::nonNull)) history.put(field, values);
+        }
+        return new ComparisonEntry(identity, presence, classifications, changed, history);
+    }
+
+    private int indexOf(List<ImportBatch> candidates, UUID id) {
+        for (int i = 0; i < candidates.size(); i++) if (candidates.get(i).getId().equals(id)) return i;
         return -1;
     }
 
-    public record Version(UUID id, Instant createdAt, Instant completedAt, String label, boolean completeSnapshot) { }
-    public record TrendPoint(UUID id, String label, Instant completedAt, int totalFindings) { }
-    public record Counts(long newFindings, long repeatedFindings, Long resolvedFindings,
-            long returnedFindings, String identityField) { }
-    public record Reconciliation(List<Version> versions, List<TrendPoint> trend, Counts comparison) { }
+    public record Version(UUID id, java.time.Instant createdAt, java.time.Instant completedAt, String label, boolean completeSnapshot) { }
+    public record TrendPoint(UUID id, String label, java.time.Instant completedAt, int acceptedRows) { }
+    public record CountsDto(long newFindings, long carriedFindings, Long resolvedFindings, Long pendingReview,
+            long returnedFindings, long reopenedFindings, String identityField) { }
+    public record ComparisonEntry(String identity, List<Boolean> present, List<String> classifications,
+            List<String> changedFields, Map<String, List<String>> fieldHistory) { }
+    public record Reconciliation(List<Version> versions, List<TrendPoint> trend, CountsDto comparison,
+            List<ComparisonEntry> entries, long totalIdentities, int page, int totalPages, int requiredSnapshots) { }
 }

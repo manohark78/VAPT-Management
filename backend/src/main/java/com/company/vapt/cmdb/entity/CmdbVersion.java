@@ -1,6 +1,7 @@
 package com.company.vapt.cmdb.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.Length;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -22,10 +23,10 @@ public class CmdbVersion {
     @Column(name="sheet_index") private Integer sheetIndex;
     @Column(name="sheet_name") private String sheetName;
     @Column(name="header_row") private Integer headerRow;
-    @Column(name="mapping_json", columnDefinition="CLOB") private String mappingJson;
-    @Column(name="inspection_json", columnDefinition="CLOB") private String inspectionJson;
-    @Column(name="profile_json", columnDefinition="CLOB") private String profileJson;
-    @Column(name="diagnostics_json", columnDefinition="CLOB") private String diagnosticsJson;
+    @Column(name="mapping_json", length=Length.LONG32) private String mappingJson;
+    @Column(name="inspection_json", length=Length.LONG32) private String inspectionJson;
+    @Column(name="profile_json", length=Length.LONG32) private String profileJson;
+    @Column(name="diagnostics_json", length=Length.LONG32) private String diagnosticsJson;
     @Column(name="created_at", nullable=false) private Instant createdAt;
     @Column(name="completed_at") private Instant completedAt;
     protected CmdbVersion() { }

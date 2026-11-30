@@ -28,6 +28,9 @@ import org.apache.poi.xssf.model.SharedStrings;
 import org.apache.poi.xssf.model.StylesTable;
 import org.apache.poi.xssf.usermodel.XSSFComment;
 import org.springframework.stereotype.Service;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import com.company.vapt.common.logging.SanitizedLogException;
 import org.xml.sax.InputSource;
 import org.xml.sax.XMLReader;
 
@@ -44,6 +47,7 @@ import java.util.function.Consumer;
 /** Streaming CSV and bounded, section-aware Excel source parser. */
 @Service
 public class ReportFileParser {
+    private static final Logger log = LoggerFactory.getLogger(ReportFileParser.class);
 
     private static final int HEADER_SCAN_LIMIT = 50;
     private static final int MAX_COLUMNS = 512;
@@ -66,7 +70,7 @@ public class ReportFileParser {
             Map.entry("severity", "Severity")
     );
     private static final Map<String, String> APPSEC_FIELDS = Map.of(
-            "record id", "Record Id", "finding id", "Finding ID", "primary owner", "Primary Owner",
+            "record id", "Record Id", "primary owner", "Primary Owner",
             "title", "Title", "severity", "Severity", "detailed finding description", "Detailed Finding Description");
 
     private final FileStorageService fileStorageService;
@@ -78,20 +82,49 @@ public class ReportFileParser {
     public void parse(ReportSectionId sectionId, String storagePath, String extension,
                       Consumer<Header> headerConsumer, Runnable rowStarted,
                       Consumer<ReportRecordPersistenceService.SourceRow> rowConsumer) {
+        long startedNanos = System.nanoTime();
+        java.time.Instant startedAt = java.time.Instant.now();
         Path path = fileStorageService.resolvePath(storagePath);
-        String detected = detectFormat(path);
+        String detected;
+        try {
+            detected = detectFormat(path);
+        } catch (RuntimeException failure) {
+            log.warn("operation=file.detection event=completed status=FAILED reportType={} errorType={}",
+                    sectionId, failure.getClass().getSimpleName());
+            throw failure;
+        }
         String expected = extension == null ? "" : extension.toLowerCase(Locale.ROOT);
         if (!detected.equals(expected)) {
+            log.warn("operation=file.detection event=completed status=REJECTED reportType={} detectedFormat={} reason=EXTENSION_MISMATCH",
+                    sectionId, detected);
             throw new ImportProcessingException("VALIDATING", "FORMAT_MISMATCH",
                     "File content does not match the uploaded file format.");
         }
-        if (".csv".equals(detected)) {
-            parseCsv(sectionId, path, headerConsumer, rowStarted, rowConsumer);
-        } else if (".xlsx".equals(detected)) {
-            parseXlsx(sectionId, path, headerConsumer, rowStarted, rowConsumer);
-        } else {
-            parseXls(sectionId, path, headerConsumer, rowStarted, rowConsumer);
+        log.info("operation=file.detection event=completed status=SUCCESS reportType={} detectedFormat={}", sectionId, detected);
+        log.info("operation=file.parsing event=started status=RUNNING reportType={} parser={}", sectionId, detected);
+        java.util.concurrent.atomic.AtomicLong parsedRows = new java.util.concurrent.atomic.AtomicLong();
+        Consumer<ReportRecordPersistenceService.SourceRow> countedRow = row -> {
+            parsedRows.incrementAndGet();
+            rowConsumer.accept(row);
+        };
+        try {
+            if (".csv".equals(detected)) {
+                parseCsv(sectionId, path, headerConsumer, rowStarted, countedRow);
+            } else if (".xlsx".equals(detected)) {
+                parseXlsx(sectionId, path, headerConsumer, rowStarted, countedRow);
+            } else {
+                parseXls(sectionId, path, headerConsumer, rowStarted, countedRow);
+            }
+        } catch (RuntimeException failure) {
+            log.error("operation=file.parsing event=completed status=FAILED reportType={} parser={} rowsParsed={} startedAt={} completedAt={} durationMs={} errorType={}",
+                    sectionId, detected, parsedRows.get(), startedAt, java.time.Instant.now(),
+                    Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000L), failure.getClass().getSimpleName(),
+                    SanitizedLogException.from(failure));
+            throw failure;
         }
+        log.info("operation=file.parsing event=completed status=SUCCESS reportType={} parser={} rowsParsed={} startedAt={} completedAt={} durationMs={}",
+                sectionId, detected, parsedRows.get(), startedAt, java.time.Instant.now(),
+                Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000L));
     }
 
     private String detectFormat(Path path) {
@@ -277,7 +310,7 @@ public class ReportFileParser {
             }
         }
         String identity = valueAt(values, header.identityColumn()).trim();
-        if (identity.isEmpty() && "Finding ID".equals(header.identityName())) {
+        if (identity.isEmpty() && "Record Id".equals(header.identityName())) {
             throw rowError(rowNumber, header.identityName() + " is required");
         }
         if (identity.length() > 1000) throw rowError(rowNumber, header.identityName() + " exceeds the supported length");
@@ -313,7 +346,7 @@ public class ReportFileParser {
         Map<String, Integer> seen = new HashMap<>();
         List<String> columns = new ArrayList<>(raw.size());
         int identityColumn = -1;
-        String identityName = sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? "Finding ID" : "UID";
+        String identityName = sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? "Record Id" : "UID";
         for (int i = 0; i < raw.size(); i++) {
             String original = raw.get(i) == null ? "" : raw.get(i).replace("\uFEFF", "").trim();
             if (original.isEmpty()) throw new ImportProcessingException("VALIDATING", "BLANK_HEADER", "The report header contains a blank column name.");
@@ -328,7 +361,7 @@ public class ReportFileParser {
     }
 
     private boolean containsIdentityHeader(ReportSectionId sectionId, List<String> values) {
-        String identity = normalizeHeader(sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? "Finding ID" : "UID");
+        String identity = normalizeHeader(sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? "Record Id" : "UID");
         return values.stream().filter(Objects::nonNull).anyMatch(value -> normalizeHeader(value).equals(identity));
     }
 
@@ -345,7 +378,7 @@ public class ReportFileParser {
     }
 
     private ImportProcessingException missingIdentityHeader(ReportSectionId sectionId) {
-        String identity = sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? "Finding ID" : "UID";
+        String identity = sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? "Record Id" : "UID";
         return new ImportProcessingException("VALIDATING", "IDENTITY_HEADER_MISSING",
                 "Could not confidently identify the report header. A " + identity + " column is required.");
     }

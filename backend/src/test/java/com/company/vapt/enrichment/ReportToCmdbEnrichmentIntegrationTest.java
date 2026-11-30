@@ -21,7 +21,8 @@ import com.company.vapt.enrichment.repository.EnrichmentRunRepository;
 import com.company.vapt.enrichment.entity.ReportRecordEnrichment;
 import com.company.vapt.enrichment.repository.ReportRecordEnrichmentRepository;
 import com.company.vapt.finding.repository.FindingRepository;
-import com.company.vapt.finding.repository.FindingObservationRepository;
+import com.company.vapt.finding.repository.FindingCommentRepository;
+import com.company.vapt.finding.repository.SectionObservationRepository;
 import com.company.vapt.finding.repository.FindingEventRepository;
 import com.company.vapt.finding.service.FindingReconciliationWorker;
 import com.company.vapt.finding.service.FindingWorkspaceService;
@@ -39,7 +40,9 @@ import com.company.vapt.ingestion.repository.ReportImportRecordRepository;
 import com.company.vapt.ingestion.entity.SourceFile;
 import com.company.vapt.ingestion.repository.SourceFileRepository;
 import com.company.vapt.report.domain.ReportSectionId;
+import jakarta.persistence.EntityManagerFactory;
 import io.micrometer.core.instrument.MeterRegistry;
+import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -84,6 +87,8 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -113,6 +118,12 @@ class ReportToCmdbEnrichmentIntegrationTest {
         jdbc.update("DELETE FROM report_record_enrichment");
         jdbc.update("DELETE FROM enrichment_run");
         jdbc.update("DELETE FROM finding_rca");
+        jdbc.update("DELETE FROM internal_va_observation");
+        jdbc.update("DELETE FROM gcp_va_observation");
+        jdbc.update("DELETE FROM wiz_va_observation");
+        jdbc.update("DELETE FROM appsec_findings_observation");
+        jdbc.update("DELETE FROM verizon_network_pt_observation");
+        jdbc.update("DELETE FROM verizon_gcp_pt_observation");
         jdbc.update("DELETE FROM finding_event");
         jdbc.update("DELETE FROM finding_observation");
         jdbc.update("DELETE FROM finding_reconciliation_run");
@@ -146,6 +157,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired EntityManagerFactory entityManagerFactory;
     @Autowired CmdbManagementService cmdb;
     @Autowired CmdbDatasetRepository datasets;
     @Autowired CmdbVersionRepository versions;
@@ -158,9 +170,10 @@ class ReportToCmdbEnrichmentIntegrationTest {
     @Autowired EnrichmentRunRepository runs;
     @Autowired ReportRecordEnrichmentRepository enriched;
     @Autowired FindingRepository findings;
+    @Autowired FindingCommentRepository comments;
     @Autowired FindingWorkspaceService findingWorkspace;
     @Autowired ReportExportService reportExport;
-    @Autowired FindingObservationRepository observations;
+    @Autowired SectionObservationRepository sectionObservations;
     @Autowired FindingEventRepository findingEvents;
     @Autowired EnrichmentRunCoordinator runCoordinator;
     @Autowired MeterRegistry meters;
@@ -239,8 +252,9 @@ class ReportToCmdbEnrichmentIntegrationTest {
         UUID gcp = importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID,Name,Public Facing Application\nweb01,10.1.2.3,web01.example.test,Portal,Prod,Alice,APP-1,Web One,External\n");
         UUID app = importCmdb("APP_INVENTORY", "ApplicationId,Plan Application Owner 1,Plan Application Owner 2\nAPP-1,Owner One,Owner Two\n");
         String correlation = "enrichment-" + UUID.randomUUID();
+        String longResults = "H2 large-text round-trip marker ".repeat(1200);
 
-        UUID batch = upload("GDP_VA_REPORT", "UID,Targets,Display Name,Severity\nF-1,10.1.2.3,Finding One,High\nF-2,web01.example.test,Finding Two,Medium\n", correlation);
+        UUID batch = upload("GDP_VA_REPORT", "UID,Targets,Display Name,Severity,Results\nF-1,10.1.2.3,Finding One,High,\"" + longResults + "\"\nF-2,web01.example.test,Finding Two,Medium,Short details\n", correlation);
         EnrichmentRun run = runFor(batch);
         assertEquals("COMPLETED", run.getStatus());
         assertEquals(gcp, run.getGcpVersionId()); assertEquals(headcount, run.getHeadcountVersionId());
@@ -267,6 +281,13 @@ class ReportToCmdbEnrichmentIntegrationTest {
                         .param("sort", "riskRating").param("direction", "asc"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.content.length()").value(2))
                 .andExpect(jsonPath("$.data.totalElements").value(2));
+        var persistedDataRow = sectionObservations.findCurrentPage("GDP_VA_REPORT", true, 1L,
+                null, null, null, null, null, null, null, "High", "observedAt", "desc",
+                org.springframework.data.domain.PageRequest.of(0, 25)).getContent().getFirst();
+        assertEquals(longResults, persistedDataRow.getResults(),
+                "large H2 CLOB value must round-trip without truncation");
+        assertNotNull(persistedDataRow.getId(), "UUID observation key must round-trip through H2");
+        assertNotNull(persistedDataRow.getObservedAt(), "Instant observation timestamp must round-trip through H2");
         mvc.perform(get("/api/reports/sections/GDP_VA_REPORT/dashboard"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.openFindings").value(2))
                 .andExpect(jsonPath("$.data.severities.High").value(1));
@@ -281,6 +302,23 @@ class ReportToCmdbEnrichmentIntegrationTest {
         importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.2.0.1,web01.test,Portal,Prod,Alice,APP-1\n");
         importCmdb("APP_INVENTORY", "ApplicationId,Plan Application Owner 1,Plan Application Owner 2\nAPP-1,Owner One,Owner Two\n");
         upload("WIZ", "UID,Targets,Display Name,Risk Rating,First found (UTC)\nW-1,10.2.0.1,Widget service finding one,Critical,2026-01-01T00:00:00Z\nW-2,10.2.0.1,Widget service finding two,High,2026-01-02T00:00:00Z\nW-3,10.2.0.1,Widget service finding three,Medium,2026-01-03T00:00:00Z\n", "pivot-"+UUID.randomUUID());
+        upload("INTERNAL_VA_BRINQA", "UID,Targets\nW-3,10.2.0.1\n", "same-uid-other-section-"+UUID.randomUUID());
+
+        var statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        boolean statisticsWereEnabled = statistics.isStatisticsEnabled();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+        try {
+            mvc.perform(get("/api/reports/sections/WIZ/data").param("size", "3"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(3))
+                    .andExpect(jsonPath("$.data.content.length()").value(3));
+            assertTrue(statistics.getPrepareStatementCount() <= 8,
+                    "A three-row Data page should batch lazy finding/source-record access instead of issuing per-row SELECTs; statements="
+                            + statistics.getPrepareStatementCount());
+        } finally {
+            statistics.clear();
+            statistics.setStatisticsEnabled(statisticsWereEnabled);
+        }
 
         mvc.perform(get("/api/reports/sections/WIZ/comments/groups").param("size", "1"))
                 .andExpect(status().isOk())
@@ -290,6 +328,17 @@ class ReportToCmdbEnrichmentIntegrationTest {
                 .andExpect(jsonPath("$.data.content[0].high").value(1))
                 .andExpect(jsonPath("$.data.content[0].medium").value(1))
                 .andExpect(jsonPath("$.data.content[0].low").value(0))
+                .andExpect(jsonPath("$.data.content[0].findingCount").value(3));
+
+        mvc.perform(get("/api/reports/sections/WIZ/comments/ips"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].ipAddress").value("10.2.0.1"))
+                .andExpect(jsonPath("$.data.content[0].findingCount").value(3));
+        mvc.perform(get("/api/reports/sections/WIZ/comments/applications").param("ip", "10.2.0.1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].applicationName").value("Portal"))
                 .andExpect(jsonPath("$.data.content[0].findingCount").value(3));
 
         mvc.perform(get("/api/reports/sections/WIZ/data").param("ip", "10.2.0.1")
@@ -308,10 +357,90 @@ class ReportToCmdbEnrichmentIntegrationTest {
         mvc.perform(get("/api/reports/sections/WIZ/data").param("size","1").param("page","1").param("sort","riskRating").param("direction","asc"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(3))
                 .andExpect(jsonPath("$.data.content[0].sourceUid").value("W-2"));
+        List<String> pagedFindingIds = new ArrayList<>();
+        for (int page = 0; page < 3; page++) {
+            String response = mvc.perform(get("/api/reports/sections/WIZ/data").param("ip", "10.2.0.1")
+                            .param("application", "Portal").param("sort", "applicationName")
+                            .param("direction", "asc").param("page", String.valueOf(page)).param("size", "1"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(3))
+                    .andExpect(jsonPath("$.data.totalPages").value(3))
+                    .andExpect(jsonPath("$.data.content.length()").value(1))
+                    .andReturn().getResponse().getContentAsString();
+            pagedFindingIds.addAll(com.jayway.jsonpath.JsonPath.read(response, "$.data.content[*].findingId"));
+        }
+        assertEquals(3, new java.util.HashSet<>(pagedFindingIds).size(), "Tied sort values must not duplicate a finding across pages");
+        assertEquals(findings.findByReportSectionIdAndSourceUidIn("WIZ", List.of("W-1", "W-2", "W-3")).stream()
+                        .map(finding -> finding.getId().toString()).collect(Collectors.toSet()),
+                new java.util.HashSet<>(pagedFindingIds), "Every matching finding must occur on exactly one page");
+        List<String> repeatedPageIds = new ArrayList<>();
+        for (int page = 0; page < 3; page++) {
+            String response = mvc.perform(get("/api/reports/sections/WIZ/data").param("ip", "10.2.0.1")
+                            .param("application", "Portal").param("sort", "applicationName")
+                            .param("direction", "asc").param("page", String.valueOf(page)).param("size", "1"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            repeatedPageIds.addAll(com.jayway.jsonpath.JsonPath.read(response, "$.data.content[*].findingId"));
+        }
+        assertEquals(pagedFindingIds, repeatedPageIds, "Equal sort values must retain the same page order across requests");
+        mvc.perform(get("/api/reports/sections/WIZ/data").param("ip", "10.2.0.1")
+                        .param("application", "Portal").param("riskRating", "Medium").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].sourceUid").value("W-3"));
+        mvc.perform(get("/api/reports/sections/WIZ/data").param("sort", "source_values"))
+                .andExpect(status().isBadRequest());
         UUID findingId=findings.findByReportSectionIdAndSourceUidIn("WIZ",List.of("W-3")).getFirst().getId();
+        mvc.perform(post("/api/reports/sections/WIZ/comments").with(csrf())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"ipAddress\":\"10.2.0.1\",\"applicationName\":\"Portal\",\"appTag\":\"Widget service finding\",\"findingId\":\""+findingId+"\",\"text\":\"Finding-specific note\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.findingId").value(findingId.toString()))
+                .andExpect(jsonPath("$.data.actorDisplayName").value("Manohar Kaloni"));
+        mvc.perform(get("/api/reports/sections/WIZ/data").param("appTag","Widget service finding").param("size","10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[?(@.sourceUid == 'W-3')].latestCommentText").value(org.hamcrest.Matchers.contains("Finding-specific note")))
+                .andExpect(jsonPath("$.data.content[?(@.sourceUid == 'W-3')].latestCommentActorDisplayName").value(org.hamcrest.Matchers.contains("Manohar Kaloni")))
+                .andExpect(jsonPath("$.data.content[?(@.sourceUid == 'W-3')].latestCommentCreatedAt").isNotEmpty());
+        mvc.perform(get("/api/reports/sections/INTERNAL_VA_BRINQA/data"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].sourceUid").value("W-3"))
+                .andExpect(jsonPath("$.data.content[0].latestCommentText").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.content[0].remediationAction").value(org.hamcrest.Matchers.nullValue()));
+        mvc.perform(get("/api/findings/"+findingId+"/comments"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].text").value("Finding-specific note"))
+                .andExpect(jsonPath("$.data.content[0].actorDisplayName").value("Manohar Kaloni"));
+        mvc.perform(get("/api/reports/sections/WIZ/comments/groups").param("ip","10.2.0.1").param("application","Portal"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.content[0].commentCount").value(1))
+                .andExpect(jsonPath("$.data.content[0].latestCommentPreview").value("Finding-specific note"))
+                .andExpect(jsonPath("$.data.content[0].latestCommentActorDisplayName").value("Manohar Kaloni"))
+                .andExpect(jsonPath("$.data.content[0].latestCommentCreatedAt").isNotEmpty());
+        String commentId=comments.findByFindingIdOrderByCreatedAtDesc(findingId,org.springframework.data.domain.PageRequest.of(0,10)).getContent().getFirst().getId().toString();
+        mvc.perform(put("/api/findings/comments/"+commentId).with(csrf())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"text\":\"Updated finding-specific note\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.text").value("Updated finding-specific note"));
+        mvc.perform(get("/api/findings/comments/"+commentId+"/history"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].eventType").value("CREATED"))
+                .andExpect(jsonPath("$.data[0].actorDisplayName").value("Manohar Kaloni"))
+                .andExpect(jsonPath("$.data[0].text").value("Finding-specific note"))
+                .andExpect(jsonPath("$.data[1].eventType").value("EDITED"))
+                .andExpect(jsonPath("$.data[1].actorDisplayName").value("Manohar Kaloni"))
+                .andExpect(jsonPath("$.data[1].text").value("Updated finding-specific note"));
+        mvc.perform(get("/api/reports/sections/WIZ/comments/groups").param("ip","10.2.0.1").param("application","Portal"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].latestCommentPreview").value("Updated finding-specific note"));
+        mvc.perform(delete("/api/findings/comments/"+commentId).with(csrf()))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/findings/"+findingId+"/comments"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(0));
+        mvc.perform(get("/api/findings/comments/"+commentId+"/history"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(3))
+                .andExpect(jsonPath("$.data[2].eventType").value("DELETED"));
         mvc.perform(post("/api/findings/"+findingId+"/remediation").with(csrf())
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"action\":\"REMEDIATED\"}"))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.action").value("REMEDIATED"))
+                .andExpect(jsonPath("$.data.actorUserId").isNotEmpty()).andExpect(jsonPath("$.data.createdAt").isNotEmpty())
+                .andExpect(jsonPath("$.data.remediationOwner").doesNotExist());
         mvc.perform(post("/api/findings/"+findingId+"/remediation").with(csrf())
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"action\":\"REMEDIATION_DATE\",\"selectedDate\":\"2026-11-20\"}"))
@@ -319,27 +448,36 @@ class ReportToCmdbEnrichmentIntegrationTest {
         mvc.perform(get("/api/reports/sections/WIZ/data").param("appTag","Widget service finding").param("size","10"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(3))
                 .andExpect(jsonPath("$.data.content[?(@.sourceUid == 'W-3')].remediationAction").value(org.hamcrest.Matchers.contains("REMEDIATED")))
+                .andExpect(jsonPath("$.data.content[?(@.sourceUid == 'W-3')].remediationOwner").doesNotExist())
                 .andExpect(jsonPath("$.data.content[?(@.sourceUid == 'W-3')].remediationDate").value(org.hamcrest.Matchers.contains("2026-11-20")))
                 .andExpect(jsonPath("$.data.content[?(@.sourceUid == 'W-2')].remediationAction").value(org.hamcrest.Matchers.contains((Object)null)));
+        mvc.perform(get("/api/findings/"+findingId+"/history"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[?(@.kind == 'REMEDIATION' && @.action == 'REMEDIATION_DATE')].actorDisplayName").value(org.hamcrest.Matchers.contains("Manohar Kaloni")))
+                .andExpect(jsonPath("$.data[?(@.kind == 'REMEDIATION' && @.action == 'REMEDIATION_DATE')].detail").value(org.hamcrest.Matchers.contains("selectedDate=2026-11-20")));
+        mvc.perform(get("/api/reports/sections/WIZ/comments/groups").param("ip","10.2.0.1").param("application","Portal"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].remediationSummary").value(org.hamcrest.Matchers.containsString("REMEDIATED (1)")))
+                .andExpect(jsonPath("$.data.content[0].remediationSummary").value(org.hamcrest.Matchers.containsString("NOT STARTED (2)")))
+                .andExpect(jsonPath("$.data.content[0].remediationSummary").value(org.hamcrest.Matchers.containsString("Remediation Date: 2026-11-20 (1)")));
     }
 
     @Test
     @WithMockUser(username = "manohar.kaloni@transunion.com", roles = "ADMIN")
     void appSecDataUsesSeverityAndFindingIdAndRemainsAdminOnlyWithoutUserScopePolicy() throws Exception {
-        importCmdb("HEADCOUNT", "Preferred Name,Associated's Email,CM4,CM5,CM6\nAlice,alice@example.test,Org4,Org5,Org6\n");
-        upload("APPSEC_FINDINGS_PT", "Finding ID,Record Id,Primary Owner,Title,Severity,Detailed Finding Description\nAPP-101,REC-9,Alice,Finding title,High,Description text\nAPP-102,REC-10,Alice,Second title,Medium,Other description\n", "appsec-drill-"+UUID.randomUUID());
+        importCmdb("HEADCOUNT", "Preferred Name,Associate's Email,CM4,CM5,CM6\nAlice,alice@example.test,Org4,Org5,Org6\n");
+        upload("APPSEC_FINDINGS_PT", "Record Id,Primary Owner,Title,Severity,Detailed Finding Description\nREC-9,Alice,Finding title,High,Description text\nREC-10,Alice,Second title,Medium,Other description\n", "appsec-drill-"+UUID.randomUUID());
 
         mvc.perform(get("/api/reports/sections/APPSEC_FINDINGS_PT/data").param("severity", "High").param("size", "10"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
-                .andExpect(jsonPath("$.data.content[0].sourceUid").value("APP-101"))
+                .andExpect(jsonPath("$.data.content[0].sourceUid").value("REC-9"))
                 .andExpect(jsonPath("$.data.content[0].severity").value("High"))
                 .andExpect(jsonPath("$.data.content[0].sourceValues['Record Id']").value("REC-9"));
         String appSecFindingId=com.jayway.jsonpath.JsonPath.read(mvc.perform(get("/api/reports/sections/APPSEC_FINDINGS_PT/data").param("severity","High"))
                 .andReturn().getResponse().getContentAsString(),"$.data.content[0].findingId");
         mvc.perform(post("/api/findings/"+appSecFindingId+"/remediation").with(csrf())
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"action\":\"REMEDIATED\"}"))
-                .andExpect(status().isOk());
-        mvc.perform(get("/api/reports/sections/APPSEC_FINDINGS_PT/data").param("appTag", "APP-101").param("riskRating", "High"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.remediationOwner").doesNotExist());
+        mvc.perform(get("/api/reports/sections/APPSEC_FINDINGS_PT/data").param("appTag", "REC-9").param("riskRating", "High"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(0));
         mvc.perform(get("/api/reports/sections/APPSEC_FINDINGS_PT/comments/groups").param("size", "10"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(2))
@@ -382,6 +520,23 @@ class ReportToCmdbEnrichmentIntegrationTest {
         mvc.perform(get("/api/reports/sections/WIZ/data").with(user))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
                 .andExpect(jsonPath("$.data.content[0].sourceUid").value("SCOPED-1"));
+        mvc.perform(get("/api/reports/sections/WIZ/data").with(user).param("ip", "198.51.100.9")
+                        .param("sort", "ipAddress").param("direction", "desc").param("page", "0").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(0))
+                .andExpect(jsonPath("$.data.content.length()").value(0));
+        mvc.perform(get("/api/reports/sections/WIZ/data").with(user).param("page", "10").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content.length()").value(0));
+        mvc.perform(get("/api/reports/sections/WIZ/comments/ips").with(user))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].ipAddress").value("10.20.30.40"));
+        mvc.perform(get("/api/reports/sections/WIZ/comments/applications").with(user).param("ip", "198.51.100.9"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(0));
+        mvc.perform(get("/api/reports/sections/WIZ/comments/groups").with(user)
+                        .param("ip", "198.51.100.9").param("application", "Out of Scope App"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(0));
+        mvc.perform(get("/api/findings/" + outsideFinding + "/comments").with(user))
+                .andExpect(status().isNotFound());
         mvc.perform(get("/api/reports/sections/WIZ/dashboard").with(user))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.openFindings").value(1));
         mvc.perform(get("/api/findings/"+outsideFinding+"/history").with(user))
@@ -397,7 +552,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
         upload("WIZ", "UID,Targets\nLIFE-1,10.20.30.40\n", "life-first-"+UUID.randomUUID());
         UUID snapshot=upload("WIZ", "UID,Targets\nOTHER-1,10.20.30.40\n", "life-snapshot-"+UUID.randomUUID(),true);
         UUID findingId=findings.findByReportSectionIdAndSourceUidIn("WIZ",List.of("LIFE-1")).getFirst().getId();
-        var missing=observations.findFirstByFindingIdAndClassificationOrderByObservedAtDesc(findingId,
+        var missing=sectionObservations.findFirstByFindingIdAndClassificationOrderByObservedAtDesc("WIZ", findingId,
                 "MISSING_FROM_COMPLETE_SNAPSHOT").orElseThrow();
         assertTrue(batches.findById(snapshot).orElseThrow().isCompleteSnapshot());
         assertEquals("OPEN",findings.findById(findingId).orElseThrow().getLifecycleState(),"A missing marker alone must not close a finding");
@@ -417,7 +572,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
         assertEquals("CLOSED",after.lifecycleState());
 
         UUID reopenedBatch=upload("WIZ", "UID,Targets\nLIFE-1,10.20.30.40\n", "life-reopen-"+UUID.randomUUID());
-        var reopened=observations.findByImportBatchIdOrderBySourceRecordSourceRowNumberAsc(reopenedBatch).getFirst();
+        var reopened=sectionObservations.findByImportBatchIdOrderBySourceRow("WIZ", reopenedBatch).getFirst();
         assertEquals("REOPENED",reopened.getClassification());
         assertEquals("EXISTING_CLOSED",reopened.getPreviousStateClassification());
         assertEquals("OPEN",findings.findById(findingId).orElseThrow().getLifecycleState());
@@ -428,6 +583,26 @@ class ReportToCmdbEnrichmentIntegrationTest {
         mvc.perform(post("/api/admin/findings/"+findingId+"/rca/"+rcaId+"/review").with(csrf())
                         .contentType("application/json").content("{\"approve\":true,\"note\":\"Reviewed\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("APPROVED"));
+    }
+
+    @Test
+    @WithMockUser(username = ADMIN, roles = "ADMIN")
+    void firstCommittedSnapshotIsBaselineAndPartialSnapshotNeverMarksFindingsMissing() throws Exception {
+        importCmdb("HEADCOUNT", "Preferred Name,Associated's Email\nAlice,alice@example.test\n");
+        importCmdb("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.20.30.41,web01.test,TransUnion Portal,Prod,Alice,APP-1\n");
+        importCmdb("APP_INVENTORY", "ApplicationId\nAPP-1\n");
+
+        UUID baseline = upload("WIZ", "UID,Targets\nBASE-1,10.20.30.41\n", "baseline-" + UUID.randomUUID());
+        UUID partial = upload("WIZ", "UID,Targets\nOTHER-1,10.20.30.41\n", "partial-" + UUID.randomUUID(), false);
+        UUID findingId = findings.findByReportSectionIdAndSourceUidIn("WIZ", List.of("BASE-1")).getFirst().getId();
+
+        assertEquals("BASELINE", sectionObservations.findByImportBatchIdOrderBySourceRow("WIZ", baseline)
+                .getFirst().getClassification());
+        assertTrue(sectionObservations.findByImportBatchIdOrderBySourceRow("WIZ", partial).stream()
+                .noneMatch(row -> "MISSING_FROM_COMPLETE_SNAPSHOT".equals(row.getClassification())));
+        assertTrue(sectionObservations.findFirstByFindingIdAndClassificationOrderByObservedAtDesc("WIZ", findingId,
+                "MISSING_FROM_COMPLETE_SNAPSHOT").isEmpty());
+        assertEquals("OPEN", findings.findById(findingId).orElseThrow().getLifecycleState());
     }
 
     @Test
@@ -627,9 +802,13 @@ class ReportToCmdbEnrichmentIntegrationTest {
 
         assertEquals(1, findings.countByReportSectionId("GDP_VA_REPORT"));
         assertEquals(1, findings.countByReportSectionId("INTERNAL_VA_BRINQA"));
-        assertEquals("NEW", observations.findByImportBatchIdOrderBySourceRecordSourceRowNumberAsc(first).getFirst().getClassification());
-        assertEquals("NEW", observations.findByImportBatchIdOrderBySourceRecordSourceRowNumberAsc(otherSection).getFirst().getClassification());
-        assertEquals("EXISTING_OPEN", observations.findByImportBatchIdOrderBySourceRecordSourceRowNumberAsc(repeated).getFirst().getClassification());
+        var firstObservation = sectionObservations.findByImportBatchIdOrderBySourceRow("GDP_VA_REPORT", first).getFirst();
+        assertEquals("BASELINE", firstObservation.getClassification());
+        assertNotNull(firstObservation.getEnrichmentRunId(), "observation must retain the exact CMDB enrichment run");
+        assertEquals(1L, jdbc.queryForObject("select count(*) from finding_observation where import_batch_id=?", Long.class, repeated));
+        assertEquals(1L, sectionObservations.countByImportBatchId("GDP_VA_REPORT", repeated));
+        assertEquals("BASELINE", sectionObservations.findByImportBatchIdOrderBySourceRow("INTERNAL_VA_BRINQA", otherSection).getFirst().getClassification());
+        assertEquals("CARRIED", sectionObservations.findByImportBatchIdOrderBySourceRow("GDP_VA_REPORT", repeated).getFirst().getClassification());
         assertEquals(1, findingEvents.countByImportBatchId(first));
         assertEquals(1, findingEvents.countByImportBatchId(repeated));
     }
@@ -643,8 +822,9 @@ class ReportToCmdbEnrichmentIntegrationTest {
         UUID active = upload("WIZ", "UID,Targets\nACTIVE-UID,10.15.0.1\n", "active-recon-" + UUID.randomUUID());
         doAnswer(call -> { throw new IllegalStateException("forced reconciliation failure"); })
                 .when(reconciliationWorker).process(any(UUID.class));
-        UUID failed = upload("WIZ", "UID,Targets\nFAILED-UID,10.15.0.1\n", "failed-recon-" + UUID.randomUUID());
-        assertEquals(ImportStatus.FAILED, batches.findById(failed).orElseThrow().getStatus());
+        UUID failed = uploadExpectingStatus("WIZ", "UID,Targets\nFAILED-UID,10.15.0.1\n", "failed-recon-" + UUID.randomUUID(), false, "RECONCILING");
+        assertEquals(ImportStatus.RECONCILING, batches.findById(failed).orElseThrow().getStatus());
+        assertEquals(1, reportRecords.countByImportBatchId(failed), "staged rows must remain available for resume");
         assertEquals(active, batches.findByReportSectionIdAndActiveTrue("WIZ").orElseThrow().getId());
     }
 
@@ -665,11 +845,11 @@ class ReportToCmdbEnrichmentIntegrationTest {
             UUID secondBatch = second.get(60, TimeUnit.SECONDS);
             assertNotEquals(firstBatch, secondBatch);
             assertEquals(1, findings.countByReportSectionId("WIZ"));
-            var rows = new ArrayList<>(observations.findByImportBatchIdOrderBySourceRecordSourceRowNumberAsc(firstBatch));
-            rows.addAll(observations.findByImportBatchIdOrderBySourceRecordSourceRowNumberAsc(secondBatch));
+            var rows = new ArrayList<>(sectionObservations.findByImportBatchIdOrderBySourceRow("WIZ", firstBatch));
+            rows.addAll(sectionObservations.findByImportBatchIdOrderBySourceRow("WIZ", secondBatch));
             assertEquals(2, rows.size());
-            assertEquals(1, rows.stream().filter(r -> r.getClassification().equals("NEW")).count());
-            assertEquals(1, rows.stream().filter(r -> r.getClassification().equals("EXISTING_OPEN")).count());
+            assertEquals(1, rows.stream().filter(r -> r.getClassification().equals("BASELINE")).count());
+            assertEquals(1, rows.stream().filter(r -> r.getClassification().equals("CARRIED")).count());
         } finally {
             executor.shutdownNow();
         }
@@ -711,7 +891,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
         UUID gdp = upload("GDP_VA_REPORT", "UID,Targets\nSAME-UID,10.8.0.1\n", "gdp-" + UUID.randomUUID());
         UUID brinqa = upload("INTERNAL_VA_BRINQA", "UID,Targets\nSAME-UID,10.8.0.1\n", "brinqa-" + UUID.randomUUID());
         assertEquals(1, runFor(gdp).getProcessedRows()); assertEquals(1, runFor(brinqa).getProcessedRows());
-        UUID appsec = upload("APPSEC_FINDINGS_PT", "Finding ID,Record Id,Title\nF-1,R-1,Finding\n", "appsec-" + UUID.randomUUID());
+        UUID appsec = upload("APPSEC_FINDINGS_PT", "Record Id,Title\nR-1,Finding\n", "appsec-" + UUID.randomUUID());
         assertEquals(ImportStatus.COMMITTED, batches.findById(appsec).orElseThrow().getStatus());
         assertEquals(1, runs.findByImportBatchIdOrderByStartedAtDesc(appsec,
                 org.springframework.data.domain.PageRequest.of(0, 10)).getTotalElements());
@@ -761,7 +941,7 @@ class ReportToCmdbEnrichmentIntegrationTest {
         assertEquals(100_000,page0.totalElements()); assertEquals(100,page0.content().size());
         assertEquals(100_000,pageLast.totalElements()); assertEquals(100,pageLast.content().size());
 
-        started=System.nanoTime(); var dashboard=findingWorkspace.dashboard("WIZ",auth,null,null,null,null,null);
+        started=System.nanoTime(); var dashboard=findingWorkspace.dashboard("WIZ",auth,null,null,null,null,null,null,null);
         long dashboardMs=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started);
         assertEquals(100_000,dashboard.openFindings()); assertEquals(100_000,dashboard.riskRating().get("High"));
 
@@ -844,6 +1024,10 @@ class ReportToCmdbEnrichmentIntegrationTest {
     }
 
     private UUID upload(String section, String csv, String correlation, boolean completeSnapshot) throws Exception {
+        return uploadExpectingStatus(section, csv, correlation, completeSnapshot, "COMMITTED");
+    }
+
+    private UUID uploadExpectingStatus(String section, String csv, String correlation, boolean completeSnapshot, String expectedStatus) throws Exception {
         var response = mvc.perform(multipart("/api/reports/sections/" + section + "/imports")
                         .file(new MockMultipartFile("file", "report.csv", "text/csv", csv.getBytes()))
                         .param("completeSnapshot",Boolean.toString(completeSnapshot))
@@ -855,8 +1039,8 @@ class ReportToCmdbEnrichmentIntegrationTest {
             assertEquals(false, com.jayway.jsonpath.JsonPath.read(
                     response.getResponse().getContentAsString(), "$.success"));
         } else {
-            assertEquals(201, response.getResponse().getStatus(), "Only a committed import is a successful upload");
-            assertEquals("COMMITTED", batchStatus, "A successful upload response must contain the final status");
+            assertEquals(201, response.getResponse().getStatus(), "Only a committed or paused-for-resume import is a 201 upload");
+            assertEquals(expectedStatus, batchStatus, "A successful upload response must contain the expected status");
         }
         return UUID.fromString(com.jayway.jsonpath.JsonPath.read(response.getResponse().getContentAsString(), "$.data.id"));
     }

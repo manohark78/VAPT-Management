@@ -20,10 +20,10 @@ public class AppUser {
     @Column(name = "full_name")
     private String fullName;
 
-    @Column(nullable = false)
+    @Column(nullable = false, length = 50)
     private String role;
 
-    @Column(nullable = false)
+    @Column(nullable = false, length = 50)
     private String status;
 
     @Column(name = "failed_attempt_count", nullable = false)

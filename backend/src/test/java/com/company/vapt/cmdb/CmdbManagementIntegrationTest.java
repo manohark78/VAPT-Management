@@ -50,10 +50,10 @@ class CmdbManagementIntegrationTest {
  @AfterAll static void removeRoot() throws IOException {if(Files.exists(ROOT))try(var paths=Files.walk(ROOT)){paths.sorted(Comparator.reverseOrder()).forEach(p->{try{Files.deleteIfExists(p);}catch(IOException e){throw new RuntimeException(e);}});}assertFalse(Files.exists(ROOT));}
 
  @Test @WithMockUser(roles="ADMIN") void importsAllFiveIndependentDatasetsAndPersistsRows(){
-  var head=importCsv("HEADCOUNT","Preferred Name,Associated's Email,CM4\nAlice,alice@example.test,Engineering\n");
-  var jas=importCsv("JAS","Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.1.2.3,web01.example.test,Portal,Prod,Alice,APP-1\n");
-  var net=importCsv("NETWORK","Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\nnet01,10.2.3.4,net01.example.test,NetworkGateway,Prod,Alice,APP-1\n");
-  var gcp=importCsv("GCP","Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID\ngcp01,10.3.4.5,gcp01.example.test,CloudService,Prod,Alice,APP-1\n");
+  var head=importCsv("HEADCOUNT","Preferred Name,Associate's Email,CM4\nAlice,alice@example.test,Engineering\n");
+  var jas=importCsv("JAS","Host,IP Address,Name,Tu_AppName,Environment,OwnedBy,Application ID\nweb01,10.1.2.3,web01.example.test,Portal,Prod,Alice,APP-1\n");
+  var net=importCsv("NETWORK","Host,IP Address,Name,Tu_AppName,Environment,OwnedBy,Application ID\nnet01,10.2.3.4,net01.example.test,NetworkGateway,Prod,Alice,APP-1\n");
+  var gcp=importCsv("GCP","Host,IP Address,Name,Tu_AppName,Environment,OwnedBy,Application ID\ngcp01,10.3.4.5,gcp01.example.test,CloudService,Prod,Alice,APP-1\n");
   var app=importCsv("APP_INVENTORY","ApplicationId,Plan Application Owner 1,Plan Application Owner 2\nAPP-1,Owner One,Owner Two\n");
   assertEquals("READY",head.get("status"));assertEquals("READY",jas.get("status"));assertEquals("READY",net.get("status"));assertEquals("READY",gcp.get("status"));assertEquals("READY",app.get("status"));
   assertNotEquals(datasets.findById("HEADCOUNT").orElseThrow().getActiveVersionId(),datasets.findById("JAS").orElseThrow().getActiveVersionId());
@@ -74,9 +74,9 @@ class CmdbManagementIntegrationTest {
   @SuppressWarnings("unchecked") List<Map<String,Object>> candidates=(List<Map<String,Object>>)draft.get("candidates");
   Map<String,Object> candidate=candidates.stream().filter(c->Objects.equals(c.get("sheetName"),"Inventory")&&Objects.equals(c.get("headerRow"),1)).findFirst().orElseThrow();
   assertEquals(1,candidate.get("sheetIndex"));
-  assertFalse(((Map<?,?>)candidate.get("suggestedMapping")).containsKey("FQDN"),"Unknown FQDN header must require administrator mapping");
-  Map<String,Integer> mapping=new LinkedHashMap<>();mapping.put("Host",0);mapping.put("IP Address",1);mapping.put("FQDN",2);mapping.put("Tu_AppName",3);mapping.put("Environment",4);mapping.put("OwnedBy",5);mapping.put("Application ID",6);
-  @SuppressWarnings("unchecked") Map<String,Object> preview=service.preview(UUID.fromString(draft.get("id").toString()),1,1,mapping);@SuppressWarnings("unchecked") Map<String,Map<String,Object>> profile=(Map<String,Map<String,Object>>)preview.get("profile");assertEquals(1L,profile.get("FQDN").get("nonEmpty"));
+  assertFalse(((Map<?,?>)candidate.get("suggestedMapping")).containsKey("Name"),"Unknown Name header must require administrator mapping");
+  Map<String,Integer> mapping=new LinkedHashMap<>();mapping.put("Host",0);mapping.put("IP Address",1);mapping.put("Name",2);mapping.put("Tu_AppName",3);mapping.put("Environment",4);mapping.put("OwnedBy",5);mapping.put("Application ID",6);
+  @SuppressWarnings("unchecked") Map<String,Object> preview=service.preview(UUID.fromString(draft.get("id").toString()),1,1,mapping);@SuppressWarnings("unchecked") Map<String,Map<String,Object>> profile=(Map<String,Map<String,Object>>)preview.get("profile");assertEquals(1L,profile.get("Name").get("nonEmpty"));
   var result=service.confirm(UUID.fromString(draft.get("id").toString()),1,1,mapping,"admin");assertEquals("READY",result.get("status"));assertEquals("Inventory",result.get("sheetName"));
  }
 
@@ -88,7 +88,7 @@ class CmdbManagementIntegrationTest {
  @Test @WithMockUser(roles="ADMIN") void parsesBothExcelFormatsAndKeepsMappingWithVersion(){
   for(boolean xlsx:List.of(false,true)){String ext=xlsx?"xlsx":"xls";var draft=service.beginUpload("JAS",new MockMultipartFile("file","inventory."+ext,xlsx?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"application/vnd.ms-excel",excel(xlsx)),"admin");
    @SuppressWarnings("unchecked") List<Map<String,Object>> cs=(List<Map<String,Object>>)draft.get("candidates");Map<String,Object> c=cs.get(0);
-   Map<String,Integer> m=Map.of("Host",0,"IP Address",1,"FQDN",2,"Tu_AppName",3,"Environment",4,"OwnedBy",5,"Application ID",6);var result=service.confirm(UUID.fromString(draft.get("id").toString()),((Number)c.get("sheetIndex")).intValue(),((Number)c.get("headerRow")).intValue(),m,"admin");assertEquals("READY",result.get("status"));assertNotNull(versions.findById(UUID.fromString(result.get("id").toString())).orElseThrow().getMappingJson());
+   Map<String,Integer> m=Map.of("Host",0,"IP Address",1,"Name",2,"Tu_AppName",3,"Environment",4,"OwnedBy",5,"Application ID",6);var result=service.confirm(UUID.fromString(draft.get("id").toString()),((Number)c.get("sheetIndex")).intValue(),((Number)c.get("headerRow")).intValue(),m,"admin");assertEquals("READY",result.get("status"));assertNotNull(versions.findById(UUID.fromString(result.get("id").toString())).orElseThrow().getMappingJson());
   }
  }
 

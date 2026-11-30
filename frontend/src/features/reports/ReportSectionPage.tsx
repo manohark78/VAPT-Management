@@ -1,27 +1,29 @@
 import React, { DragEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ApiResponse, request, upload } from '../../api/httpClient';
 import { ReportDashboard } from './ReportDashboard';
+import { buildReportRouteParams, parseReportRoute } from './reportRouteState';
+import { canSaveRemediation, remediationActionsForRole } from './remediationActions';
+import type { CommentRoute, ReportFilters, ReportTab } from './reportRouteState';
+import { reportColumnsForSection } from './reportColumns';
 
 export interface ReportSection { id: string; name: string; }
 interface Page<T> { content: T[]; pageNumber: number; totalPages: number; totalElements: number; last: boolean; }
 interface ImportBatch { id: string; originalFilename: string; status: string; active: boolean; totalRows: number; acceptedRows: number; rejectedRows: number; errorMessage: string | null; createdAt: string; completeSnapshot?: boolean; }
-interface Finding { findingId: string | null; sourceUid: string | null; classification: string; lifecycleState: string; observedAt: string; type: string; port: string; riskScore: string; riskRating: string; complianceStatus: string; severity: string; results: string; targets: string; displayName: string; appTag: string; ipAddress: string; applicationName: string; environment: string; ownedBy: string; applicationId: string; headcountEmail: string; cm4: string; cm5: string; cm6: string; planApplicationOwner1: string; planApplicationOwner2: string; asset: string; publicFacingApplication: string; remediationAction: string | null; remediationDate: string | null; sourceValues: Record<string, string>; }
-interface Group { ipAddress: string; applicationName: string; appTag: string; critical: number; high: number; medium: number; low: number; findingCount: number; }
-interface Comment { id: string; text: string; actorUserId: string; createdAt: string; }
-interface HistoryItem { kind: string; action: string; actorUserId: string | null; detail: string | null; referenceId: string | null; at: string; status: string | null; }
+interface Finding { findingId: string | null; sourceUid: string | null; classification: string; lifecycleState: string; observedAt: string; type: string; port: string; riskScore: string; riskRating: string; complianceStatus: string; severity: string; results: string; targets: string; displayName: string; appTag: string; ipAddress: string; applicationName: string; environment: string; ownedBy: string; applicationId: string; headcountEmail: string; cm4: string; cm5: string; cm6: string; planApplicationOwner1: string; planApplicationOwner2: string; asset: string; publicFacingApplication: string; remediationAction: string | null; remediationDate: string | null; latestCommentText: string | null; latestCommentActorDisplayName: string | null; latestCommentCreatedAt: string | null; sourceValues: Record<string, string>; }
+interface IpGroup { ipAddress: string; findingCount: number; }
+interface ApplicationGroup { applicationName: string; findingCount: number; }
+interface Group { ipAddress: string; applicationName: string; appTag: string; critical: number; high: number; medium: number; low: number; findingCount: number; commentCount: number; latestCommentPreview: string | null; latestCommentActorDisplayName?: string | null; latestCommentCreatedAt?: string | null; remediationSummary?: string | null; }
+interface Comment { id: string; findingId: string | null; text: string; actorUserId: string; actorDisplayName?: string | null; createdAt: string; updatedAt?: string | null; deleted?: boolean; }
+interface CommentRevision { id: string; revisionNumber: number; eventType: string; text: string; actorUserId: string; actorDisplayName?: string | null; createdAt: string; }
+interface HistoryItem { kind: string; action: string; actorUserId: string | null; actorDisplayName?: string | null; detail: string | null; referenceId: string | null; at: string; status: string | null; }
 interface Props { section: ReportSection; role: string; email?: string; }
-type Tab = 'Dashboard' | 'Comments' | 'Data';
 
 function message(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'error' in error) return (error as { error?: { message?: string } }).error?.message || 'Request failed.';
   return error instanceof Error ? error.message : 'The request failed. Try again or contact an administrator.';
 }
 const qs = (values: Record<string, string | number | undefined>) => new URLSearchParams(Object.entries(values).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => [k, String(v)])).toString();
-const INTERNAL_COLUMNS = ['Display name','Type','Risk Score','Risk Rating','Compliance Status','Date Created (UTC)','Targets','IP Address','Results','UID','Asset','Environment','Tu_AppName','AppTags/Findings','OwnedBy','Email','CM4','CM5','CM6','First found (UTC)','Last found (UTC)','Reintroduced date','Public Facing Application','Application ID','Plan Application Owner 1','Plan Application Owner 2'];
-const GENERAL_COLUMNS = ['Display name','Type','Risk Score','Risk Rating','Compliance Status','Date Created (UTC)','Targets','IP Address','Results','UID','Environment','Tu_AppName','AppTags','OwnedBy','Email','CM4','CM5','CM6','First found (UTC)','Last found (UTC)','Reintroduced date','Public Facing Application','Application ID','Plan Application Owner 1','Plan Application Owner 2'];
-const APPSEC_COLUMNS = ['Finding ID','Record Id','Primary Owner','Email','Title','Severity','Detailed Finding Description','CM4','CM5','CM6'];
 const SORTABLE_FIELDS: Record<string, string> = { 'Risk Rating':'riskRating', Severity:'severity', AppTags:'appTag', 'AppTags/Findings':'appTag', 'IP Address':'ipAddress', Environment:'environment', Tu_AppName:'applicationName' };
-function outputColumns(sectionId: string): string[] { return sectionId === 'APPSEC_FINDINGS_PT' ? APPSEC_COLUMNS : sectionId === 'INTERNAL_VA_BRINQA' ? INTERNAL_COLUMNS : GENERAL_COLUMNS; }
 function outputValue(finding: Finding, column: string): string {
   const source = finding.sourceValues || {};
   const values: Record<string, string | null> = {
@@ -31,8 +33,8 @@ function outputValue(finding: Finding, column: string): string {
     AppTags: finding.appTag, 'AppTags/Findings': finding.appTag, OwnedBy: finding.ownedBy, Email: finding.headcountEmail,
     CM4: finding.cm4, CM5: finding.cm5, CM6: finding.cm6, 'Public Facing Application': finding.publicFacingApplication,
     'Application ID': finding.applicationId, 'Plan Application Owner 1': finding.planApplicationOwner1,
-    'Plan Application Owner 2': finding.planApplicationOwner2, 'Finding ID': source['Finding ID'] || finding.sourceUid,
-    'Record Id': source['Record Id'], 'Primary Owner': source['Primary Owner'] || finding.ownedBy,
+    'Plan Application Owner 2': finding.planApplicationOwner2,
+    'Record Id': source['Record Id'] || finding.sourceUid, 'Primary Owner': source['Primary Owner'] || finding.ownedBy,
     Title: source.Title || finding.displayName, Severity: source.Severity || finding.severity,
     'Detailed Finding Description': source['Detailed Finding Description'],
     'Date Created (UTC)': source['Date Created (UTC)'], 'First found (UTC)': source['First found (UTC)'],
@@ -44,20 +46,33 @@ function outputValue(finding: Finding, column: string): string {
 
 export const ReportSectionPage: React.FC<Props> = ({ section, role }) => {
   const initialParams = new URLSearchParams(window.location.search);
-  const [tab, setTab] = useState<Tab>(initialParams.get('section') === section.id && initialParams.get('tab') === 'Data' ? 'Data' : initialParams.get('section') === section.id && initialParams.get('tab') === 'Comments' && section.id !== 'APPSEC_FINDINGS_PT' ? 'Comments' : 'Dashboard');
-  const routeMatchesSection = initialParams.get('section') === section.id;
+  const initialRoute = parseReportRoute(initialParams, section.id, section.id !== 'APPSEC_FINDINGS_PT');
+  const [tab, setTab] = useState<ReportTab>(initialRoute.tab);
   const [rows, setRows] = useState<Page<Finding> | null>(null);
   const [groups, setGroups] = useState<Page<Group> | null>(null);
+  const [commentIps, setCommentIps] = useState<Page<IpGroup> | null>(null);
+  const [commentApplications, setCommentApplications] = useState<Page<ApplicationGroup> | null>(null);
+  const [commentFindings, setCommentFindings] = useState<Page<Finding> | null>(null);
+  const [commentIp, setCommentIp] = useState<string | null>(initialRoute.comments.ip);
+  const [commentApplication, setCommentApplication] = useState<string | null>(initialRoute.comments.application);
+  const [commentAppTag, setCommentAppTag] = useState<string | null>(initialRoute.comments.appTag);
+  const [commentPage, setCommentPage] = useState(initialRoute.comments.page);
   const [page, setPage] = useState(0);
-  const [sorting, setSorting] = useState({ sort: routeMatchesSection ? initialParams.get('sort') || 'observedAt' : 'observedAt', direction: routeMatchesSection ? initialParams.get('direction') || 'desc' : 'desc' });
-  const [filters, setFilters] = useState({ ip: routeMatchesSection ? initialParams.get('ip') || '' : '', application: routeMatchesSection ? initialParams.get('application') || '' : '', appTag: routeMatchesSection ? initialParams.get('appTag') || '' : '', riskRating: routeMatchesSection ? initialParams.get('riskRating') || '' : '', severity: routeMatchesSection ? initialParams.get('severity') || '' : '', compliance: routeMatchesSection ? initialParams.get('compliance') || '' : '', environment: routeMatchesSection ? initialParams.get('environment') || '' : '', query: routeMatchesSection ? initialParams.get('query') || '' : '' });
+  const [sorting, setSorting] = useState(initialRoute.sorting);
+  const [filters, setFilters] = useState<ReportFilters>(initialRoute.filters);
   const [history, setHistory] = useState<Page<ImportBatch> | null>(null);
   const [active, setActive] = useState<ImportBatch | null>(null);
   const [modal, setModal] = useState<'upload' | 'history' | null>(null);
-  const [selectedGroup, setSelectedGroup] = useState<Group | null>(null);
+  const [selectedCommentFinding, setSelectedCommentFinding] = useState<Finding | null>(null);
   const [comments, setComments] = useState<Page<Comment> | null>(null);
   const [commentText, setCommentText] = useState('');
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [commentRevisions, setCommentRevisions] = useState<CommentRevision[]>([]);
+  const [revisionCommentId, setRevisionCommentId] = useState<string | null>(null);
   const [selectedFinding, setSelectedFinding] = useState<Finding | null>(null);
+  const [selectedRemediationFinding, setSelectedRemediationFinding] = useState<Finding | null>(null);
+  const [remediationAction, setRemediationAction] = useState('');
+  const [remediationDate, setRemediationDate] = useState('');
   const [findingHistory, setFindingHistory] = useState<HistoryItem[]>([]);
   const [rca, setRca] = useState('');
   const [completeSnapshot, setCompleteSnapshot] = useState(false);
@@ -72,12 +87,21 @@ export const ReportSectionPage: React.FC<Props> = ({ section, role }) => {
   const supportsComments = section.id !== 'APPSEC_FINDINGS_PT';
   const supportsData = true;
   const appSec = section.id === 'APPSEC_FINDINGS_PT';
-  const writeUrl = (nextTab: Tab, nextFilters = filters, mode: 'push' | 'replace' = 'replace') => {
-    const params = new URLSearchParams({ section: section.id, tab: nextTab });
-    Object.entries(nextFilters).forEach(([key, value]) => { if (value) params.set(key, value); });
-    params.set('sort', sorting.sort); params.set('direction', sorting.direction);
+  const dataColumns = reportColumnsForSection(section.id);
+  const writeUrl = (nextTab: ReportTab, nextFilters = filters, mode: 'push' | 'replace' = 'replace',
+      nextCommentRoute = { ip: commentIp, application: commentApplication, appTag: commentAppTag, page: commentPage }) => {
+    const params = buildReportRouteParams(section.id, nextTab, nextFilters, sorting, nextCommentRoute, supportsComments);
     const url = `${window.location.pathname}?${params.toString()}`;
     window.history[mode === 'push' ? 'pushState' : 'replaceState']({ section: section.id, tab: nextTab }, '', url);
+  };
+  const navigateComments = (next: CommentRoute, mode: 'push' | 'replace' = 'push') => {
+    setCommentIp(next.ip); setCommentApplication(next.application); setCommentAppTag(next.appTag); setCommentPage(next.page);
+    writeUrl('Comments', filters, mode, next);
+  };
+  const setCommentPageAndUrl: React.Dispatch<React.SetStateAction<number>> = update => {
+    const next = typeof update === 'function' ? update(commentPage) : update;
+    setCommentPage(next);
+    writeUrl('Comments', filters, 'replace', { ip: commentIp, application: commentApplication, appTag: commentAppTag, page: next });
   };
   const applyFilters = (next: typeof filters, mode: 'push' | 'replace' = 'replace') => { setFilters(next); setPage(0); writeUrl(tab, next, mode); };
 
@@ -86,11 +110,25 @@ export const ReportSectionPage: React.FC<Props> = ({ section, role }) => {
     const response = await request<ApiResponse<Page<Finding>>>(`/api/reports/sections/${section.id}/data?${qs({ ...filters, page, size: 25, ...sorting })}`);
     setRows(response.data || null);
   }, [filters, page, section.id, sorting, supportsData]);
+  const loadCommentIps = useCallback(async () => {
+    const response = await request<ApiResponse<Page<IpGroup>>>(`/api/reports/sections/${section.id}/comments/ips?${qs({ page: commentPage, size: 50 })}`);
+    setCommentIps(response.data || null);
+  }, [commentPage, section.id]);
+  const loadCommentApplications = useCallback(async () => {
+    if (!commentIp) return;
+    const response = await request<ApiResponse<Page<ApplicationGroup>>>(`/api/reports/sections/${section.id}/comments/applications?${qs({ ip: commentIp, page: commentPage, size: 50 })}`);
+    setCommentApplications(response.data || null);
+  }, [commentIp, commentPage, section.id]);
   const loadGroups = useCallback(async () => {
-    if (!supportsComments) return;
-    const response = await request<ApiResponse<Page<Group>>>(`/api/reports/sections/${section.id}/comments/groups?${qs({ ...filters, page, size: 25 })}`);
+    if (!commentIp || !commentApplication) return;
+    const response = await request<ApiResponse<Page<Group>>>(`/api/reports/sections/${section.id}/comments/groups?${qs({ ip: commentIp, application: commentApplication, page: commentPage, size: 50 })}`);
     setGroups(response.data || null);
-  }, [filters, page, section.id, supportsComments]);
+  }, [commentIp, commentApplication, commentPage, section.id]);
+  const loadCommentFindings = useCallback(async () => {
+    if (!commentIp || !commentApplication || !commentAppTag) return;
+    const response = await request<ApiResponse<Page<Finding>>>(`/api/reports/sections/${section.id}/data?${qs({ ip: commentIp, application: commentApplication, appTag: commentAppTag, page: commentPage, size: 25, sort: 'observedAt', direction: 'desc' })}`);
+    setCommentFindings(response.data || null);
+  }, [commentIp, commentApplication, commentAppTag, commentPage, section.id]);
   const loadImports = useCallback(async () => {
     if (!admin) return;
     const [h, a] = await Promise.all([
@@ -99,19 +137,37 @@ export const ReportSectionPage: React.FC<Props> = ({ section, role }) => {
     ]);
     setHistory(h.data || null); setActive(a.data || null);
   }, [admin, page, section.id]);
+  const retryReconciliation = async (batchId: string) => {
+    try {
+      const response = await request<ApiResponse<ImportBatch>>(
+        `/api/reports/sections/${section.id}/imports/${batchId}/reconciliation/retry`, { method: 'POST' });
+      if (response.data?.status === 'COMMITTED') setNotice('Reconciliation resumed and the report was activated.');
+      else setNotice('Reconciliation remains paused. Review the batch status and retry after resolving the cause.');
+      await loadImports();
+    } catch (e: unknown) { setError(message(e)); }
+  };
 
   useEffect(() => {
     setLoading(true); setError(null);
-    const work = tab === 'Dashboard' ? Promise.resolve() : tab === 'Data' ? loadRows() : loadGroups();
+    let work: Promise<void>;
+    if (tab === 'Dashboard') work = Promise.resolve();
+    else if (tab === 'Data') work = loadRows();
+    else if (!commentIp) work = loadCommentIps();
+    else if (!commentApplication) work = loadCommentApplications();
+    else if (!commentAppTag) work = loadGroups();
+    else work = loadCommentFindings();
     void work.catch((e: unknown) => setError(message(e))).finally(() => setLoading(false));
-  }, [tab, loadRows, loadGroups]);
+  }, [tab, loadRows, loadCommentIps, loadCommentApplications, loadGroups, loadCommentFindings, commentIp, commentApplication, commentAppTag]);
   useEffect(() => {
     const onPopState = () => {
       const params = new URLSearchParams(window.location.search);
       if (params.get('section') !== section.id) return;
-      setTab(params.get('tab') === 'Data' ? 'Data' : params.get('tab') === 'Comments' && supportsComments ? 'Comments' : 'Dashboard');
-      setFilters({ ip: params.get('ip') || '', application: params.get('application') || '', appTag: params.get('appTag') || '', riskRating: params.get('riskRating') || '', severity: params.get('severity') || '', compliance: params.get('compliance') || '', environment: params.get('environment') || '', query: params.get('query') || '' });
-      setSorting({ sort: params.get('sort') || 'observedAt', direction: params.get('direction') || 'desc' });
+      const route = parseReportRoute(params, section.id, supportsComments);
+      setTab(route.tab);
+      setFilters(route.filters);
+      setSorting(route.sorting);
+      setCommentIp(route.comments.ip); setCommentApplication(route.comments.application); setCommentAppTag(route.comments.appTag);
+      setCommentPage(route.comments.page);
       setPage(0);
     };
     window.addEventListener('popstate', onPopState);
@@ -130,6 +186,7 @@ export const ReportSectionPage: React.FC<Props> = ({ section, role }) => {
         setProgress, { completeSnapshot: String(completeSnapshot) });
       const batch = response.data;
       if (batch?.status === 'FAILED') setError(batch.errorMessage || 'The import failed.');
+      else if (batch?.status === 'RECONCILING') setNotice('The report is staged and waiting for reconciliation to resume. Open Import history to retry.');
       else setNotice(`${batch?.acceptedRows?.toLocaleString() ?? 0} records imported. ${batch?.completeSnapshot ? 'Declared complete snapshot.' : 'Not declared complete.'}`);
       setPage(0); await loadImports();
     } catch (e: unknown) {
@@ -147,27 +204,71 @@ export const ReportSectionPage: React.FC<Props> = ({ section, role }) => {
     finally { setUploading(false); setModal(null); }
   };
   const dropFile = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); setDragging(false); void submitFile(event.dataTransfer.files[0]); };
-  const openComments = async (group: Group) => {
-    setSelectedGroup(group); setError(null);
-    try { const response = await request<ApiResponse<Page<Comment>>>(`/api/reports/sections/${section.id}/comments?${qs({ ip: group.ipAddress, application: group.applicationName, appTag: group.appTag, page: 0, size: 50 })}`); setComments(response.data || null); }
-    catch (e: unknown) { setError(message(e)); }
+  const openComments = async (finding: Finding) => {
+    if (!finding.findingId) return;
+    setSelectedCommentFinding(finding); setComments(null); setCommentText(''); setEditingCommentId(null); setCommentRevisions([]); setRevisionCommentId(null); setError(null);
+    try {
+      const response = await request<ApiResponse<Page<Comment>>>(`/api/findings/${finding.findingId}/comments?page=0&size=50`);
+      setComments(response.data || null);
+    } catch (e: unknown) { setError(message(e)); }
   };
   const postComment = async () => {
-    if (!selectedGroup || !commentText.trim()) return;
-    try { await request(`/api/reports/sections/${section.id}/comments`, { method: 'POST', body: JSON.stringify({ ipAddress: selectedGroup.ipAddress, applicationName: selectedGroup.applicationName, appTag: selectedGroup.appTag, text: commentText }) }); setCommentText(''); await openComments(selectedGroup); }
-    catch (e: unknown) { setError(message(e)); }
-  };
-  const chooseAction = async (finding: Finding, action: string, chosenDate?: string) => {
-    if (!finding.findingId) return;
+    if (!selectedCommentFinding?.findingId || !commentIp || !commentApplication || !selectedCommentFinding.appTag || !commentText.trim()) return;
     try {
-      if (action === 'REMEDIATION_DATE' && !chosenDate) return;
-      await request(`/api/findings/${finding.findingId}/remediation`, { method: 'POST', body: JSON.stringify({ action, ...(chosenDate ? { selectedDate: chosenDate } : {}) }) });
-      setNotice('Remediation action recorded.'); await loadRows();
+      await request(`/api/reports/sections/${section.id}/comments`, { method: 'POST', body: JSON.stringify({
+        ipAddress: commentIp, applicationName: commentApplication, appTag: selectedCommentFinding.appTag,
+        findingId: selectedCommentFinding.findingId, text: commentText,
+      }) });
+      setCommentText('');
+      await openComments(selectedCommentFinding);
+      await loadCommentFindings();
+      setNotice('Comment added to this finding.');
+    } catch (e: unknown) { setError(message(e)); }
+  };
+  const saveCommentEdit = async () => {
+    if (!editingCommentId || !commentText.trim()) return;
+    try {
+      await request(`/api/findings/comments/${editingCommentId}`, { method: 'PUT', body: JSON.stringify({ text: commentText.trim() }) });
+      setCommentText(''); setEditingCommentId(null);
+      if (selectedCommentFinding) { await openComments(selectedCommentFinding); await loadCommentFindings(); }
+      setNotice('Comment updated. Previous text is retained in its revision history.');
+    } catch (e: unknown) { setError(message(e)); }
+  };
+  const deleteComment = async (commentId: string) => {
+    if (!window.confirm('Delete this comment? It will be hidden from the active view but retained in the audit history.')) return;
+    try {
+      await request(`/api/findings/comments/${commentId}`, { method: 'DELETE' });
+      if (selectedCommentFinding) { await openComments(selectedCommentFinding); await loadCommentFindings(); }
+      setNotice('Comment deleted from the active view.');
+    } catch (e: unknown) { setError(message(e)); }
+  };
+  const loadCommentHistory = async (commentId: string) => {
+    try {
+      const response = await request<ApiResponse<CommentRevision[]>>(`/api/findings/comments/${commentId}/history`);
+      setCommentRevisions(response.data || []); setRevisionCommentId(commentId);
+    } catch (e: unknown) { setError(message(e)); }
+  };
+  const openRemediationEditor = (finding: Finding) => {
+    if (!finding.findingId) return;
+    setSelectedRemediationFinding(finding);
+    setRemediationAction(finding.remediationAction || '');
+    setRemediationDate(finding.remediationDate || '');
+  };
+  const saveRemediation = async () => {
+    if (!selectedRemediationFinding?.findingId || !canSaveRemediation(remediationAction, remediationDate)) return;
+    try {
+      await request(`/api/findings/${selectedRemediationFinding.findingId}/remediation`, {
+        method: 'POST', body: JSON.stringify({ action: remediationAction, ...(remediationAction === 'REMEDIATION_DATE' ? { selectedDate: remediationDate } : {}) }),
+      });
+      setNotice('Remediation action saved. The authenticated user is recorded as the audit actor.');
+      setSelectedRemediationFinding(null);
+      await loadRows();
+      if (tab === 'Comments') await loadCommentFindings();
     } catch (e: unknown) { setError(message(e)); }
   };
   const showFindingHistory = async (finding: Finding) => {
     if (!finding.findingId) return;
-    setSelectedFinding(finding); setRca('');
+    setSelectedFinding(finding); setFindingHistory([]); setRca('');
     try { const result = await request<ApiResponse<HistoryItem[]>>(`/api/findings/${finding.findingId}/history`); setFindingHistory(result.data || []); }
     catch (e: unknown) { setError(message(e)); }
   };
@@ -192,23 +293,36 @@ export const ReportSectionPage: React.FC<Props> = ({ section, role }) => {
       riskRating: appSec ? '' : severity, severity: appSec ? severity : '' };
     setFilters(next); setPage(0); setTab('Data'); writeUrl('Data', next, 'push');
   };
+  const openTagFindings = (group: Group) => navigateComments({ ip: group.ipAddress, application: group.applicationName, appTag: group.appTag, page: 0 });
 
   return <section className="report-page">
     <div className="report-page-heading"><div><div className="eyebrow">REPORT SECTION</div><h2>{section.name}</h2><p>Scoped findings, lifecycle, remediation and reporting for this independent source.</p></div>
       <div className="report-actions">{supportsData && <><button className="secondary-button" onClick={() => exportFile('xlsx')}>Export Excel</button><button className="secondary-button" onClick={() => exportFile('pptx')}>Export PowerPoint</button></>}{admin && <><button className="secondary-button" onClick={() => setModal('history')}>History</button><button className="primary-button" onClick={() => setModal('upload')}>Upload</button></>}</div>
     </div>
-    <nav className="report-tabs" aria-label="Report views">{(supportsComments ? ['Dashboard','Comments','Data'] as Tab[] : ['Dashboard','Data'] as Tab[]).map(name=><button key={name} className={tab===name?'active':''} onClick={()=>{setTab(name);setPage(0);writeUrl(name);}}>{name}</button>)}</nav>
+    <nav className="report-tabs" aria-label="Report views">{(supportsComments ? ['Dashboard','Comments','Data'] as ReportTab[] : ['Dashboard','Data'] as ReportTab[]).map(name=><button key={name} className={tab===name?'active':''} onClick={()=>{setTab(name);if(name==='Data')setPage(0);writeUrl(name,filters,'push');}}>{name}</button>)}</nav>
     {notice && <div className="inline-success" role="status">{notice}</div>}{error && <div className="inline-error" role="alert">{error}</div>}
-    {tab !== 'Dashboard' && <div className="report-filters"><label>IP Address<input value={filters.ip} onChange={e=>applyFilters({...filters,ip:e.target.value})} placeholder="All IP addresses" /></label><label>Application<input value={filters.application} onChange={e => applyFilters({ ...filters, application: e.target.value })} placeholder="All applications" /></label><label>{appSec?'Finding ID':'AppTag'}<input value={filters.appTag} onChange={e => applyFilters({ ...filters, appTag: e.target.value })} placeholder={appSec?'All Finding IDs':'All AppTags'} /></label>{appSec ? <label>Severity<select value={filters.severity} onChange={e=>applyFilters({...filters,severity:e.target.value})}><option value="">All severities</option>{['Critical','High','Medium','Low'].map(x=><option key={x}>{x}</option>)}</select></label> : <label>Risk rating<select value={filters.riskRating} onChange={e=>applyFilters({...filters,riskRating:e.target.value})}><option value="">All ratings</option>{['Breach Potential','Emerging Threat','Critical','High','Medium','Low'].map(x=><option key={x}>{x}</option>)}</select></label>}<label>Compliance<input value={filters.compliance} onChange={e=>applyFilters({...filters,compliance:e.target.value})} placeholder="All statuses" /></label><label>Environment<input value={filters.environment} onChange={e=>applyFilters({...filters,environment:e.target.value})} placeholder="All environments" /></label><label className="filter-wide">Search<input value={filters.query} onChange={e=>applyFilters({...filters,query:e.target.value})} placeholder="Finding text or UID" /></label><button className="text-button" onClick={()=>applyFilters({ip:'',application:'',appTag:'',riskRating:'',severity:'',compliance:'',environment:'',query:''})}>Clear</button></div>}
+    {tab === 'Data' && <div className="report-filters"><label>IP Address<input value={filters.ip} onChange={e=>applyFilters({...filters,ip:e.target.value})} placeholder="All IP addresses" /></label><label>Application<input value={filters.application} onChange={e => applyFilters({ ...filters, application: e.target.value })} placeholder="All applications" /></label><label>{appSec?'Record Id':'AppTag'}<input value={filters.appTag} onChange={e => applyFilters({ ...filters, appTag: e.target.value })} placeholder={appSec?'All Record Ids':'All AppTags'} /></label>{appSec ? <label>Severity<select value={filters.severity} onChange={e=>applyFilters({...filters,severity:e.target.value})}><option value="">All severities</option>{['Critical','High','Medium','Low'].map(x=><option key={x}>{x}</option>)}</select></label> : <label>Risk rating<select value={filters.riskRating} onChange={e=>applyFilters({...filters,riskRating:e.target.value})}><option value="">All ratings</option>{['Breach Potential','Emerging Threat','Critical','High','Medium','Low'].map(x=><option key={x}>{x}</option>)}</select></label>}<label>Compliance<input value={filters.compliance} onChange={e=>applyFilters({...filters,compliance:e.target.value})} placeholder="All statuses" /></label><label>Environment<input value={filters.environment} onChange={e=>applyFilters({...filters,environment:e.target.value})} placeholder="All environments" /></label><label className="filter-wide">Search<input value={filters.query} onChange={e=>applyFilters({...filters,query:e.target.value})} placeholder="Finding text or UID" /></label><button className="text-button" onClick={()=>applyFilters({ip:'',application:'',appTag:'',riskRating:'',severity:'',compliance:'',environment:'',query:''})}>Clear</button></div>}
     {loading && <p className="muted">Loading {tab.toLowerCase()}…</p>}
     {tab === 'Dashboard' && <ReportDashboard section={section}/> }
-    {tab === 'Comments' && supportsComments && <div className="report-card"><h3>IP → Application → AppTag</h3><p>Counts use the active persisted import and distinct finding identities. Select a nonzero severity count to inspect its matching findings.</p><div className="history-table-wrap"><table className="history-table pivot-table"><thead><tr><th>IP Address</th><th>Application</th><th>AppTag / Finding</th><th>Critical</th><th>High</th><th>Medium</th><th>Low</th><th>Comments</th><th>Remediation</th></tr></thead><tbody>{groups?.content.map(g=><tr key={`${g.ipAddress}|${g.applicationName}|${g.appTag}`}><td>{g.ipAddress||'—'}</td><td>{g.applicationName||'—'}</td><td>{g.appTag||'—'}</td>{(['Critical','High','Medium','Low'] as const).map(level=>{const count=({Critical:g.critical,High:g.high,Medium:g.medium,Low:g.low})[level];return <td key={level}><button className="pivot-count" disabled={count===0} aria-label={`Show ${count} ${level} findings for ${g.appTag}`} onClick={()=>drillDown(g,level)}>{count}</button></td>;})}<td><button className="text-button" onClick={() => void openComments(g)}>View / Add</button></td><td><button className="text-button" onClick={() => drillDown(g,'')}>Review findings</button></td></tr>)}</tbody></table>{(!groups||groups.content.length===0)&&!loading&&<p className="empty-state muted">No findings match the selected filters.</p>}</div><Pager page={groups} current={page} setPage={setPage}/></div>}
-    {tab === 'Data' && supportsData && <div className="report-card"><h3>Final mapped finding data</h3><p>{rows?.totalElements.toLocaleString() ?? 0} matching findings · displaying one server-paginated page at a time.</p><div className="history-table-wrap mapped-table-wrap"><table className="history-table mapped-findings-table"><thead><tr>{outputColumns(section.id).map(column=>{const field=SORTABLE_FIELDS[column];return <th key={column}>{field?<button className="table-sort-button" onClick={()=>{const direction=sorting.sort===field&&sorting.direction==='asc'?'desc':'asc';const next={sort:field,direction};setSorting(next);setPage(0);const params=new URLSearchParams(window.location.search);params.set('sort',next.sort);params.set('direction',next.direction);window.history.replaceState({section:section.id,tab},'',`${window.location.pathname}?${params}`);}}>{column}{sorting.sort===field?(sorting.direction==='asc'?' ▲':' ▼'):''}</button>:column}</th>;})}<th>Remediation Status</th><th>Remediation Date</th><th>Actions</th></tr></thead><tbody>{rows?.content.map((f,i)=><tr key={`${f.findingId||f.sourceUid}-${i}`}>{outputColumns(section.id).map(column=><td key={column}>{outputValue(f,column)}</td>)}<td>{f.remediationAction ? f.remediationAction.replace(/_/g,' ') : 'Not started'}</td><td><input className="remediation-date-input" type="date" aria-label={`Remediation date for ${f.sourceUid||f.displayName}`} value={f.remediationDate||''} disabled={!f.findingId} onChange={e=>void chooseAction(f,'REMEDIATION_DATE',e.target.value)} /></td><td><div className="row-actions"><select aria-label="Remediation status" value="" disabled={!f.findingId} onChange={e=>{if(e.target.value)void chooseAction(f,e.target.value);}}><option value="">Set status…</option><option value="FALSE_POSITIVE_RAISED">False Positive Raised</option>{admin&&<option value="FALSE_POSITIVE_APPROVED">False Positive Approved</option>}<option value="REMEDIATED">Remediated</option></select><button onClick={()=>void showFindingHistory(f)}>History</button>{admin&&f.classification==='MISSING_FROM_COMPLETE_SNAPSHOT'&&<button onClick={()=>{const reason=window.prompt('Reason for confirming closure?');if(reason&&f.findingId)void request(`/api/admin/findings/${f.findingId}/close`,{method:'POST',body:JSON.stringify({reason})}).then(()=>loadRows()).catch(e=>setError(message(e)));}}>Review close</button>}</div></td></tr>)}</tbody></table>{rows?.content.length===0&&!loading&&<p className="empty-state muted">No findings match the selected filters.</p>}</div><Pager page={rows} current={page} setPage={setPage}/></div>}
+    {tab === 'Comments' && supportsComments && <div className="report-card comment-workspace">
+      <nav className="comment-breadcrumbs" aria-label="Comments navigation">
+        <button className={!commentIp ? 'active' : ''} onClick={() => navigateComments({ ip: null, application: null, appTag: null, page: 0 })}>IP Addresses</button>
+        {commentIp && <><span>›</span><button className={!commentApplication ? 'active' : ''} onClick={() => navigateComments({ ip: commentIp, application: null, appTag: null, page: 0 })}>{commentIp}</button></>}
+        {commentApplication && <><span>›</span><button className={!commentAppTag ? 'active' : ''} onClick={() => navigateComments({ ip: commentIp, application: commentApplication, appTag: null, page: 0 })}>{commentApplication}</button></>}
+        {commentAppTag && <><span>›</span><strong>{commentAppTag}</strong></>}
+      </nav>
+      {!commentIp && <><h3>IP Addresses</h3><p>Only IP addresses within your assigned report scope are listed.</p><div className="history-table-wrap"><table className="history-table"><thead><tr><th>IP Address</th><th>Findings</th><th>Action</th></tr></thead><tbody>{commentIps?.content.map(item=><tr key={item.ipAddress}><td>{item.ipAddress}</td><td>{item.findingCount.toLocaleString()}</td><td><button className="text-button" onClick={() => navigateComments({ ip: item.ipAddress, application: null, appTag: null, page: 0 })}>View applications</button></td></tr>)}</tbody></table>{commentIps?.content.length===0&&!loading&&<p className="empty-state muted">No accessible IP addresses found.</p>}</div><Pager page={commentIps} current={commentPage} setPage={setCommentPageAndUrl}/></>}
+      {commentIp && !commentApplication && <><h3>Applications for {commentIp}</h3><div className="history-table-wrap"><table className="history-table"><thead><tr><th>Application</th><th>Findings</th><th>Action</th></tr></thead><tbody>{commentApplications?.content.map(item=><tr key={item.applicationName}><td>{item.applicationName}</td><td>{item.findingCount.toLocaleString()}</td><td><button className="text-button" onClick={() => navigateComments({ ip: commentIp, application: item.applicationName, appTag: null, page: 0 })}>Open pivot</button></td></tr>)}</tbody></table>{commentApplications?.content.length===0&&!loading&&<p className="empty-state muted">No applications found for this IP.</p>}</div><Pager page={commentApplications} current={commentPage} setPage={setCommentPageAndUrl}/></>}
+      {commentIp && commentApplication && !commentAppTag && <><h3>{commentApplication}</h3><p>Choose an AppTag to inspect its individual findings. Severity counts open the matching Data view.</p><div className="history-table-wrap"><table className="history-table pivot-table"><thead><tr><th>AppTag / Finding</th><th>Critical</th><th>High</th><th>Medium</th><th>Low</th><th>Comments</th><th>Remediation</th></tr></thead><tbody>{groups?.content.map(g=><tr key={`${g.ipAddress}|${g.applicationName}|${g.appTag}`}><td><button className="text-button" onClick={() => openTagFindings(g)}>{g.appTag||'—'}</button></td>{(['Critical','High','Medium','Low'] as const).map(level=>{const count=({Critical:g.critical,High:g.high,Medium:g.medium,Low:g.low})[level];return <td key={level}><button className="pivot-count" disabled={count===0} aria-label={`Show ${count} ${level} findings for ${g.appTag}`} onClick={()=>drillDown(g,level)}>{count}</button></td>;})}<td><div className="pivot-comment-preview">{g.commentCount>0 ? <><span>{g.latestCommentPreview || 'Comment saved'}</span><small>{g.commentCount} comment{g.commentCount===1?'':'s'}</small><small>{g.latestCommentActorDisplayName || 'Unknown user'} · {g.latestCommentCreatedAt ? new Date(g.latestCommentCreatedAt).toLocaleString() : 'Time unavailable'}</small></> : <span className="muted">No comment yet</span>}<button className="text-button" onClick={() => openTagFindings(g)}>{g.commentCount>0?'View / edit':'Add comment'}</button></div></td><td><div className="pivot-remediation-summary"><span>{g.remediationSummary || 'Not started'}</span><button className="text-button" onClick={() => openTagFindings(g)}>Review findings / edit</button></div></td></tr>)}</tbody></table>{groups?.content.length===0&&!loading&&<p className="empty-state muted">No findings found for this application.</p>}</div><Pager page={groups} current={commentPage} setPage={setCommentPageAndUrl}/></>}
+      {commentIp && commentApplication && commentAppTag && <><h3>Individual findings · {commentAppTag}</h3><p>Select a specific finding before adding a comment. Comments are saved against the finding identity, not the AppTag.</p><div className="history-table-wrap"><table className="history-table"><thead><tr><th>UID</th><th>Finding</th><th>Risk Rating</th><th>Comments</th><th>Remediation</th><th>Actions</th></tr></thead><tbody>{commentFindings?.content.map((finding,index)=><tr key={finding.findingId||finding.sourceUid||index}><td>{finding.sourceUid||'—'}</td><td>{finding.displayName||finding.type||'—'}</td><td>{finding.riskRating||'—'}</td><td><div className="finding-comment-preview">{finding.latestCommentText ? <><p>{finding.latestCommentText}</p><small>{finding.latestCommentActorDisplayName || 'Unknown user'} · {finding.latestCommentCreatedAt ? new Date(finding.latestCommentCreatedAt).toLocaleString() : 'Time unavailable'}</small></> : <span className="muted">No comment yet</span>}<button className="text-button" disabled={!finding.findingId} onClick={() => void openComments(finding)}>{finding.latestCommentText ? 'View / edit comments' : 'Add comment'}</button></div></td><td>{finding.remediationAction ? finding.remediationAction.replace(/_/g,' ') : 'Not started'}{finding.remediationDate && <small className="finding-remediation-date">Date: {finding.remediationDate}</small>}</td><td><div className="row-actions"><button disabled={!finding.findingId} onClick={() => openRemediationEditor(finding)}>Edit remediation</button><button disabled={!finding.findingId} onClick={() => void showFindingHistory(finding)}>History</button><button onClick={() => drillDown({ ipAddress: commentIp, applicationName: commentApplication, appTag: commentAppTag, findingCount: 1, critical: 0, high: 0, medium: 0, low: 0, commentCount: 0, latestCommentPreview: null }, '')}>Open Data</button></div></td></tr>)}</tbody></table>{commentFindings?.content.length===0&&!loading&&<p className="empty-state muted">No individual findings found for this AppTag.</p>}</div><Pager page={commentFindings} current={commentPage} setPage={setCommentPageAndUrl}/></>}
+    </div>}
+    {tab === 'Data' && supportsData && <div className="report-card"><h3>Final mapped finding data</h3><p>{rows?.totalElements.toLocaleString() ?? 0} matching findings · displaying one server-paginated page at a time.</p><div className="history-table-wrap mapped-table-wrap" role="region" aria-label="Finding data table. Scroll horizontally to view all columns." tabIndex={0}><table className="history-table mapped-findings-table"><thead><tr>{dataColumns.map(column=>{const field=SORTABLE_FIELDS[column];return <th key={column} className={`data-col data-col-${column.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')}`}>{field?<button className="table-sort-button" onClick={()=>{const direction=sorting.sort===field&&sorting.direction==='asc'?'desc':'asc';const next={sort:field,direction};setSorting(next);setPage(0);const params=new URLSearchParams(window.location.search);params.set('sort',next.sort);params.set('direction',next.direction);window.history.replaceState({section:section.id,tab},'',`${window.location.pathname}?${params}`);}}>{column}{sorting.sort===field?(sorting.direction==='asc'?' ▲':' ▼'):''}</button>:column}</th>;})}<th>Remediation Status</th><th>Remediation Date</th><th>Actions</th></tr></thead><tbody>{rows?.content.map((f,i)=><tr key={`${f.findingId||f.sourceUid}-${i}`}>{dataColumns.map(column=><td key={column} className={`data-col data-col-${column.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')}`}>{outputValue(f,column)}</td>)}<td>{f.remediationAction ? f.remediationAction.replace(/_/g,' ') : 'Not started'}</td><td>{f.remediationDate || '—'}</td><td><div className="row-actions"><button disabled={!f.findingId} onClick={()=>openRemediationEditor(f)}>Edit remediation</button><button onClick={()=>void showFindingHistory(f)}>History</button>{admin&&f.classification==='MISSING_FROM_COMPLETE_SNAPSHOT'&&<button onClick={()=>{const reason=window.prompt('Reason for confirming closure?');if(reason&&f.findingId)void request(`/api/admin/findings/${f.findingId}/close`,{method:'POST',body:JSON.stringify({reason})}).then(()=>loadRows()).catch(e=>setError(message(e)));}}>Review close</button>}</div></td></tr>)}</tbody></table>{rows?.content.length===0&&!loading&&<p className="empty-state muted">No findings match the selected filters.</p>}</div><Pager page={rows} current={page} setPage={setPage}/></div>}
 
     {modal === 'upload' && admin && <div className="modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(null);}}><div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="upload-title"><div className="modal-heading"><h3 id="upload-title">Upload {section.name}</h3><button onClick={()=>setModal(null)} aria-label="Close">×</button></div><p>Files are validated before activation. Maximum size: 50 MB.</p><label className="snapshot-option"><input type="checkbox" checked={completeSnapshot} onChange={e=>setCompleteSnapshot(e.target.checked)}/> This file is a complete snapshot for this section <small>Missing findings are marked for manual admin review; they are never closed automatically.</small></label><div className={`drop-zone${dragging?' is-dragging':''}`} onDragEnter={e=>{e.preventDefault();setDragging(true);}} onDragOver={e=>e.preventDefault()} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragging(false);}} onDrop={dropFile}><input ref={fileInput} type="file" accept=".csv,.xls,.xlsx" hidden onChange={e=>{void submitFile(e.target.files?.[0]);e.target.value='';}}/><strong>Drop a file here</strong><span>or</span><button className="primary-button" disabled={uploading} onClick={()=>fileInput.current?.click()}>{uploading?'Uploading…':'Choose file'}</button>{uploading&&<><progress max="100" value={progress}/><span>{progress}%</span></>}</div></div></div>}
-    {modal === 'history' && admin && <div className="modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(null);}}><div className="modal-card modal-wide" role="dialog" aria-modal="true"><div className="modal-heading"><h3>Import history · {section.name}</h3><button onClick={()=>setModal(null)} aria-label="Close">×</button></div>{active&&<p className="active-import-summary"><b>Active:</b> {active.originalFilename} · {active.acceptedRows.toLocaleString()} records</p>}<div className="history-table-wrap"><table className="history-table"><thead><tr><th>File</th><th>Uploaded</th><th>Status</th><th>Rows</th><th>Accepted</th><th>Rejected</th><th>Snapshot</th></tr></thead><tbody>{history?.content.map(b=><tr key={b.id}><td>{b.originalFilename}</td><td>{new Date(b.createdAt).toLocaleString()}</td><td>{b.status}</td><td>{b.totalRows}</td><td>{b.acceptedRows}</td><td>{b.rejectedRows}</td><td>{b.completeSnapshot?'Complete':'Partial'}</td></tr>)}</tbody></table></div><Pager page={history} current={page} setPage={setPage}/></div></div>}
-    {selectedGroup && <div className="modal-backdrop" role="presentation"><div className="modal-card" role="dialog" aria-modal="true"><div className="modal-heading"><h3>{selectedGroup.appTag} comments</h3><button onClick={()=>setSelectedGroup(null)} aria-label="Close">×</button></div><p>{selectedGroup.ipAddress} · {selectedGroup.applicationName}</p><div className="comment-list">{comments?.content.map(c=><article key={c.id}><p>{c.text}</p><small>{c.actorUserId} · {new Date(c.createdAt).toLocaleString()}</small></article>)}</div><textarea rows={4} value={commentText} onChange={e=>setCommentText(e.target.value)} placeholder="Add a comment for this IP, application and AppTag"/><button className="primary-button" onClick={()=>void postComment()}>Add comment</button></div></div>}
-    {selectedFinding && <div className="modal-backdrop" role="presentation"><div className="modal-card modal-wide" role="dialog" aria-modal="true"><div className="modal-heading"><h3>Finding history · {selectedFinding.sourceUid || selectedFinding.displayName}</h3><button onClick={()=>setSelectedFinding(null)} aria-label="Close">×</button></div><div className="history-timeline">{findingHistory.map((h,i)=><article key={`${h.kind}-${h.at}-${i}`}><b>{h.kind}: {h.action}</b><span>{new Date(h.at).toLocaleString()} · {h.actorUserId || 'System'} {h.status ? `· ${h.status}` : ''}</span><p>{h.detail}</p>{admin && h.kind==='RCA' && h.status==='PENDING' && h.referenceId && <div className="row-actions"><button onClick={()=>void reviewRca(h.referenceId!,true)}>Approve RCA</button><button onClick={()=>void reviewRca(h.referenceId!,false)}>Reject RCA</button></div>}</article>)}</div><label>RCA for reopened finding<textarea rows={4} value={rca} onChange={e=>setRca(e.target.value)} placeholder="Describe root cause"/></label><button className="primary-button" onClick={async()=>{if(!selectedFinding.findingId||!rca.trim())return;try{await request(`/api/findings/${selectedFinding.findingId}/rca`,{method:'POST',body:JSON.stringify({narrative:rca})});setNotice('RCA submitted for administrator review.');setRca('');const result=await request<ApiResponse<HistoryItem[]>>(`/api/findings/${selectedFinding.findingId}/history`);setFindingHistory(result.data||[]);}catch(e){setError(message(e));}}}>Submit RCA</button></div></div>}
+    {modal === 'history' && admin && <div className="modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(null);}}><div className="modal-card modal-wide" role="dialog" aria-modal="true"><div className="modal-heading"><h3>Import history · {section.name}</h3><button onClick={()=>setModal(null)} aria-label="Close">×</button></div>{active&&<p className="active-import-summary"><b>Active:</b> {active.originalFilename} · {active.acceptedRows.toLocaleString()} records</p>}<div className="history-table-wrap"><table className="history-table"><thead><tr><th>File</th><th>Uploaded</th><th>Status</th><th>Rows</th><th>Accepted</th><th>Rejected</th><th>Snapshot</th><th>Action</th></tr></thead><tbody>{history?.content.map(b=><tr key={b.id}><td>{b.originalFilename}</td><td>{new Date(b.createdAt).toLocaleString()}</td><td>{b.status}</td><td>{b.totalRows}</td><td>{b.acceptedRows}</td><td>{b.rejectedRows}</td><td>{b.completeSnapshot?'Complete':'Partial'}</td><td>{b.status === 'RECONCILING' && <button onClick={() => void retryReconciliation(b.id)}>Resume reconciliation</button>}</td></tr>)}</tbody></table></div><Pager page={history} current={page} setPage={setPage}/></div></div>}
+    {selectedRemediationFinding && <div className="modal-backdrop" role="presentation"><div className="modal-card" role="dialog" aria-modal="true"><div className="modal-heading"><h3>Remediation · {selectedRemediationFinding.sourceUid || selectedRemediationFinding.displayName}</h3><button onClick={()=>setSelectedRemediationFinding(null)} aria-label="Close">×</button></div><p>Select one action. The authenticated user and save time are recorded in the finding history.</p><fieldset className="remediation-action-picker"><legend>Remediation action</legend>{remediationActionsForRole(admin).map(option=><label key={option.value}><input type="radio" name="remediation-action" value={option.value} checked={remediationAction===option.value} onChange={e=>setRemediationAction(e.target.value)} /> {option.label}</label>)}</fieldset>{remediationAction==='REMEDIATION_DATE' && <label>Remediation date<input type="date" value={remediationDate} onChange={e=>setRemediationDate(e.target.value)} /></label>}<div className="row-actions"><button className="primary-button" disabled={!canSaveRemediation(remediationAction, remediationDate)} onClick={()=>void saveRemediation()}>Save remediation</button><button onClick={()=>setSelectedRemediationFinding(null)}>Cancel</button></div></div></div>}
+    {selectedCommentFinding && <div className="modal-backdrop" role="presentation"><div className="modal-card modal-wide" role="dialog" aria-modal="true"><div className="modal-heading"><h3>Comments · {selectedCommentFinding.sourceUid || selectedCommentFinding.displayName}</h3><button onClick={() => {setSelectedCommentFinding(null);setEditingCommentId(null);setCommentRevisions([]);setRevisionCommentId(null);}} aria-label="Close">×</button></div><p>{commentIp} · {commentApplication} · {selectedCommentFinding.appTag}</p><div className="comment-list">{comments?.content.filter(c=>c.findingId===selectedCommentFinding.findingId).map(c=><article key={c.id}><p>{c.text}</p><small>{c.actorDisplayName || c.actorUserId} · {new Date(c.createdAt).toLocaleString()}{c.updatedAt ? ` · Edited ${new Date(c.updatedAt).toLocaleString()}` : ''}</small><div className="row-actions"><button onClick={()=>{setEditingCommentId(c.id);setCommentText(c.text);}}>Edit</button><button onClick={()=>void loadCommentHistory(c.id)}>Revision history</button><button onClick={()=>void deleteComment(c.id)}>Delete</button></div>{revisionCommentId===c.id && <div className="comment-revisions"><b>Revision history</b>{commentRevisions.map(revision=><div key={revision.id}><b>v{revision.revisionNumber} · {revision.eventType}</b><p>{revision.text}</p><small>{revision.actorDisplayName || revision.actorUserId} · {new Date(revision.createdAt).toLocaleString()}</small></div>)}</div>}</article>)}</div>{(!comments || comments.content.every(c=>c.findingId!==selectedCommentFinding.findingId))&&<p className="muted">No comment yet for this finding.</p>}<textarea rows={4} value={commentText} onChange={e=>setCommentText(e.target.value)} placeholder={editingCommentId ? 'Edit this comment' : 'Add a comment for this finding'}/><div className="row-actions"><button className="primary-button" disabled={!commentText.trim()} onClick={()=>void (editingCommentId ? saveCommentEdit() : postComment())}>{editingCommentId ? 'Save changes' : 'Add comment'}</button>{editingCommentId && <button onClick={()=>{setEditingCommentId(null);setCommentText('');}}>Cancel edit</button>}</div></div></div>}
+    {selectedFinding && <div className="modal-backdrop" role="presentation"><div className="modal-card modal-wide" role="dialog" aria-modal="true"><div className="modal-heading"><h3>Finding history · {selectedFinding.sourceUid || selectedFinding.displayName}</h3><button onClick={()=>setSelectedFinding(null)} aria-label="Close">×</button></div><div className="history-timeline">{findingHistory.map((h,i)=><article key={`${h.kind}-${h.at}-${i}`}><b>{h.kind}: {h.action}</b><span>{new Date(h.at).toLocaleString()} · {h.actorDisplayName || h.actorUserId || 'System'} {h.status ? `· ${h.status}` : ''}</span><p>{h.detail}</p>{admin && h.kind==='RCA' && h.status==='PENDING' && h.referenceId && <div className="row-actions"><button onClick={()=>void reviewRca(h.referenceId!,true)}>Approve RCA</button><button onClick={()=>void reviewRca(h.referenceId!,false)}>Reject RCA</button></div>}</article>)}</div><label>RCA for reopened finding<textarea rows={4} value={rca} onChange={e=>setRca(e.target.value)} placeholder="Describe root cause"/></label><button className="primary-button" onClick={async()=>{if(!selectedFinding.findingId||!rca.trim())return;try{await request(`/api/findings/${selectedFinding.findingId}/rca`,{method:'POST',body:JSON.stringify({narrative:rca})});setNotice('RCA submitted for administrator review.');setRca('');const result=await request<ApiResponse<HistoryItem[]>>(`/api/findings/${selectedFinding.findingId}/history`);setFindingHistory(result.data||[]);}catch(e){setError(message(e));}}}>Submit RCA</button></div></div>}
   </section>;
 };
 

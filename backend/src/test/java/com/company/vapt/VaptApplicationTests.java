@@ -74,7 +74,8 @@ class VaptApplicationTests {
     void correlationIdHeaderIsGeneratedWhenMissing() throws Exception {
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
-                .andExpect(header().exists(CorrelationIdFilter.CORRELATION_ID_HEADER));
+                .andExpect(header().exists(CorrelationIdFilter.CORRELATION_ID_HEADER))
+                .andExpect(header().exists(CorrelationIdFilter.TRACE_ID_HEADER));
     }
 
     @Test
@@ -83,7 +84,23 @@ class VaptApplicationTests {
         mockMvc.perform(get("/actuator/health")
                 .header(CorrelationIdFilter.CORRELATION_ID_HEADER, customCorrelationId))
                 .andExpect(status().isOk())
-                .andExpect(header().string(CorrelationIdFilter.CORRELATION_ID_HEADER, customCorrelationId));
+                .andExpect(header().string(CorrelationIdFilter.CORRELATION_ID_HEADER, customCorrelationId))
+                .andExpect(header().string(CorrelationIdFilter.TRACE_ID_HEADER, customCorrelationId));
+    }
+
+    @Test
+    void unsafeCorrelationAndTraceHeadersAreReplaced() throws Exception {
+        var response = mockMvc.perform(get("/actuator/health")
+                        .header(CorrelationIdFilter.CORRELATION_ID_HEADER, "bad value")
+                        .header(CorrelationIdFilter.TRACE_ID_HEADER, "trace value with spaces"))
+                .andExpect(status().isOk())
+                .andExpect(header().exists(CorrelationIdFilter.CORRELATION_ID_HEADER))
+                .andExpect(header().exists(CorrelationIdFilter.TRACE_ID_HEADER))
+                .andReturn().getResponse();
+        assertThat(response.getHeader(CorrelationIdFilter.CORRELATION_ID_HEADER))
+                .matches("[A-Za-z0-9._:-]{1,128}");
+        assertThat(response.getHeader(CorrelationIdFilter.TRACE_ID_HEADER))
+                .matches("[A-Za-z0-9._:-]{1,128}");
     }
 
     @Test

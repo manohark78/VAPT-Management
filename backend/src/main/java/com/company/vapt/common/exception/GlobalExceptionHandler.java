@@ -2,6 +2,7 @@ package com.company.vapt.common.exception;
 
 import com.company.vapt.common.response.ApiResponse;
 import com.company.vapt.common.logging.CorrelationIdFilter;
+import com.company.vapt.common.logging.SanitizedLogException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -25,7 +26,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(VaptException.class)
     public ResponseEntity<ApiResponse<Void>> handleVaptException(VaptException ex) {
         String correlationId = getCorrelationId();
-        log.warn("Business exception: code={} message={} correlationId={}", ex.getErrorCode(), ex.getMessage(), correlationId);
+        log.warn("Business exception: code={} correlationId={}", ex.getErrorCode(), correlationId);
         ApiError error = ApiError.of(ex.getErrorCode(), ex.getMessage(), correlationId);
         return ResponseEntity.status(ex.getStatus()).body(ApiResponse.error(error, correlationId));
     }
@@ -61,7 +62,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleGenericException(Exception ex) {
         String correlationId = getCorrelationId();
-        log.error("Unhandled internal exception: correlationId={}", correlationId, ex);
+        log.error("Unhandled internal exception: correlationId={} errorType={}", correlationId,
+                ex.getClass().getSimpleName(), SanitizedLogException.from(ex));
         ApiError error = ApiError.of("INTERNAL_SERVER_ERROR", "An unexpected error occurred. Reference correlation ID: " + correlationId, correlationId);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(ApiResponse.error(error, correlationId));
     }

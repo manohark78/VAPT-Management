@@ -37,6 +37,9 @@ public interface ImportBatchRepository extends JpaRepository<ImportBatch, UUID> 
     List<ImportBatch> findByReportSectionIdAndStatusOrderByCreatedAtAsc(
             String reportSectionId, com.company.vapt.ingestion.domain.ImportStatus status);
 
+    boolean existsByReportSectionIdAndStatus(
+            String reportSectionId, com.company.vapt.ingestion.domain.ImportStatus status);
+
     @EntityGraph(attributePaths = {"sourceFile", "reportSection"})
     @Query("select b from ImportBatch b where b.id = :id")
     Optional<ImportBatch> findDtoById(@Param("id") UUID id);

@@ -44,6 +44,9 @@ public class FindingReconciliationRun {
     @Column(name = "new_findings", nullable = false)
     private long newFindings;
 
+    @Column(name = "baseline_findings", nullable = false)
+    private long baselineFindings;
+
     @Column(name = "existing_open", nullable = false)
     private long existingOpen;
 
@@ -54,6 +57,9 @@ public class FindingReconciliationRun {
     @Column(name = "reopened_findings", nullable = false) private long reopenedFindings;
     @Column(name = "returned_unresolved", nullable = false) private long returnedUnresolved;
     @Column(name = "missing_snapshot", nullable = false) private long missingSnapshot;
+    @Column(name = "last_source_row_number", nullable = false) private int lastSourceRowNumber;
+    @Column(name = "reconciliation_phase", nullable = false, length = 16) private String reconciliationPhase = "SOURCE";
+    @Column(name = "last_missing_finding_id") private UUID lastMissingFindingId;
 
     @Column(name = "diagnostic_code", length = 80)
     private String diagnosticCode;
@@ -80,8 +86,15 @@ public class FindingReconciliationRun {
 
     public void complete(long processed, long newRows, long existingRows, long unmatchedRows,
                          long closedRows, long reopenedRows, long returnedRows, long missingRows, Instant completed) {
+        complete(processed, 0, newRows, existingRows, unmatchedRows, closedRows, reopenedRows,
+                returnedRows, missingRows, completed);
+    }
+
+    public void complete(long processed, long baselineRows, long newRows, long existingRows, long unmatchedRows,
+                         long closedRows, long reopenedRows, long returnedRows, long missingRows, Instant completed) {
         this.status = "COMPLETED";
         this.processedRows = processed;
+        this.baselineFindings = baselineRows;
         this.newFindings = newRows;
         this.existingOpen = existingRows;
         this.unmatchedIdentity = unmatchedRows;
@@ -99,6 +112,32 @@ public class FindingReconciliationRun {
         this.diagnosticMessage = message;
     }
 
+    public void recordChunk(int lastSourceRow, String phase, long processed, long baseline, long newRows,
+            long existingRows, long unmatchedRows, long closedRows, long reopenedRows, long returnedRows,
+            long missingRows) {
+        this.lastSourceRowNumber = Math.max(this.lastSourceRowNumber, lastSourceRow);
+        this.reconciliationPhase = phase;
+        this.processedRows += processed;
+        this.baselineFindings += baseline;
+        this.newFindings += newRows;
+        this.existingOpen += existingRows;
+        this.unmatchedIdentity += unmatchedRows;
+        this.existingClosed += closedRows;
+        this.reopenedFindings += reopenedRows;
+        this.returnedUnresolved += returnedRows;
+        this.missingSnapshot += missingRows;
+    }
+
+    public void completeFromProgress(Instant completed) {
+        this.status = "COMPLETED";
+        this.reconciliationPhase = "COMPLETE";
+        this.completedAt = completed;
+        this.diagnosticCode = null;
+        this.diagnosticMessage = null;
+    }
+
+    public void advanceMissingCursor(UUID findingId) { this.lastMissingFindingId = findingId; }
+
     public UUID getId() { return id; }
     public ImportBatch getImportBatch() { return importBatch; }
     public ReportSection getReportSection() { return reportSection; }
@@ -109,12 +148,16 @@ public class FindingReconciliationRun {
     public Instant getCompletedAt() { return completedAt; }
     public long getProcessedRows() { return processedRows; }
     public long getNewFindings() { return newFindings; }
+    public long getBaselineFindings() { return baselineFindings; }
     public long getExistingOpen() { return existingOpen; }
     public long getUnmatchedIdentity() { return unmatchedIdentity; }
     public long getExistingClosed() { return existingClosed; }
     public long getReopenedFindings() { return reopenedFindings; }
     public long getReturnedUnresolved() { return returnedUnresolved; }
     public long getMissingSnapshot() { return missingSnapshot; }
+    public int getLastSourceRowNumber() { return lastSourceRowNumber; }
+    public String getReconciliationPhase() { return reconciliationPhase; }
+    public UUID getLastMissingFindingId() { return lastMissingFindingId; }
     public String getDiagnosticCode() { return diagnosticCode; }
     public String getDiagnosticMessage() { return diagnosticMessage; }
 }

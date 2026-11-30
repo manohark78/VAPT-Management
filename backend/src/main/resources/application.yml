@@ -18,14 +18,25 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+    # Track the current H2 entity schema. V17 is schema-only; observation reads remain legacy until explicitly switched.
+    target: ${VAPT_FLYWAY_TARGET:23}
   servlet:
     multipart:
       enabled: true
       max-file-size: 52MB
       max-request-size: 55MB
+  datasource:
+    hikari:
+      maximum-pool-size: ${VAPT_DB_POOL_MAX_SIZE:10}
+      minimum-idle: ${VAPT_DB_POOL_MIN_IDLE:2}
+      connection-timeout: ${VAPT_DB_CONNECTION_TIMEOUT_MS:30000}
 
 server:
   port: 8080
+  tomcat:
+    threads:
+      max: ${VAPT_SERVER_THREADS_MAX:50}
+    accept-count: ${VAPT_SERVER_ACCEPT_COUNT:50}
 
 management:
   endpoints:
@@ -39,6 +50,14 @@ management:
         enabled: true
 
 vapt:
+  observations:
+    # Stay on the legacy table unless an operator explicitly enters the dual-write cutover procedure.
+    storage-mode: ${VAPT_OBSERVATION_STORAGE_MODE:legacy}
+    backfill:
+      enabled: ${VAPT_OBSERVATION_BACKFILL_ENABLED:false}
+      chunk-size: ${VAPT_OBSERVATION_BACKFILL_CHUNK_SIZE:250}
+  ingestion:
+    max-concurrent: ${VAPT_IMPORT_MAX_CONCURRENT:2}
   security:
     admin-initial-password: ${VAPT_ADMIN_INITIAL_PASSWORD:}
     allowed-email-domain: ${VAPT_ALLOWED_EMAIL_DOMAIN:transunion.com}

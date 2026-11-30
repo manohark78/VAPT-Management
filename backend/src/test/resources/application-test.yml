@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: jdbc:h2:mem:vapt_test;DB_CLOSE_DELAY=-1;MODE=PostgreSQL
+    url: jdbc:h2:mem:vapt_test;DB_CLOSE_DELAY=-1
     driver-class-name: org.h2.Driver
     username: sa
     password: ""
@@ -10,8 +10,11 @@ spring:
       ddl-auto: validate
   flyway:
     clean-disabled: false
+    target: 23
 
 vapt:
+  observations:
+    storage-mode: section
   security:
     admin-initial-password: test-admin-secret-pass
   storage:

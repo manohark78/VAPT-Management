@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties={
         "spring.datasource.url=jdbc:h2:mem:h2_console_dev;DB_CLOSE_DELAY=-1;MODE=PostgreSQL",
+        "spring.flyway.target=23",
         "vapt.storage.root-dir=./target/test-storage",
         "vapt.security.admin-initial-password=ConsoleTestAdmin!42"})
 @AutoConfigureMockMvc

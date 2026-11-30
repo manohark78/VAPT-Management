@@ -14,6 +14,8 @@ import com.company.vapt.enrichment.service.ReportToCmdbEnrichmentService;
 import com.company.vapt.finding.service.FindingReconciliationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import com.company.vapt.common.logging.SanitizedLogException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
@@ -57,16 +59,22 @@ public class ReportIngestionService {
         java.util.concurrent.atomic.AtomicReference<String> failedStage = new java.util.concurrent.atomic.AtomicReference<>("VALIDATING");
         Instant validationStarted = Instant.now();
         java.util.concurrent.atomic.AtomicReference<Instant> stageStarted = new java.util.concurrent.atomic.AtomicReference<>(validationStarted);
+        java.util.concurrent.atomic.AtomicLong stageStartedNanos = new java.util.concurrent.atomic.AtomicLong(System.nanoTime());
+        String previousBatchId = MDC.get("batchId");
+        String previousReportType = MDC.get("reportType");
+        MDC.put("batchId", batchId.toString());
+        MDC.put("reportType", sectionId.name());
         Counters counters = new Counters();
         List<ReportRecordPersistenceService.SourceRow> chunk = new ArrayList<>(CHUNK_SIZE);
         try {
             importBatchService.transitionTo(batchId, ImportStatus.VALIDATING);
             parser.parse(sectionId, sourceFile.storagePath(), sourceFile.fileExtension(),
                     ignored -> {
-                        complete(batchId, "VALIDATING", ImportStatus.STAGING, validationStarted,
+                        complete(batchId, "VALIDATING", ImportStatus.STAGING, stageStartedNanos.get(),
                                 "File format and report identity header validated");
                         failedStage.set("STAGING");
                         stageStarted.set(Instant.now());
+                        stageStartedNanos.set(System.nanoTime());
                     },
                     () -> counters.total++,
                     row -> {
@@ -76,30 +84,37 @@ public class ReportIngestionService {
 
             failedStage.set("STAGING");
             stageStarted.set(Instant.now());
+            stageStartedNanos.set(System.nanoTime());
             flush(batchId, sectionId, chunk, counters);
             if (counters.total == 0) {
                 throw new ImportProcessingException("STAGING", "NO_DATA_ROWS", "The report contains no non-empty data rows.");
             }
             importBatchService.updateImportCounts(batchId, counters.total, counters.accepted, 0);
-            complete(batchId, "STAGING", ImportStatus.ENRICHING, stageStarted.get(),
+            log.info("operation=report.validation event=completed status=SUCCESS batchId={} reportType={} rowsParsed={} validRows={} rejectedRows={} skippedRows={}",
+                    batchId, sectionId, counters.total, counters.accepted,
+                    Math.max(0, counters.total - counters.accepted), 0);
+            complete(batchId, "STAGING", ImportStatus.ENRICHING, stageStartedNanos.get(),
                     "Validated source rows persisted in bounded batches");
 
             failedStage.set("ENRICHING");
             stageStarted.set(Instant.now());
+            stageStartedNanos.set(System.nanoTime());
             var run = enrichmentService.enrichNewImport(batchId, sectionId.name(), createdBatch.getSourceFile().getUploadedBy());
-            complete(batchId, "ENRICHING", ImportStatus.RECONCILING, stageStarted.get(),
+            complete(batchId, "ENRICHING", ImportStatus.RECONCILING, stageStartedNanos.get(),
                     "Enriched " + run.getProcessedRows() + " report records using pinned CMDB versions "
                             + run.getJasVersionId() + "," + run.getHeadcountVersionId() + "," + run.getAppInventoryVersionId());
 
             failedStage.set("RECONCILING");
             stageStarted.set(Instant.now());
+            stageStartedNanos.set(System.nanoTime());
             var result = reconciliationService.reconcileNewImport(
                     batchId, sectionId.name(), createdBatch.getSourceFile().getUploadedBy());
-            long durationMs = Math.max(0, Duration.between(stageStarted.get(), Instant.now()).toMillis());
+            long durationMs = elapsedMillis(stageStartedNanos.get());
             importBatchService.recordStageExecution(batchId, "RECONCILING", StageStatus.COMPLETED,
                     durationMs, stageStarted.get(), Instant.now(),
-                    "identity=" + (sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? "Finding ID" : "UID")
-                            + ";processed=" + result.processedRows() + ";new=" + result.newFindings()
+                    "identity=" + (sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? "Record Id" : "UID")
+                            + ";processed=" + result.processedRows() + ";baseline=" + result.baselineFindings()
+                            + ";new=" + result.newFindings()
                             + ";existingOpen=" + result.existingOpen()
                             + ";unmatchedIdentity=" + result.unmatchedIdentity());
             return importBatchService.commitAndActivate(batchId);
@@ -112,22 +127,56 @@ public class ReportIngestionService {
                     ? safeMissingDatasetNames(e.getMessage())
                     : "ENRICHING".equals(stage) ? "CMDB_ENRICHMENT" : "REPORT_IMPORT";
             log.error("Report import pipeline failed: batchId={} section={} stage={} diagnosticCode={} "
-                            + "dependency={} failureType={} rootType={} correlationId={}",
+                            + "dependency={} failureType={} rootType={} correlationId={} rowsParsed={} validRows={} rejectedRows={}",
                     batchId, sectionId.name(), stage, diagnosticCode, dependency,
-                    e.getClass().getSimpleName(), rootCause.getClass().getSimpleName(), correlationId());
+                    e.getClass().getSimpleName(), rootCause.getClass().getSimpleName(), correlationId(),
+                    counters.total, counters.accepted, Math.max(0, counters.total - counters.accepted));
+            if ("RECONCILING".equals(stage)) {
+                String retryMessage = "Reconciliation paused at a saved checkpoint. The previous active report and staged rows are retained; an administrator can resume this import.";
+                return importBatchService.recordRetryableReconciliationFailure(batchId, diagnosticCode, retryMessage);
+            }
             try {
                 recordPersistenceService.deleteBatchRows(batchId);
             } catch (Exception cleanupFailure) {
-                log.error("Failed import row cleanup: batchId={}, correlationId={}", batchId, correlationId(), cleanupFailure);
+                log.error("operation=import.cleanup event=completed status=FAILED batchId={} reportType={} correlationId={} errorType={}",
+                        batchId, sectionId.name(), correlationId(), cleanupFailure.getClass().getSimpleName(),
+                        SanitizedLogException.from(cleanupFailure));
                 safeMessage = "The import failed and staged rows could not be fully removed. Contact an administrator with the correlation ID.";
                 diagnosticCode = "STAGING_CLEANUP_FAILED";
             }
             importBatchService.updateImportCounts(batchId, counters.total,
                     Math.min(counters.accepted, counters.total), counters.total > counters.accepted ? counters.total - counters.accepted : 0);
-            long durationMs = Math.max(0, Duration.between(stageStarted.get(), Instant.now()).toMillis());
+            long durationMs = elapsedMillis(stageStartedNanos.get());
             return importBatchService.failBatch(batchId, safeMessage,
                     "code=" + diagnosticCode + ";stage=" + stage,
                     stage, durationMs);
+        } finally {
+            restoreMdc("batchId", previousBatchId);
+            restoreMdc("reportType", previousReportType);
+        }
+    }
+
+    public ImportBatch resumeReconciliation(UUID batchId) {
+        ImportBatch batch = importBatchService.getBatch(batchId);
+        if (batch.getStatus() != ImportStatus.RECONCILING)
+            throw new ImportProcessingException("RECONCILING", "BATCH_NOT_RETRYABLE",
+                    "Only an import retained at reconciliation can be resumed.");
+        Instant started = Instant.now();
+        try {
+            var result = reconciliationService.resumeImport(batchId);
+            boolean stageRecorded = importBatchService.getBatchStages(batchId).stream()
+                    .anyMatch(stage -> "RECONCILING".equals(stage.getStage()));
+            if (!stageRecorded) {
+                long duration = Math.max(0, Duration.between(started, Instant.now()).toMillis());
+                importBatchService.recordStageExecution(batchId, "RECONCILING", StageStatus.COMPLETED,
+                        duration, started, Instant.now(), "resumed=true;processed=" + result.processedRows()
+                                + ";baseline=" + result.baselineFindings() + ";new=" + result.newFindings()
+                                + ";carried=" + result.existingOpen() + ";reopened=" + result.reopened());
+            }
+            return importBatchService.commitAndActivate(batchId);
+        } catch (ImportProcessingException failure) {
+            return importBatchService.recordRetryableReconciliationFailure(batchId,
+                    failure.getDiagnosticCode(), failure.getMessage());
         }
     }
 
@@ -140,13 +189,13 @@ public class ReportIngestionService {
                 for (ReportRecordPersistenceService.SourceRow row : chunk) {
                     if (!chunkIdentities.add(row.identity())) {
                         throw new ImportProcessingException("STAGING", "DUPLICATE_IDENTITY",
-                                "Row " + row.rowNumber() + " duplicates a Finding ID in this report.");
+                                "Row " + row.rowNumber() + " duplicates a Record Id in this report.");
                     }
                 }
                 if (recordPersistenceService.appSecIdentityAlreadyExists(
                         batchId, chunkIdentities)) {
                     throw new ImportProcessingException("STAGING", "DUPLICATE_IDENTITY",
-                            "A row duplicates a Finding ID from an earlier import chunk.");
+                            "A row duplicates a Record Id from an earlier import chunk.");
                 }
             }
             recordPersistenceService.saveChunk(batchId, List.copyOf(chunk));
@@ -158,13 +207,17 @@ public class ReportIngestionService {
             int first = chunk.get(0).rowNumber();
             int last = chunk.get(chunk.size() - 1).rowNumber();
             throw new ImportProcessingException("STAGING", "DUPLICATE_IDENTITY",
-                    "Rows " + first + "–" + last + " contain a duplicate UID or Finding ID.", e);
+                    "Rows " + first + "–" + last + " contain a duplicate UID or Record Id.", e);
         }
     }
 
-    private void complete(UUID batchId, String stage, ImportStatus next, Instant started, String details) {
-        long duration = Math.max(0, Duration.between(started, Instant.now()).toMillis());
+    private void complete(UUID batchId, String stage, ImportStatus next, long startedNanos, String details) {
+        long duration = elapsedMillis(startedNanos);
         importBatchService.completeStage(batchId, stage, next, duration, details);
+    }
+
+    private long elapsedMillis(long startedNanos) {
+        return Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000L);
     }
 
     private String safeMessage(Exception e) {
@@ -188,6 +241,10 @@ public class ReportIngestionService {
     private String correlationId() {
         String id = org.slf4j.MDC.get(com.company.vapt.common.logging.CorrelationIdFilter.CORRELATION_ID_MDC_KEY);
         return id != null ? id : "SYSTEM";
+    }
+
+    private void restoreMdc(String key, String value) {
+        if (value == null) MDC.remove(key); else MDC.put(key, value);
     }
 
     private static final class Counters {

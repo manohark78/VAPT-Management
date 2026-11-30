@@ -3,11 +3,16 @@
 /logs/
 **/data/
 **/logs/
+**/pgdata/
+**/postgres-data/
 *.mv.db
 *.trace.db
 *.lock.db
 *.log
 *.log.*
+*.dump
+*.backup
+*.sql.gz
 
 # Local IDE and Maven repository state.
 /.idea/
@@ -20,6 +25,7 @@
 **/target/
 /frontend/node_modules/
 /frontend/dist/
+/backend/scripts/performance/results/
 
 # Local environment and credential files.
 .env

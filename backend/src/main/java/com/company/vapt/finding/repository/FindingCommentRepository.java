@@ -13,8 +13,17 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import java.util.UUID;
+import java.util.Collection;
+import java.util.List;
 
 public interface FindingCommentRepository extends JpaRepository<FindingComment, UUID> {
+    Page<FindingComment> findByFindingIdOrderByCreatedAtDesc(UUID findingId, Pageable pageable);
+    Page<FindingComment> findByFindingIdAndDeletedFalseOrderByCreatedAtDesc(UUID findingId, Pageable pageable);
+
+    @Query("select c from FindingComment c where c.reportSection.id=:sectionId and c.finding.id in :findingIds and c.deleted=false and not exists (select newer.id from FindingComment newer where newer.reportSection.id=c.reportSection.id and newer.finding=c.finding and newer.deleted=false and (newer.createdAt>c.createdAt or (newer.createdAt=c.createdAt and newer.id>c.id)))")
+    List<FindingComment> findLatestActiveByFindingIds(@Param("sectionId") String sectionId,
+            @Param("findingIds") Collection<UUID> findingIds);
+
     Page<FindingComment> findByReportSectionIdAndIpAddressIgnoreCaseAndApplicationNameIgnoreCaseAndAppTagIgnoreCaseOrderByCreatedAtDesc(
             String sectionId, String ipAddress, String applicationName, String appTag, Pageable pageable);
 

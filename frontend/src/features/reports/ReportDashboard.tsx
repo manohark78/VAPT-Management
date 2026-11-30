@@ -1,48 +1,136 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import ReactECharts from 'echarts-for-react';
 import { ApiResponse, request } from '../../api/httpClient';
 import { ReportSection } from './ReportSectionPage';
 
-interface DashboardSummary { reportSectionId:string; asOf:string; openFindings:number; closedFindings:number; riskRating:Record<string,number>; complianceStatus:Record<string,number>; applications:Record<string,number>; appTags:Record<string,number>; environments:Record<string,number>; severities:Record<string,number>; }
-interface Finding { findingId:string|null; sourceUid:string|null; sourceValues:Record<string,string>; riskRating:string; complianceStatus:string; severity:string; appTag:string; applicationName:string; environment:string; asset?:string; publicFacingApplication?:string; }
-interface Page<T> { content:T[]; totalPages:number; }
+interface DashboardSummary {
+  reportSectionId: string; asOf: string; openFindings: number; closedFindings: number;
+  riskRating: Record<string, number>; complianceStatus: Record<string, number>;
+  applications: Record<string, number>; appTags: Record<string, number>; environments: Record<string, number>;
+  riskScores: Record<string, number>; severities: Record<string, number>; remediation: Record<string, number>;
+  assets: Record<string, number>; publicFacingApplications: Record<string, number>;
+}
+interface Filters { risk: string; environment: string; asset: string; publicFacing: string; application: string }
+const EMPTY_FILTERS: Filters = { risk: '', environment: '', asset: '', publicFacing: '', application: '' };
+const CHART_PALETTE = ['#007aa3', '#0a2240', '#00a6ca', '#fcd800', '#0d9488', '#334e68', '#d97706', '#5c7089'];
+const chartBase = {
+  color: CHART_PALETTE,
+  grid: { left: 150, right: 36, top: 18, bottom: 38, containLabel: false },
+  tooltip: { trigger: 'axis', backgroundColor: '#0a2240', borderWidth: 0, textStyle: { color: '#ffffff', fontSize: 12 } },
+  xAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eef2f6' } }, axisLabel: { color: '#5c7089' } },
+  yAxis: { type: 'category', inverse: true, axisLine: { lineStyle: { color: '#dce4ee' } }, axisLabel: { width: 140, overflow: 'break', lineHeight: 16, color: '#0f2537' } }
+};
 
+function CountsBar({ title, values, filter, onFilter, filterLabel }: { title: string; values: Record<string, number>;
+  filter?: string; onFilter?: (value: string) => void; filterLabel?: string }) {
+  const names = Object.keys(values).sort((a, b) => values[b] - values[a]);
+  const option = { ...chartBase, yAxis: { ...chartBase.yAxis, data: names },
+    series: [{ type: 'bar', data: names.map(name => values[name]), barMaxWidth: 26, itemStyle: { borderRadius: [0, 4, 4, 0], color: '#007aa3' }, label: { show: true, position: 'right', color: '#0a2240', fontWeight: 600 } }] };
+  return <article className="report-card dashboard-card"><header className="dashboard-card-header"><h3>{title}</h3>
+    {onFilter && <label className="dashboard-filter">Filter by {filterLabel}<select value={filter || ''} onChange={event => onFilter(event.target.value)}>
+      <option value="">All</option>{names.map(name => <option key={name} value={name}>{name || 'Unspecified'}</option>)}
+    </select></label>}</header>
+    {names.length ? <ReactECharts option={option} notMerge style={{ height: Math.max(210, names.length * 34 + 65) }} opts={{ renderer: 'canvas' }} /> : <p className="muted">No matching report data.</p>}
+  </article>;
+}
 
-type Filters = { risk:string; environment:string; asset:string; publicFacing:string; sla:string; application:string };
-const EMPTY:Filters={risk:'',environment:'',asset:'',publicFacing:'',sla:'',application:''};
-const SLA:Record<string,[number,number]>={'Breach Potential':[48,38],'Emerging Threat':[168,132],'Critical':[360,288],'High':[720,576],'Medium':[1440,1152],'Low':[2880,2304]};
-const chartBase={grid:{left:150,right:30,top:18,bottom:38,containLabel:false},tooltip:{trigger:'axis'},xAxis:{type:'value',minInterval:1},yAxis:{type:'category',inverse:true,axisLabel:{width:140,overflow:'break',lineHeight:16}},series:[] as unknown[]};
-const text=(row:Finding,key:string)=>row.sourceValues?.[key]||'';
-function sla(row:Finding,now=Date.now()):string|null { const rating=Object.keys(SLA).find(k=>k.toLowerCase()===row.riskRating?.trim().toLowerCase()); const first=text(row,'First found (UTC)'); if(!rating||!first)return null; const start=Date.parse(first); if(!Number.isFinite(start))return null; const [total,near]=SLA[rating]; const elapsed=(now-start)/3600000; if(row.complianceStatus?.trim().toLowerCase()==='out of sla'||elapsed>=total)return 'Out of SLA'; if(elapsed>=near)return 'Nearing SLA'; if(row.complianceStatus?.trim().toLowerCase()==='within sla')return 'Within SLA'; return null; }
-const tally=(rows:Finding[],field:(r:Finding)=>string)=>rows.reduce<Record<string,number>>((out,row)=>{const k=field(row)||'Unspecified';out[k]=(out[k]||0)+1;return out;},{});
-function Bar({title,rows,field,filterKeys,filters,update,full=false}:{title:string;rows:Finding[];field:(r:Finding)=>string;filterKeys:(keyof Filters)[];filters:Filters;update:(key:keyof Filters,value:string)=>void;full?:boolean}) {
- const valueFor=(row:Finding,key:keyof Filters):string => key==='risk'?row.riskRating||'':key==='environment'?row.environment||'':key==='asset'?row.asset||'':key==='publicFacing'?row.publicFacingApplication||'':key==='application'?row.applicationName||'':sla(row)||'';
- const options=filterKeys.map(key=>({key,items:Array.from(new Set(rows.map(row=>valueFor(row,key)).filter(Boolean))).sort()}));
- const visible=rows.filter(row=>filterKeys.every(key=>!filters[key]||valueFor(row,key)===filters[key]));
- const values=tally(visible,field); const names=Object.keys(values).sort((a,b)=>values[b]-values[a]);
- const option={...chartBase,yAxis:{...chartBase.yAxis,data:names},series:[{type:'bar',data:names.map(name=>values[name]),barMaxWidth:28,label:{show:true,position:'right'}}]};
- return <article className={`report-card dashboard-card ${full?'dashboard-card-full':''}`}><header className="dashboard-card-header"><h3>{title}</h3><div className="dashboard-filters">{options.map(({key,items})=><label key={key}>{key==='risk'?'Risk Rating':key==='environment'?'System Environment':key==='asset'?'Asset Type':key==='publicFacing'?'Public Facing':key==='application'?'Application':'SLA Status'}<select value={filters[key]} onChange={event=>update(key,event.target.value)}><option value="">All</option>{items.map(item=><option key={item}>{item}</option>)}</select></label>)}{filterKeys.some(key=>filters[key])&&<button className="text-button" onClick={()=>filterKeys.forEach(key=>update(key,''))}>Reset</button>}</div></header>{names.length?<ReactECharts option={option} notMerge={true} style={{height:Math.max(210,names.length*34+65)}} opts={{renderer:'canvas'}}/>:<p className="muted">No matching report data.</p>}</article>;
+function Donut({ title, values }: { title: string; values: Record<string, number> }) {
+  const entries = Object.entries(values); const total = entries.reduce((sum, [, count]) => sum + count, 0);
+  return <article className="report-card dashboard-card"><h3>{title}</h3><ReactECharts style={{ height: 265 }} opts={{ renderer: 'canvas' }} option={{
+    color: CHART_PALETTE,
+    tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)', backgroundColor: '#0a2240', borderWidth: 0, textStyle: { color: '#ffffff', fontSize: 12 } },
+    legend: { bottom: 0, textStyle: { color: '#334e68', fontSize: 12 } },
+    series: [{ type: 'pie', radius: ['48%', '72%'], itemStyle: { borderColor: '#ffffff', borderWidth: 2 }, data: entries.map(([name, value]) => ({ name: name || 'Unspecified', value })) }],
+    graphic: [{ type: 'text', left: 'center', top: '42%', style: { text: `${total.toLocaleString()}\nTotal`, textAlign: 'center', fill: '#0a2240', fontSize: 16, fontWeight: 700 } }]
+  }} /></article>;
 }
-function Donut({title,values,colors}:{title:string;values:Record<string,number>;colors?:Record<string,string>}) { const entries=Object.entries(values).filter(([,n])=>n>=0); const total=entries.reduce((n,[,v])=>n+v,0); return <article className="report-card dashboard-card"><h3>{title}</h3><div className="dashboard-donut-layout"><ReactECharts style={{height:255,width:'min(100%,360px)'}} opts={{renderer:'canvas'}} option={{tooltip:{trigger:'item',formatter:'{b}: {c} ({d}%)'},legend:{show:false},series:[{type:'pie',radius:['54%','78%'],center:['50%','50%'],avoidLabelOverlap:true,label:{show:false},labelLine:{show:false},data:entries.map(([name,value])=>({name,value,itemStyle:{color:colors?.[name]}}))}],graphic:[{type:'text',left:'center',top:'center',style:{text:`${total.toLocaleString()}\nTotal`,textAlign:'center',fill:'#334155',fontSize:16,fontWeight:700}}]}}/><ul className="dashboard-legend">{entries.map(([name,value])=><li key={name}><span>{name}</span><b>{value.toLocaleString()}</b><small>{total?`${(100*value/total).toFixed(1)}%`:'0.0%'}</small></li>)}</ul></div></article>; }
-interface ReconciliationData { versions:{id:string;createdAt:string;completedAt:string;label:string;completeSnapshot:boolean}[]; trend:{id:string;label:string;completedAt:string;totalFindings:number}[]; comparison:{newFindings:number;repeatedFindings:number;resolvedFindings:number|null;returnedFindings:number;identityField:string}|null }
-function Reconciliation({sectionId,rows}:{sectionId:string;rows:Finding[]}) {
- const [data,setData]=useState<ReconciliationData>({versions:[],trend:[],comparison:null}); const [older,setOlder]=useState(''); const [newer,setNewer]=useState(''); const [loading,setLoading]=useState(true); const [error,setError]=useState('');
- const load=useCallback(async(oldId:string,newId:string):Promise<ReconciliationData|null>=>{setLoading(true);try{const params=new URLSearchParams();if(oldId)params.set('older',oldId);if(newId)params.set('newer',newId);const response=await request<ApiResponse<ReconciliationData>>('/api/reports/sections/'+sectionId+'/dashboard/reconciliation?'+params.toString());const value=response.data||{versions:[],trend:[],comparison:null};setData(value);setError('');return value;}catch{setError('Report reconciliation data is unavailable.');return null;}finally{setLoading(false);}},[sectionId]);
- useEffect(()=>{let cancelled=false;void(async()=>{const initial=await load('','');if(cancelled||!initial||initial.versions.length<2)return;const oldId=initial.versions[initial.versions.length-2].id;const newId=initial.versions[initial.versions.length-1].id;setOlder(oldId);setNewer(newId);await load(oldId,newId);})();return()=>{cancelled=true;};},[load]);
- const selectOlder=(value:string)=>{setOlder(value);if(value&&newer)void load(value,newer);}; const selectNewer=(value:string)=>{setNewer(value);if(older&&value)void load(older,value);};
- const line={grid:{left:40,right:20,top:20,bottom:70,containLabel:true},tooltip:{trigger:'axis'},xAxis:{type:'category',data:data.trend.map(v=>v.label),axisLabel:{rotate:20,interval:0}},yAxis:{type:'value',minInterval:1},series:[{type:'line',smooth:true,data:data.trend.map(v=>v.totalFindings),label:{show:true}}]};
- return <article className="report-card dashboard-card dashboard-card-full"><header className="dashboard-card-header"><h3>Report Reconciliation</h3><div className="dashboard-version-selectors"><label>Previous/older report<select value={older} onChange={e=>selectOlder(e.target.value)}><option value="">Select version</option>{data.versions.filter(v=>!newer||Date.parse(v.completedAt)<Date.parse(data.versions.find(x=>x.id===newer)?.completedAt||'')).map(v=><option key={v.id} value={v.id}>{v.label}</option>)}</select></label><label>Current/newer report<select value={newer} onChange={e=>selectNewer(e.target.value)}><option value="">Select version</option>{data.versions.filter(v=>!older||Date.parse(v.completedAt)>Date.parse(data.versions.find(x=>x.id===older)?.completedAt||'')).map(v=><option key={v.id} value={v.id}>{v.label}</option>)}</select></label></div></header>{error&&<div role="alert" className="inline-error">{error}</div>}{loading&&<p className="muted">Loading persisted report versions…</p>}{data.comparison&&<div className="dashboard-recon-metrics">{[['New Findings',data.comparison.newFindings],['Repeated Findings',data.comparison.repeatedFindings],['Resolved Findings',data.comparison.resolvedFindings],['Returned Findings',data.comparison.returnedFindings]].map(([label,value])=><div key={String(label)}><span>{label}</span><strong>{value===null?'—':Number(value).toLocaleString()}</strong></div>)}</div>}{data.trend.length>0?<ReactECharts option={line} style={{height:270}} notMerge={true}/>:!loading&&!error&&<p className="muted">No committed report versions are available.</p>}{sectionId==='APPSEC_FINDINGS_PT'&&<details><summary>Record Id references</summary><ul className="appsec-record-references">{rows.filter(row=>row.sourceUid&&row.sourceValues?.['Record Id']).slice(0,50).map(row=><li key={row.findingId||row.sourceUid}><b>Finding ID:</b> {row.sourceUid} <span>· Record Id: {row.sourceValues['Record Id']}</span></li>)}</ul></details>}{data.comparison?.resolvedFindings===null&&<p className="muted">Resolved is unavailable because the newer committed report is not marked as a complete snapshot.</p>}</article>;
+
+interface ReconciliationEntry { identity: string; present: boolean[]; classifications: (string | null)[]; changedFields: string[]; fieldHistory: Record<string, (string | null)[]> }
+interface ReconciliationData { versions: { id: string; completedAt: string; label: string; completeSnapshot: boolean }[];
+  trend: { id: string; label: string; acceptedRows: number }[];
+  comparison: { newFindings: number; carriedFindings: number; resolvedFindings: number | null; pendingReview: number | null; returnedFindings: number; reopenedFindings: number; identityField: string } | null;
+  entries: ReconciliationEntry[]; totalIdentities: number; page: number; totalPages: number; requiredSnapshots: number }
+function Reconciliation({ sectionId }: { sectionId: string }) {
+  const [data, setData] = useState<ReconciliationData>({ versions: [], trend: [], comparison: null, entries: [], totalIdentities: 0, page: 0, totalPages: 0, requiredSnapshots: 4 });
+  const [selected, setSelected] = useState(['', '', '', '']); const [error, setError] = useState(''); const [page, setPage] = useState(0);
+  const load = useCallback(async (ids: string[], nextPage = 0) => {
+    try {
+      const params = new URLSearchParams(); ids.forEach((id, index) => { if (id) params.set(`snapshot${index + 1}`, id); });
+      params.set('page', String(nextPage)); params.set('size', '25');
+      const response = await request<ApiResponse<ReconciliationData>>(`/api/reports/sections/${sectionId}/dashboard/reconciliation?${params}`);
+      const next = response.data || { versions: [], trend: [], comparison: null, entries: [], totalIdentities: 0, page: 0, totalPages: 0, requiredSnapshots: 4 }; setData(next); setError('');
+    } catch { setError('Report reconciliation data is unavailable.'); }
+  }, [sectionId]);
+  useEffect(() => { let cancelled = false; void (async () => {
+    try {
+      const response = await request<ApiResponse<ReconciliationData>>(`/api/reports/sections/${sectionId}/dashboard/reconciliation`);
+      const initial = response.data || { versions: [], trend: [], comparison: null, entries: [], totalIdentities: 0, page: 0, totalPages: 0, requiredSnapshots: 4 };
+      if (cancelled) return;
+      setData(initial);
+      if (initial.versions.length >= 4) {
+        const ids = initial.versions.slice(-4).map(version => version.id); setSelected(ids); await load(ids);
+      }
+    } catch { if (!cancelled) setError('Report reconciliation data is unavailable.'); }
+  })(); return () => { cancelled = true; }; }, [sectionId, load]);
+  const changeSnapshot = (index: number, value: string) => {
+    const next = [...selected]; next[index] = value; setSelected(next); setPage(0);
+    if (next.every(Boolean) && new Set(next).size === 4) void load(next, 0);
+    else setData(current => ({ ...current, comparison: null, entries: [], totalIdentities: 0, page: 0, totalPages: 0 }));
+  };
+  const option = {
+    color: CHART_PALETTE,
+    grid: { left: 40, right: 20, top: 24, bottom: 70, containLabel: true },
+    tooltip: { trigger: 'axis', backgroundColor: '#0a2240', borderWidth: 0, textStyle: { color: '#ffffff', fontSize: 12 } },
+    xAxis: { type: 'category', data: data.trend.map(value => value.label), axisLine: { lineStyle: { color: '#dce4ee' } }, axisLabel: { rotate: 20, interval: 0, color: '#5c7089' } },
+    yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eef2f6' } }, axisLabel: { color: '#5c7089' } },
+    series: [{ type: 'line', smooth: true, symbolSize: 8, lineStyle: { width: 3, color: '#007aa3' }, itemStyle: { color: '#007aa3' }, areaStyle: { color: 'rgba(0, 122, 163, 0.08)' }, data: data.trend.map(value => value.acceptedRows), label: { show: true, color: '#0a2240', fontWeight: 600 } }]
+  };
+  return <article className="report-card dashboard-card dashboard-card-full"><header className="dashboard-card-header"><h3>Four-snapshot report comparison</h3><div className="dashboard-version-selectors">
+    {selected.map((id, index) => <label key={index}>Snapshot {index + 1}<select value={id} onChange={event => changeSnapshot(index, event.target.value)}><option value="">Select committed version</option>{data.versions.filter(version => {
+      const position = data.versions.findIndex(item => item.id === version.id);
+      const before = selected.slice(0, index).filter(Boolean).every(value => position > data.versions.findIndex(item => item.id === value));
+      const after = selected.slice(index + 1).filter(Boolean).every(value => position < data.versions.findIndex(item => item.id === value));
+      return before && after && (!selected.some((other, otherIndex) => otherIndex !== index && other === version.id));
+    }).map(version => <option key={version.id} value={version.id}>{version.label}</option>)}</select></label>)}
+  </div></header>{error && <div role="alert" className="inline-error">{error}</div>}
+    {data.comparison && <div className="dashboard-recon-metrics">{[['New', data.comparison.newFindings], ['Carried', data.comparison.carriedFindings], ['Resolved (approved)', data.comparison.resolvedFindings], ['Awaiting review', data.comparison.pendingReview], ['Returned', data.comparison.returnedFindings], ['Reopened', data.comparison.reopenedFindings]].map(([label, value]) => <div key={String(label)}><span>{label}</span><strong>{value === null ? '—' : Number(value).toLocaleString()}</strong></div>)}</div>}
+    {data.trend.length > 0 ? <><h4>Accepted report rows by snapshot</h4><ReactECharts option={option} style={{ height: 270 }} notMerge /></> : <p className="muted">No committed report versions are available.</p>}
+    {data.comparison?.resolvedFindings === null && <p className="muted">A partial fourth snapshot cannot resolve findings.</p>}
+    {data.comparison && <div className="comparison-table-wrap"><table className="history-table"><thead><tr><th>{data.comparison.identityField}</th><th>Presence</th><th>Changed fields</th></tr></thead><tbody>{data.entries.map(entry => <tr key={entry.identity}><td>{entry.identity}</td><td>{entry.present.map((exists, index) => `W${index + 1}: ${exists ? 'present' : 'absent'}`).join(' · ')}</td><td>{entry.changedFields.length ? entry.changedFields.map(field => <details key={field}><summary>{field}</summary><ol>{entry.fieldHistory[field]?.map((value, index) => <li key={index}>Snapshot {index + 1}: {value || '—'}</li>)}</ol></details>) : 'No field changes'}</td></tr>)}</tbody></table>
+      <div className="dashboard-version-selectors"><button disabled={page <= 0} onClick={() => { const next = page - 1; setPage(next); void load(selected, next); }}>Previous</button><span>Page {page + 1} of {Math.max(1, data.totalPages)} · {data.totalIdentities} identities</span><button disabled={page + 1 >= data.totalPages} onClick={() => { const next = page + 1; setPage(next); void load(selected, next); }}>Next</button></div></div>}
+  </article>;
 }
-async function allCurrentFindings(sectionId:string):Promise<Finding[]> {
- const path='/api/reports/sections/'+sectionId+'/data?page=';
- const first=await request<ApiResponse<Page<Finding>>>(path+'0&size=1000'); const initial=first.data;
- if(!initial)return [];
- const rows=[...initial.content];
- for(let start=1;start<initial.totalPages;start+=8){
-  const pages=Array.from({length:Math.min(8,initial.totalPages-start)},(_,offset)=>start+offset);
-  const results=await Promise.all(pages.map(page=>request<ApiResponse<Page<Finding>>>(path+page+'&size=1000')));
-  results.forEach(result=>rows.push(...(result.data?.content||[])));
- }
- return rows;
-}
-export const ReportDashboard:React.FC<{section:ReportSection}> = ({section})=>{const [summary,setSummary]=useState<DashboardSummary|null>(null);const [rows,setRows]=useState<Finding[]>([]);const [error,setError]=useState('');const [filters,setFilters]=useState<Filters>(EMPTY);const [now,setNow]=useState(Date.now());useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),60000);return()=>window.clearInterval(timer);},[]);const update=useCallback((key:keyof Filters,value:string)=>setFilters(v=>({...v,[key]:value})),[]);useEffect(()=>{let cancelled=false;void(async()=>{try{const [d,p]=await Promise.all([request<ApiResponse<DashboardSummary>>(`/api/reports/sections/${section.id}/dashboard`),allCurrentFindings(section.id)]);if(!cancelled){setSummary(d.data||null);setRows(p);}}catch{if(!cancelled)setError('Dashboard data could not be loaded.');}})();return()=>{cancelled=true;};},[section.id]);const isAppSec=section.id==='APPSEC_FINDINGS_PT';const internal=section.id==='INTERNAL_VA_BRINQA';const slaCounts=useMemo(()=>{const out={'Out of SLA':0,'Nearing SLA':0,'Within SLA':0};rows.forEach(r=>{const s=sla(r);if(s)out[s as keyof typeof out]++;});return out;},[rows,now]);const appValues=useMemo(()=>{const filtered=rows.filter(r=>!filters.sla||sla(r)===filters.sla);return filtered.reduce<Record<string,Record<string,number>>>((a,r)=>{const app=r.applicationName||'Unspecified';const status=sla(r);if(status){a[app]||={};a[app][status]=(a[app][status]||0)+1;}return a;},{});},[rows,filters.sla,now]);const apps=Object.keys(appValues);const appOption={...chartBase,yAxis:{...chartBase.yAxis,data:apps},series:['Within SLA','Nearing SLA','Out of SLA'].map((name,index)=>({name,type:'bar',stack:'sla',data:apps.map(app=>appValues[app][name]||0),itemStyle:{color:['#16a34a','#d99a00','#dc2626'][index]}})),legend:{bottom:0}};return <div className="report-dashboard">{error&&<div className="inline-error">{error}</div>}{summary&&<div className="metric-grid"><div><span>Open findings</span><strong>{summary.openFindings.toLocaleString()}</strong></div><div><span>Closed findings</span><strong>{summary.closedFindings.toLocaleString()}</strong></div><div><span>Snapshot as of (UTC)</span><strong>{new Date(summary.asOf).toLocaleString()}</strong></div></div>}<Reconciliation sectionId={section.id} rows={rows}/>{isAppSec?<Donut title="Severity" values={summary?.severities||{}}/>:<><Donut title="SLA Status" values={slaCounts} colors={{'Out of SLA':'#dc2626','Nearing SLA':'#d99a00','Within SLA':'#16a34a'}}/><Bar title="Risk Rating" rows={rows} field={r=>r.riskRating} filterKeys={internal?['risk','environment','asset']:['risk','environment']} filters={filters} update={update}/>{internal&&<Bar title="Asset Type" rows={rows} field={r=>r.asset||'Unidentified'} filterKeys={['asset']} filters={filters} update={update}/>}<Bar title="System Environment" rows={rows} field={r=>r.environment} filterKeys={internal?['environment','asset']:['environment']} filters={filters} update={update}/><Bar title="Public Facing" rows={rows} field={r=>r.publicFacingApplication||''} filterKeys={internal?['publicFacing','asset']:['publicFacing']} filters={filters} update={update}/><article className="report-card dashboard-card"><h3>Application</h3><label className="dashboard-filter">SLA Status<select value={filters.sla} onChange={e=>update('sla',e.target.value)}><option value="">All</option>{['Within SLA','Nearing SLA','Out of SLA'].map(v=><option key={v}>{v}</option>)}</select></label><ReactECharts option={appOption} style={{height:Math.max(260,apps.length*34+80)}}/></article><Bar title="Findings by Application Tag" rows={rows} field={r=>r.appTag} filterKeys={['application']} filters={filters} update={update}/></>}</div>;};
+
+export const ReportDashboard: React.FC<{ section: ReportSection }> = ({ section }) => {
+  const [summary, setSummary] = useState<DashboardSummary | null>(null); const [error, setError] = useState('');
+  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  const load = useCallback(async (next: Filters) => {
+    try {
+      const params = new URLSearchParams();
+      if (next.risk) params.set('riskRating', next.risk);
+      if (next.environment) params.set('environment', next.environment);
+      if (next.asset) params.set('asset', next.asset);
+      if (next.publicFacing) params.set('publicFacing', next.publicFacing);
+      if (next.application) params.set('application', next.application);
+      const response = await request<ApiResponse<DashboardSummary>>(`/api/reports/sections/${section.id}/dashboard?${params}`);
+      setSummary(response.data || null); setError('');
+    } catch { setError('Dashboard data could not be loaded.'); }
+  }, [section.id]);
+  useEffect(() => { void load(filters); }, [load, filters]);
+  const update = (key: keyof Filters, value: string) => setFilters(current => ({ ...current, [key]: value }));
+  const appSec = section.id === 'APPSEC_FINDINGS_PT'; const internal = section.id === 'INTERNAL_VA_BRINQA';
+  return <div className="report-dashboard">{error && <div role="alert" className="inline-error">{error}</div>}
+    {summary && <div className="metric-grid"><div><span>Open findings</span><strong>{summary.openFindings.toLocaleString()}</strong></div><div><span>Closed findings</span><strong>{summary.closedFindings.toLocaleString()}</strong></div><div><span>Snapshot as of (UTC)</span><strong>{new Date(summary.asOf).toLocaleString()}</strong></div></div>}
+    <Reconciliation sectionId={section.id} />
+    {appSec ? <Donut title="Severity" values={summary?.severities || {}} /> : <>
+      <Donut title="Compliance status" values={summary?.complianceStatus || {}} />
+      <CountsBar title="Risk Rating" values={summary?.riskRating || {}} filter={filters.risk} filterLabel="risk rating" onFilter={value => update('risk', value)} />
+      <CountsBar title="System Environment" values={summary?.environments || {}} filter={filters.environment} filterLabel="environment" onFilter={value => update('environment', value)} />
+      <CountsBar title="Application" values={summary?.applications || {}} filter={filters.application} filterLabel="application" onFilter={value => update('application', value)} />
+      <CountsBar title="Findings by Application Tag" values={summary?.appTags || {}} />
+      {internal && <CountsBar title="Asset Type" values={summary?.assets || {}} filter={filters.asset} filterLabel="asset" onFilter={value => update('asset', value)} />}
+      <CountsBar title="Public Facing" values={summary?.publicFacingApplications || {}} filter={filters.publicFacing} filterLabel="public facing" onFilter={value => update('publicFacing', value)} />
+      <CountsBar title="Remediation" values={summary?.remediation || {}} />
+    </>}
+  </div>;
+};

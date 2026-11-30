@@ -5,6 +5,7 @@ import com.company.vapt.cmdb.repository.CmdbRecordLookupRepository;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -54,6 +55,63 @@ public class CmdbLookupResolver {
             if (count == 0 || candidates.isEmpty()) result.put(entry.getValue(), MatchSet.unmatched());
             else if (count == 1 && candidates.size() == 1) result.put(entry.getValue(), MatchSet.matched(candidates.getFirst()));
             else result.put(entry.getValue(), MatchSet.ambiguous(count, candidates));
+        }
+        return result;
+    }
+
+    /** Resolves a report chunk with distinct-key batches instead of issuing lookup queries per source row. */
+    public Map<TargetInput, TargetMatch> resolveTargets(UUID versionId, Collection<TargetInput> inputs) {
+        if (versionId == null || inputs == null || inputs.isEmpty()) return Map.of();
+        Set<String> ips = new HashSet<>(), hosts = new HashSet<>(), fqdns = new HashSet<>(), shortLabels = new HashSet<>();
+        Map<TargetInput, String> normalizedByInput = new HashMap<>();
+        for (TargetInput input : inputs) {
+            if (input.target() == null || input.target().isBlank()) continue;
+            if ("IP".equals(input.targetType())) {
+                String value = normalizer.normalize("IP Address", input.target().trim());
+                if (value != null) { ips.add(value); normalizedByInput.put(input, value); }
+                continue;
+            }
+            String value = HostnameMatcher.normalize(input.target());
+            if (value == null) continue;
+            normalizedByInput.put(input, value);
+            hosts.add(value);
+            fqdns.add(value);
+            if (HostnameMatcher.isShortHostname(value)) shortLabels.add(value);
+            else if (HostnameMatcher.isFqdn(value)) hosts.addAll(Arrays.asList(value.split("\\.")));
+        }
+        Map<String, MatchSet> ipMatches = resolve(versionId, "IP Address", ips);
+        Map<String, MatchSet> hostMatches = resolve(versionId, "Host", hosts);
+        Map<String, MatchSet> fqdnMatches = resolve(versionId, "FQDN", fqdns);
+        Map<String, MatchSet> labelMatches = resolve(versionId, "HostShortLabel", shortLabels);
+        Map<TargetInput, TargetMatch> result = new HashMap<>();
+        for (TargetInput input : inputs) {
+            String normalized = normalizedByInput.get(input);
+            if (normalized == null) { result.put(input, new TargetMatch(MatchSet.unmatched(), null)); continue; }
+            if ("IP".equals(input.targetType())) {
+                MatchSet match = ipMatches.getOrDefault(normalized, MatchSet.unmatched());
+                result.put(input, new TargetMatch(match, "UNMATCHED".equals(match.status()) ? null : "EXACT_IP"));
+                continue;
+            }
+            MatchSet match = hostMatches.getOrDefault(normalized, MatchSet.unmatched());
+            String method = "UNMATCHED".equals(match.status()) ? null : "EXACT_HOST";
+            if ("UNMATCHED".equals(match.status())) {
+                match = fqdnMatches.getOrDefault(normalized, MatchSet.unmatched());
+                if (!"UNMATCHED".equals(match.status())) method = "EXACT_FQDN";
+            }
+            if ("UNMATCHED".equals(match.status()) && HostnameMatcher.isShortHostname(normalized)) {
+                match = labelMatches.getOrDefault(normalized, MatchSet.unmatched());
+                if (!"UNMATCHED".equals(match.status())) method = "CONFIGURED_FQDN_TO_HOST";
+            } else if ("UNMATCHED".equals(match.status()) && HostnameMatcher.isFqdn(normalized)) {
+                for (String label : normalized.split("\\.")) {
+                    MatchSet candidate = hostMatches.getOrDefault(label, MatchSet.unmatched());
+                    if (!"UNMATCHED".equals(candidate.status())) {
+                        match = candidate;
+                        method = "CONFIGURED_FQDN_TO_HOST";
+                        break;
+                    }
+                }
+            }
+            result.put(input, new TargetMatch(match, method));
         }
         return result;
     }
@@ -136,6 +194,8 @@ public class CmdbLookupResolver {
     }
 
     public record Candidate(UUID recordId, int sourceRowNumber) { }
+    public record TargetInput(String target, String targetType) { }
+    public record TargetMatch(MatchSet match, String matchMethod) { }
     public record MatchSet(String status, long candidateCount, Candidate uniqueCandidate, List<Candidate> candidates) {
         static MatchSet unmatched() { return new MatchSet("UNMATCHED", 0, null, List.of()); }
         static MatchSet matched(Candidate candidate) { return new MatchSet("MATCHED", 1, candidate, List.of(candidate)); }

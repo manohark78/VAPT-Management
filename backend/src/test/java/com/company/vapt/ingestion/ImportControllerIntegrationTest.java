@@ -547,9 +547,9 @@ class ImportControllerIntegrationTest {
 
     @Test
     @WithMockUser(username = "admin@transunion.com", roles = {"ADMIN"})
-    void appSecUsesFindingIdAndDoesNotSubstituteRecordId() throws Exception {
+    void appSecUsesRecordIdAsIdentity() throws Exception {
         MockMultipartFile wrongIdentity = new MockMultipartFile("file", "appsec.csv", "text/csv",
-                "Record Id,Title,Severity\nREC-1,Finding,HIGH\n".getBytes());
+                "Title,Severity\nFinding,HIGH\n".getBytes());
         var failed = mockMvc.perform(multipart("/api/reports/sections/APPSEC_FINDINGS_PT/imports")
                         .file(wrongIdentity).with(csrf()))
                 .andExpect(status().isUnprocessableEntity())
@@ -563,7 +563,7 @@ class ImportControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.errorDetails").value(containsString("IDENTITY_HEADER_MISSING")));
 
         MockMultipartFile correctIdentity = new MockMultipartFile("file", "appsec.csv", "text/csv",
-                "Finding ID,Record Id,Title,Severity\nF-100,REC-1,Finding,HIGH\n".getBytes());
+                "Record Id,Title,Severity\nREC-1,Finding,HIGH\n".getBytes());
         var result = mockMvc.perform(multipart("/api/reports/sections/APPSEC_FINDINGS_PT/imports")
                         .file(correctIdentity).with(csrf()))
                 .andExpect(status().isCreated())
@@ -572,7 +572,7 @@ class ImportControllerIntegrationTest {
         UUID batchId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
                 result.getResponse().getContentAsString(), "$.data.id"));
         List<ReportImportRecord> rows = reportImportRecordRepository.findByImportBatchIdOrderBySourceRowNumber(batchId);
-        assertEquals("F-100", rows.get(0).getSourceIdentity());
+        assertEquals("REC-1", rows.get(0).getSourceIdentity());
         assertTrue(rows.get(0).getSourceValues().contains("\"Record Id\":\"REC-1\""));
     }
 

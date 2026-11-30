@@ -47,10 +47,11 @@ public class CmdbLookupProjection {
                     }
                 }
 
-                // FQDN
-                Object fqdnObj = fields.get("FQDN");
+                // Name / FQDN
+                Object fqdnObj = fields.get("Name") != null ? fields.get("Name") : fields.get("FQDN");
                 if (fqdnObj == null && payload.get("source") instanceof Map<?, ?> source) {
-                    fqdnObj = source.get("Network DNS Record") != null ? source.get("Network DNS Record") : source.get("FQDN");
+                    fqdnObj = source.get("Name") != null ? source.get("Name")
+                            : (source.get("Network DNS Record") != null ? source.get("Network DNS Record") : source.get("FQDN"));
                 }
                 String fqdn = fqdnObj == null ? null : fqdnObj.toString();
                 String normFqdn = normalizer.normalize("FQDN", fqdn);

@@ -35,7 +35,7 @@ Extract:
 
 | Dataset | Columns to extract |
 |---|---|
-| TuHeadCount EE & CWR | `Preferred Name`, `Associated's Email`, `CM4`, `CM5`, `CM6` |
+| TuHeadCount EE & CWR | `Preferred Name`, `Associate's Email`, `CM4`, `CM5`, `CM6` |
 | JAS Inventory | `Name`, `Hostname`, `IP Address`, `Environment`, `Tu_AppName`, `OwnedBy`, `Public Facing Application`, `Application ID` |
 | GCP Inventory | `Name`, `Hostname`, `IP Address`, `Environment`, `Tu_AppName`, `OwnedBy`, `Public Facing Application`, `Application ID` |
 | Network Inventory | `Name`, `Hostname`, `IP Address`, `Environment`, `Tu_AppName`, `OwnedBy`, `Public Facing Application`, `Application ID` |
@@ -137,7 +137,7 @@ After retrieving `OwnedBy` from the matched asset inventory:
 
 1. Compare `OwnedBy` with `Preferred Name` in TuHeadCount EE & CWR.
 2. On a valid match, retrieve:
-   - `Associated's Email` → output column `Email`
+   - `Associate's Email` → output column `Email`
    - `CM4` → output column `CM4`
    - `CM5` → output column `CM5`
    - `CM6` → output column `CM6`
@@ -190,7 +190,7 @@ AppSec Findings PT uses a separate owner-based mapping. It does not use hostname
 1. Take `Primary Owner` from AppSec Findings PT.
 2. Match it against `Preferred Name` in TuHeadCount EE & CWR.
 3. On a valid match, retrieve:
-   - `Associated's Email` → output column `Email`
+   - `Associate's Email` → output column `Email`
    - `CM4` → output column `CM4`
    - `CM5` → output column `CM5`
    - `CM6` → output column `CM6`

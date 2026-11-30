@@ -168,6 +168,20 @@ public class ImportBatchService {
         return importBatchRepository.save(batch);
     }
 
+    /** Stores a retryable reconciliation diagnostic without failing the batch or clearing its durable inputs. */
+    @Transactional
+    public ImportBatch recordRetryableReconciliationFailure(UUID batchId, String diagnosticCode, String message) {
+        ImportBatch batch = getBatch(batchId);
+        if (batch.getStatus() != ImportStatus.RECONCILING)
+            throw new ValidationException("Only a reconciling batch can be retained for retry");
+        batch.setErrorMessage(message);
+        batch.setErrorDetails("code=" + diagnosticCode + ";stage=RECONCILING;retryable=true");
+        ImportBatch saved = importBatchRepository.save(batch);
+        recordBatchAudit(saved, "FINDING_RECONCILIATION_PAUSED",
+                "section=" + saved.getReportSection().getId() + ";batchId=" + batchId + ";code=" + diagnosticCode);
+        return saved;
+    }
+
     /**
      * Records stage execution metrics in the structured import_batch_stage table.
      */

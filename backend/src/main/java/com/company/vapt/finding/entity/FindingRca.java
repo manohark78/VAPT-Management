@@ -1,6 +1,7 @@
 package com.company.vapt.finding.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.Length;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -10,7 +11,7 @@ public class FindingRca {
     @Id private UUID id;
     @ManyToOne(fetch=FetchType.LAZY, optional=false) @JoinColumn(name="finding_id", nullable=false) private Finding finding;
     @ManyToOne(fetch=FetchType.LAZY, optional=false) @JoinColumn(name="reopen_event_id", nullable=false) private FindingEvent reopenEvent;
-    @Column(nullable=false, columnDefinition="CLOB") private String narrative;
+    @Column(nullable=false, length=Length.LONG32) private String narrative;
     @Column(nullable=false, length=24) private String status;
     @Column(name="submitted_by_user_id", nullable=false) private String submittedByUserId;
     @Column(name="submitted_at", nullable=false) private Instant submittedAt;

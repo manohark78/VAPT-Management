@@ -182,7 +182,8 @@ public class CmdbManagementService {
             for(String field:type.fields()){
                 boolean match = normalized.equals(normalize(field))
                         || (field.equals("Host") && (normalized.equals("hostname") || normalized.equals("host")))
-                        || (field.equals("FQDN") && (normalized.equals("networkdnsrecord") || normalized.equals("dnsname")));
+                        || (field.equals("Name") && (normalized.equals("fqdn") || normalized.equals("networkdnsrecord") || normalized.equals("dnsname")))
+                        || (field.equals("Associate's Email") && (normalized.equals("associatedsemail") || normalized.equals("email")));
                 if(match && !map.containsKey(field)){
                     map.put(field,i);
                     break;

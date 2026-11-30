@@ -11,6 +11,7 @@ import java.util.UUID;
 
 public interface FindingReconciliationRunRepository extends JpaRepository<FindingReconciliationRun, UUID> {
     boolean existsByImportBatchId(UUID batchId);
+    boolean existsByReportSectionIdAndStatus(String sectionId, String status);
     Optional<FindingReconciliationRun> findFirstByImportBatchIdOrderByStartedAtDesc(UUID batchId);
     List<FindingReconciliationRun> findByReportSectionIdOrderByStartedAtDesc(String sectionId);
 }

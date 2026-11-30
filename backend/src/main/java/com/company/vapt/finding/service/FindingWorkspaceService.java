@@ -2,10 +2,10 @@ package com.company.vapt.finding.service;
 
 import com.company.vapt.finding.entity.Finding;
 import com.company.vapt.finding.entity.FindingEvent;
+import com.company.vapt.finding.entity.FindingComment;
 import com.company.vapt.finding.entity.FindingObservation;
 import com.company.vapt.finding.entity.FindingRemediationAction;
 import com.company.vapt.finding.repository.FindingEventRepository;
-import com.company.vapt.finding.repository.FindingObservationRepository;
 import com.company.vapt.finding.repository.FindingRemediationActionRepository;
 
 import com.company.vapt.common.response.PageResponse;
@@ -15,12 +15,17 @@ import com.company.vapt.common.observability.PerformanceTimer;
 import com.company.vapt.finding.dto.response.DashboardDto;
 import com.company.vapt.finding.dto.response.FindingRowDto;
 import com.company.vapt.finding.dto.response.CommentGroupDto;
+import com.company.vapt.finding.dto.response.CommentIpDto;
+import com.company.vapt.finding.dto.response.CommentApplicationDto;
 import com.company.vapt.finding.repository.*;
 import com.company.vapt.user.domain.AppUser;
 import com.company.vapt.user.repository.AppUserRepository;
 import com.company.vapt.report.domain.ReportSectionId;
 import com.company.vapt.report.domain.ReportSectionRegistry;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.sql.Clob;
+import java.sql.SQLException;
+import java.sql.Timestamp;
 import org.springframework.data.domain.*;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -28,6 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.*;
 
 @Service
@@ -35,12 +41,14 @@ public class FindingWorkspaceService {
     private static final Set<String> SECTIONS = Set.of("GDP_VA_REPORT", "INTERNAL_VA_BRINQA", "WIZ", "VERIZON_26_NETWORK_PT", "PT_VERIZON_GCP", "APPSEC_FINDINGS_PT");
     private static final Set<String> SORT_FIELDS = Set.of("observedAt", "sourceRowNumber", "riskRating", "severity",
             "appTag", "applicationName", "ipAddress", "environment");
-    private final FindingObservationRepository observations; private final FindingRemediationActionRepository actions; private final FindingEventRepository events;
+    private final SectionObservationRepository sectionObservations; private final FindingRemediationActionRepository actions; private final FindingEventRepository events;
+    private final FindingCommentRepository comments;
     private final AppUserRepository users; private final ReportSectionRegistry sections;
     private final PerformanceTimer timer; private final MeterRegistry meters; private final ObjectMapper json=JsonMapper.builder().build();
-    public FindingWorkspaceService(FindingObservationRepository observations, FindingRemediationActionRepository actions, FindingEventRepository events,
+    public FindingWorkspaceService(SectionObservationRepository sectionObservations, FindingRemediationActionRepository actions, FindingEventRepository events,
+            FindingCommentRepository comments,
             AppUserRepository users, ReportSectionRegistry sections, PerformanceTimer timer, MeterRegistry meters) {
-        this.observations=observations; this.actions=actions; this.events=events; this.users=users; this.sections=sections; this.timer=timer; this.meters=meters;
+        this.sectionObservations=sectionObservations; this.actions=actions; this.events=events; this.comments=comments; this.users=users; this.sections=sections; this.timer=timer; this.meters=meters;
     }
 
     @Transactional(readOnly=true)
@@ -68,10 +76,13 @@ public class FindingWorkspaceService {
         // controller separately caps interactive requests at 100 rows.
         Pageable pageable=PageRequest.of(Math.max(0,page),Math.max(1,Math.min(1000,size)));
         long started=System.nanoTime();
-        Page<FindingObservation> found=observations.findCurrentPage(section,user.admin,user.userId,blankToNull(ip),blankToNull(application),blankToNull(appTag),blankToNull(riskRating),blankToNull(compliance),blankToNull(environment),blankToNull(query),blankToNull(severity),property,order,pageable);
+        Page<FindingObservation> found=sectionObservations.findCurrentPage(section,user.admin,user.userId,blankToNull(ip),blankToNull(application),blankToNull(appTag),blankToNull(riskRating),blankToNull(compliance),blankToNull(environment),blankToNull(query),blankToNull(severity),property,order,pageable);
         List<UUID> ids=found.getContent().stream().filter(o->o.getFinding()!=null).map(o->o.getFinding().getId()).toList();
         Map<UUID,FindingRemediationAction> latestStatus=new HashMap<>();
         Map<UUID,FindingRemediationAction> latestDate=new HashMap<>();
+        Map<UUID,FindingComment> latestComments=new HashMap<>();
+        if(!ids.isEmpty()) comments.findLatestActiveByFindingIds(section,ids).forEach(comment -> latestComments.put(comment.getFinding().getId(),comment));
+        Map<String,String> commentActorNames=actorDisplayNames(latestComments.values().stream().map(FindingComment::getActorUserId).toList());
         if(!ids.isEmpty()) actions.findByFindingIdIn(ids).forEach(a->{
             UUID id=a.getFinding().getId();
             if("REMEDIATION_DATE".equals(a.getActionType())) latestDate.merge(id,a,FindingWorkspaceService::newer);
@@ -81,34 +92,40 @@ public class FindingWorkspaceService {
             UUID id=o.getFinding()==null?null:o.getFinding().getId();
             FindingRemediationAction status=id==null?null:latestStatus.get(id), date=id==null?null:latestDate.get(id);
             String statusValue=status==null?null:"ALREADY_REMEDIATED".equals(status.getActionType())?"REMEDIATED":status.getActionType();
-            return FindingRowDto.from(o,statusValue,date==null?null:date.getSelectedDate(),sourceValues(o));
+            FindingComment comment=id==null?null:latestComments.get(id);
+            return FindingRowDto.from(o,statusValue,date==null?null:date.getSelectedDate(),
+                    comment==null?null:comment.getCommentText(),comment==null?null:commentActorNames.get(comment.getActorUserId()),
+                    comment==null?null:comment.getCreatedAt(),sourceValues(o));
         });
         duration("data.search.total",section,"SUCCESS",started); meters.counter("data.search.rows","section",section).increment(result.getNumberOfElements());
         return PageResponse.from(result);
     }
 
     @Transactional(readOnly=true)
-    public DashboardDto dashboard(String sectionId, Authentication auth,String application,String appTag,String riskRating,String compliance,String environment) {
+    public DashboardDto dashboard(String sectionId, Authentication auth,String application,String appTag,String riskRating,String compliance,String environment,String asset,String publicFacing) {
         String section=resolve(sectionId); UserContext user=context(auth); Instant now=Instant.now(); long started=System.nanoTime();
         application=blankToNull(application); appTag=blankToNull(appTag); riskRating=blankToNull(riskRating); compliance=blankToNull(compliance); environment=blankToNull(environment);
-        Map<String,Long> risk=aggregate(observations.aggregateRisk(section,user.admin,user.userId,application,appTag,riskRating,compliance,environment));
-        Map<String,Long> complianceCounts=aggregate(observations.aggregateCompliance(section,user.admin,user.userId,application,appTag,riskRating,compliance,environment));
-        Map<String,Long> apps=aggregate(observations.aggregateApplication(section,user.admin,user.userId,application,appTag,riskRating,compliance,environment));
-        Map<String,Long> tags=aggregate(observations.aggregateAppTag(section,user.admin,user.userId,application,appTag,riskRating,compliance,environment));
-        Map<String,Long> env=aggregate(observations.aggregateEnvironment(section,user.admin,user.userId,application,appTag,riskRating,compliance,environment));
-        Map<String,Long> scores=aggregate(observations.aggregateRiskScore(section,user.admin,user.userId,application,appTag,riskRating,compliance,environment));
-        Map<String,Long> severity=aggregate(observations.aggregateSeverity(section,user.admin,user.userId,application,appTag,riskRating,compliance,environment));
-        Map<String,Long> lifecycle=aggregate(observations.aggregateLifecycle(section,user.admin,user.userId,application,appTag,riskRating,compliance,environment));
-        Map<String,Long> remediation=aggregate(actions.aggregateCurrentActions(section,user.admin,user.userId,application,appTag,riskRating,compliance,environment));
-        remediation.put("NOT_STARTED",actions.countCurrentWithoutRemediation(section,user.admin,user.userId,application,appTag,riskRating,compliance,environment));
+        asset=blankToNull(asset); publicFacing=blankToNull(publicFacing);
+        Map<String,Long> risk=aggregate(sectionObservations.aggregateColumn(section,"riskRating",user.admin,user.userId,application,appTag,riskRating,compliance,environment,asset,publicFacing));
+        Map<String,Long> complianceCounts=aggregate(sectionObservations.aggregateColumn(section,"complianceStatus",user.admin,user.userId,application,appTag,riskRating,compliance,environment,asset,publicFacing));
+        Map<String,Long> apps=aggregate(sectionObservations.aggregateColumn(section,"applicationName",user.admin,user.userId,application,appTag,riskRating,compliance,environment,asset,publicFacing));
+        Map<String,Long> tags=aggregate(sectionObservations.aggregateColumn(section,"appTag",user.admin,user.userId,application,appTag,riskRating,compliance,environment,asset,publicFacing));
+        Map<String,Long> env=aggregate(sectionObservations.aggregateColumn(section,"environment",user.admin,user.userId,application,appTag,riskRating,compliance,environment,asset,publicFacing));
+        Map<String,Long> scores=aggregate(sectionObservations.aggregateColumn(section,"riskScore",user.admin,user.userId,application,appTag,riskRating,compliance,environment,asset,publicFacing));
+        Map<String,Long> severity=aggregate(sectionObservations.aggregateColumn(section,"severity",user.admin,user.userId,application,appTag,riskRating,compliance,environment,asset,publicFacing));
+        Map<String,Long> assets=aggregate(sectionObservations.aggregateColumn(section,"asset",user.admin,user.userId,application,appTag,riskRating,compliance,environment,asset,publicFacing));
+        Map<String,Long> publicFacingCounts=aggregate(sectionObservations.aggregateColumn(section,"publicFacingApplication",user.admin,user.userId,application,appTag,riskRating,compliance,environment,asset,publicFacing));
+        Map<String,Long> lifecycle=aggregate(sectionObservations.aggregateLifecycle(section,user.admin,user.userId,application,appTag,riskRating,compliance,environment,asset,publicFacing));
+        Map<String,Long> remediation=aggregate(sectionObservations.aggregateCurrentActions(section,user.admin,user.userId,application,appTag,riskRating,compliance,environment,asset,publicFacing));
+        remediation.put("NOT_STARTED",sectionObservations.countCurrentWithoutRemediation(section,user.admin,user.userId,application,appTag,riskRating,compliance,environment,asset,publicFacing));
         duration("dashboard.summary.total",section,"SUCCESS",started);
-        return new DashboardDto(section,now,lifecycle.getOrDefault("OPEN",0L),lifecycle.getOrDefault("CLOSED",0L),risk,complianceCounts,apps,tags,env,scores,severity,remediation);
+        return new DashboardDto(section,now,lifecycle.getOrDefault("OPEN",0L),lifecycle.getOrDefault("CLOSED",0L),risk,complianceCounts,apps,tags,env,scores,severity,remediation,assets,publicFacingCounts);
     }
 
     @Transactional(readOnly=true)
     public PageResponse<FindingRowDto> history(String sectionId, Authentication auth, Instant asOf, int page, int size) {
         String section=resolve(sectionId); UserContext user=context(auth); Instant point=asOf==null?Instant.now():asOf;
-        Page<FindingObservation> found=observations.findLatestAsOf(section,point,user.admin,user.userId,PageRequest.of(Math.max(0,page),Math.max(1,Math.min(100,size)),Sort.by("observedAt").descending().and(Sort.by("id").ascending())));
+        Page<FindingObservation> found=sectionObservations.findLatestAsOf(section,point,user.admin,user.userId,PageRequest.of(Math.max(0,page),Math.max(1,Math.min(100,size)),Sort.by("observedAt").descending().and(Sort.by("id").ascending())));
         List<UUID> ids=found.getContent().stream().filter(o->o.getFinding()!=null).map(o->o.getFinding().getId()).toList();
         Map<UUID,FindingRemediationAction> latest=new HashMap<>();
         if(!ids.isEmpty()) actions.findByFindingIdIn(ids).stream().filter(a->!a.getCreatedAt().isAfter(point)).forEach(a->latest.merge(a.getFinding().getId(),a,(x,y)->x.getCreatedAt().isAfter(y.getCreatedAt())?x:y));
@@ -124,13 +141,57 @@ public class FindingWorkspaceService {
     }
 
     @Transactional(readOnly=true)
+    public PageResponse<CommentIpDto> commentIps(String sectionId, Authentication auth, int page, int size) {
+        String section=resolve(sectionId); UserContext user=context(auth);
+        requireCommentsEnabled(section);
+        Page<Object[]> rows=sectionObservations.commentIpGroups(section,user.admin,user.userId,
+                PageRequest.of(Math.max(0,page),Math.max(1,Math.min(100,size))));
+        return PageResponse.from(rows.map(r->new CommentIpDto(Objects.toString(r[0],""),number(r[1]))));
+    }
+
+    @Transactional(readOnly=true)
+    public PageResponse<CommentApplicationDto> commentApplications(String sectionId, String ipAddress,
+            Authentication auth, int page, int size) {
+        String section=resolve(sectionId); UserContext user=context(auth);
+        requireCommentsEnabled(section);
+        if(blankToNull(ipAddress)==null) throw new ValidationException("IP address is required");
+        Page<Object[]> rows=sectionObservations.commentApplicationGroups(section,ipAddress.trim(),user.admin,user.userId,
+                PageRequest.of(Math.max(0,page),Math.max(1,Math.min(100,size))));
+        return PageResponse.from(rows.map(r->new CommentApplicationDto(Objects.toString(r[0],""),number(r[1]))));
+    }
+
+    @Transactional(readOnly=true)
     public PageResponse<CommentGroupDto> commentGroups(String sectionId,Authentication auth,int page,int size,
             String ip,String application,String appTag,String riskRating,String severity,String compliance,String environment,String query) {
         String section=resolve(sectionId); UserContext user=context(auth);
         requireAppSecAdmin(section,user);
-        Page<Object[]> rows=observations.pivotGroups(section,user.admin,user.userId,blankToNull(ip),blankToNull(application),blankToNull(appTag),blankToNull(riskRating),blankToNull(severity),blankToNull(compliance),blankToNull(environment),blankToNull(query),PageRequest.of(Math.max(0,page),Math.max(1,Math.min(100,size))));
-        return PageResponse.from(rows.map(r->new CommentGroupDto(Objects.toString(r[0],""),Objects.toString(r[1],""),Objects.toString(r[2],""),
-                number(r[3]),number(r[4]),number(r[5]),number(r[6]),number(r[7]))));
+        Page<Object[]> rows=sectionObservations.pivotGroups(section,user.admin,user.userId,blankToNull(ip),blankToNull(application),blankToNull(appTag),blankToNull(riskRating),blankToNull(severity),blankToNull(compliance),blankToNull(environment),blankToNull(query),PageRequest.of(Math.max(0,page),Math.max(1,Math.min(100,size))));
+        List<String> appTags=rows.getContent().stream().map(row->Objects.toString(row[2],"")).filter(tag->!tag.isBlank()).distinct().toList();
+        Map<String,String> commentActorNames=actorDisplayNames(rows.getContent().stream().map(row->row[10]).filter(Objects::nonNull).map(Objects::toString).toList());
+        Map<String,List<String>> remediation=new HashMap<>();
+        Map<String,Long> categorizedFindings=new HashMap<>();
+        if(!appTags.isEmpty()) sectionObservations.summarizeCurrentRemediationByAppTags(section,user.admin,user.userId,appTags,
+                blankToNull(ip),blankToNull(application),blankToNull(appTag),blankToNull(riskRating),blankToNull(severity),
+                blankToNull(compliance),blankToNull(environment),blankToNull(query)).forEach(actionRow->{
+            String tag=Objects.toString(actionRow[0],"");
+            String type=Objects.toString(actionRow[1],"");
+            long count=number(actionRow[3]);
+            if(!"REMEDIATION_DATE".equals(type)) categorizedFindings.merge(tag,count,Long::sum);
+            String summary=("ALREADY_REMEDIATED".equals(type)?"REMEDIATED":type).replace('_',' ')+" ("+count+")";
+            if("REMEDIATION_DATE".equals(type)&&actionRow[2]!=null)
+                summary="Remediation Date: "+actionRow[2]+" ("+count+")";
+            remediation.computeIfAbsent(tag,ignored->new ArrayList<>()).add(summary);
+        });
+        return PageResponse.from(rows.map(r->{
+            String tag=Objects.toString(r[2],"");
+            List<String> summary=remediation.computeIfAbsent(tag,ignored->new ArrayList<>());
+            long notStarted=Math.max(0,number(r[7])-categorizedFindings.getOrDefault(tag,0L));
+            if(notStarted>0) summary.add("NOT STARTED ("+notStarted+")");
+            if(summary.isEmpty()) summary.add("NOT STARTED ("+number(r[7])+")");
+            return new CommentGroupDto(Objects.toString(r[0],""),Objects.toString(r[1],""),tag,
+                    number(r[3]),number(r[4]),number(r[5]),number(r[6]),number(r[7]),number(r[8]),
+                    textValue(r[9]),commentActorNames.get(Objects.toString(r[10],"")),instantValue(r[11]),String.join(" · ",summary));
+        }));
     }
 
     public UserContext context(Authentication auth) {
@@ -143,8 +204,28 @@ public class FindingWorkspaceService {
     private String blankToNull(String value) { return value==null||value.isBlank()?null:value.trim(); }
     private Map<String,Long> aggregate(List<Object[]> rows) { Map<String,Long> values=new LinkedHashMap<>(); for(Object[] row:rows) values.put(row[0]==null?"UNSPECIFIED":row[0].toString(),((Number)row[1]).longValue()); return values; }
     private long number(Object value){return value==null?0:((Number)value).longValue();}
+    private String textValue(Object value) {
+        if(value==null) return null;
+        if(value instanceof Clob clob) {
+            try { return clob.getSubString(1,Math.toIntExact(clob.length())); }
+            catch(SQLException|ArithmeticException e) { throw new IllegalStateException("Could not read comment preview text",e); }
+        }
+        return Objects.toString(value);
+    }
+    private Instant instantValue(Object value) {
+        if(value==null) return null;
+        if(value instanceof Instant instant) return instant;
+        if(value instanceof Timestamp timestamp) return timestamp.toInstant();
+        if(value instanceof OffsetDateTime dateTime) return dateTime.toInstant();
+        if(value instanceof java.util.Date date) return date.toInstant();
+        return Instant.parse(Objects.toString(value));
+    }
     private static FindingRemediationAction newer(FindingRemediationAction previous,FindingRemediationAction next) {
         return previous.getCreatedAt().isAfter(next.getCreatedAt())?previous:next;
+    }
+    private void requireCommentsEnabled(String section) {
+        if(!Set.of("GDP_VA_REPORT","INTERNAL_VA_BRINQA","WIZ","VERIZON_26_NETWORK_PT","PT_VERIZON_GCP").contains(section))
+            throw new ValidationException("Comments are not enabled for this report section");
     }
     private void requireAppSecAdmin(String section,UserContext user) {
         if("APPSEC_FINDINGS_PT".equals(section)&&!user.admin())
@@ -154,6 +235,18 @@ public class FindingWorkspaceService {
         if(o.getSourceValues()==null) return Map.of();
         try { return json.readValue(o.getSourceValues(),json.getTypeFactory().constructMapType(Map.class,String.class,String.class)); }
         catch(Exception ignored) { return Map.of(); }
+    }
+    private Map<String,String> actorDisplayNames(Collection<String> actorIds) {
+        Set<Long> ids=new HashSet<>();
+        actorIds.stream().filter(Objects::nonNull).forEach(id->{try{ids.add(Long.parseLong(id));}catch(NumberFormatException ignored){}});
+        Map<Long,AppUser> byId=new HashMap<>();
+        if(!ids.isEmpty()) users.findAllById(ids).forEach(user->byId.put(user.getId(),user));
+        Map<String,String> names=new HashMap<>();
+        actorIds.stream().filter(Objects::nonNull).distinct().forEach(id->{
+            try { AppUser user=byId.get(Long.parseLong(id)); names.put(id,user==null?id:(user.getFullName()==null||user.getFullName().isBlank()?user.getEmail():user.getFullName())); }
+            catch(NumberFormatException ignored) { names.put(id,id); }
+        });
+        return names;
     }
     private void duration(String name,String section,String result,long started) { timer.recordDuration(name,section,result,java.time.Duration.ofNanos(Math.max(0,System.nanoTime()-started))); }
     public record UserContext(Long userId,String actorId,boolean admin) { }

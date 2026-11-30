@@ -18,6 +18,7 @@ import com.company.vapt.ingestion.dto.response.ImportBatchDetailDto;
 import com.company.vapt.ingestion.dto.response.ImportBatchDto;
 import com.company.vapt.ingestion.service.ImportBatchService;
 import com.company.vapt.ingestion.service.ReportIngestionService;
+import com.company.vapt.ingestion.service.ImportConcurrencyLimiter;
 import com.company.vapt.ingestion.domain.ImportStatus;
 import com.company.vapt.ingestion.repository.*;
 import com.company.vapt.ingestion.storage.FileStorageService;
@@ -27,6 +28,7 @@ import com.company.vapt.report.domain.ReportSectionId;
 import com.company.vapt.report.domain.ReportSectionRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.company.vapt.common.logging.SanitizedLogException;
 import org.slf4j.MDC;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -37,6 +39,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -70,6 +73,7 @@ public class ImportController {
     private final ImportBatchStageRepository importBatchStageRepository;
     private final ReportSectionRegistry reportSectionRegistry;
     private final ReportIngestionService reportIngestionService;
+    private final ImportConcurrencyLimiter importConcurrencyLimiter;
 
     public ImportController(
             FileStorageService fileStorageService,
@@ -78,7 +82,8 @@ public class ImportController {
             ImportBatchRepository importBatchRepository,
             ImportBatchStageRepository importBatchStageRepository,
             ReportSectionRegistry reportSectionRegistry,
-            ReportIngestionService reportIngestionService) {
+            ReportIngestionService reportIngestionService,
+            ImportConcurrencyLimiter importConcurrencyLimiter) {
         this.fileStorageService = fileStorageService;
         this.importBatchService = importBatchService;
         this.performanceTimer = performanceTimer;
@@ -86,6 +91,7 @@ public class ImportController {
         this.importBatchStageRepository = importBatchStageRepository;
         this.reportSectionRegistry = reportSectionRegistry;
         this.reportIngestionService = reportIngestionService;
+        this.importConcurrencyLimiter = importConcurrencyLimiter;
     }
 
     // -------------------------------------------------------------------------
@@ -103,6 +109,11 @@ public class ImportController {
 
         Instant startedAt = Instant.now();
         String result = "FAILURE";
+        if (!importConcurrencyLimiter.tryAcquire()) {
+            performanceTimer.recordDuration("import.upload", "UPLOAD", result, Duration.between(startedAt, Instant.now()));
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                    "Import processing is at capacity. Retry after an active import finishes.");
+        }
         try {
             ResponseEntity<ApiResponse<ImportBatchDto>> response = uploadImportInternal(sectionId, file, completeSnapshot, authentication);
             ImportBatchDto uploadedBatch = response.getBody() != null ? response.getBody().getData() : null;
@@ -118,6 +129,7 @@ public class ImportController {
             result = "SUCCESS";
             return response;
         } finally {
+            importConcurrencyLimiter.release();
             Duration duration = Duration.between(startedAt, Instant.now());
             performanceTimer.recordDuration("import.upload", "UPLOAD", result,
                     duration.isNegative() ? Duration.ZERO : duration);
@@ -157,8 +169,8 @@ public class ImportController {
                     uploadedBy
             );
         } catch (IOException e) {
-            log.error("Failed to read uploaded file stream: section={}, correlationId={}",
-                    resolvedSectionId.name(), correlationId);
+            log.error("operation=upload.storage event=completed status=FAILED reportType={} correlationId={} errorType={}",
+                    resolvedSectionId.name(), correlationId, e.getClass().getSimpleName(), SanitizedLogException.from(e));
             throw new StorageException("Failed to read uploaded file stream");
         }
 
@@ -170,14 +182,15 @@ public class ImportController {
             batch = importBatchService.createBatch(resolvedSectionId, storedFile, completeSnapshot);
         } catch (Exception e) {
             // Database work rolled back; remove the physical file to avoid an orphan.
-            log.error("Batch creation failed after file storage. Cleaning up stored file: {}",
-                    storedFile.storagePath(), e);
+            log.error("operation=upload.batch_creation event=completed status=FAILED reportType={} correlationId={} errorType={}",
+                    resolvedSectionId.name(), correlationId, e.getClass().getSimpleName(), SanitizedLogException.from(e));
             try {
                 fileStorageService.delete(storedFile.storagePath());
             } catch (RuntimeException cleanupFailure) {
                 e.addSuppressed(cleanupFailure);
-                log.error("Failed to clean up stored file after upload persistence failure: {}",
-                        storedFile.storagePath(), cleanupFailure);
+                log.error("operation=upload.storage_cleanup event=completed status=FAILED reportType={} correlationId={} errorType={}",
+                        resolvedSectionId.name(), correlationId, cleanupFailure.getClass().getSimpleName(),
+                        SanitizedLogException.from(cleanupFailure));
             }
             throw e;
         }
@@ -272,6 +285,16 @@ public class ImportController {
         List<ImportBatchStage> stages = importBatchService.getBatchStages(batchId);
 
         return ResponseEntity.ok(ApiResponse.ok(ImportBatchDetailDto.from(batch, stages), correlationId));
+    }
+
+    @PostMapping("/{batchId}/reconciliation/retry")
+    public ResponseEntity<ApiResponse<ImportBatchDto>> retryReconciliation(@PathVariable String sectionId,
+            @PathVariable UUID batchId) {
+        ImportBatch batch = importBatchService.getBatch(batchId);
+        if (!sectionId.equals(batch.getReportSection().getId()))
+            throw new ResourceNotFoundException("ImportBatch", batchId.toString());
+        ImportBatch retried = reportIngestionService.resumeReconciliation(batchId);
+        return ResponseEntity.ok(ApiResponse.ok(ImportBatchDto.from(retried), correlationId()));
     }
 
     // -------------------------------------------------------------------------

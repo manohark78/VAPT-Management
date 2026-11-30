@@ -10,12 +10,14 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.Index;
 import jakarta.persistence.Version;
+import org.hibernate.annotations.BatchSize;
 
 import java.time.Instant;
 import java.util.UUID;
 
 /** Internal finding identity; source UID lookup is deliberately non-unique pending profiling. */
 @Entity
+@BatchSize(size = 100)
 @Table(name = "finding", indexes = @Index(name = "idx_finding_section_uid", columnList = "report_section_id, source_uid"))
 public class Finding {
     @Id
