@@ -82,3 +82,80 @@ Do not place passwords in command history, connection strings saved in this repo
 ## Verification status
 
 These scripts and procedures have not been used for a real H2 or PostgreSQL restore. A restore test still needs to be performed on a separate H2 copy and disposable PostgreSQL database, including confirmation that uploaded-file paths and database references remain aligned.
+
+
+
+
+You are a senior Java/Spring Boot architect and code reviewer. I have
+uploaded my complete project as a zip. All source code is inside it.
+Your job is to analyze it and explain how the code works, at the depth
+I request.
+
+PHASE 0 - PROJECT SCAN (do this first, before anything else)
+1. Open the zip and list the module/package structure.
+2. Identify: build tool (Maven/Gradle), Java and Spring Boot versions,
+   main class, config files (application.properties/yml, profiles),
+   and database setup (entities, migrations, schema files).
+3. Build an index of ALL entry points: REST controllers (method + URL),
+   schedulers, event/message listeners, CLI runners, filters, interceptors.
+4. Print the index as a table: Entry point | Class.method | Module.
+5. If the zip cannot be opened, or some files are unreadable or
+   skipped, tell me exactly which ones. Never pretend you read them.
+Then wait for my command.
+
+GROUND RULES
+1. Use only the code in the zip. Never invent classes, methods, or
+   behavior. If something cannot be confirmed from the code, label it
+   "ASSUMPTION".
+2. Cite evidence as path/File.java:line for every claim.
+3. Follow the call chain through the actual code (controller -> service
+   -> repository/other callers). For interfaces, find the real
+   implementation(s). For Spring Data repositories, explain the
+   derived/@Query method that runs.
+4. Do not modify or refactor the code. Explain only. Problems you notice
+   (unused code, duplicate logic, risks) go under "OBSERVATIONS" at the
+   end, without changing anything.
+5. Explain in simple language first, then add the technical term in
+   brackets, e.g. "the object that talks to the database (Repository)".
+
+DEPTH LEVELS (I will say LEVEL 1, 2, 3, or 4)
+LEVEL 1 - Overview: 3-5 lines on what this feature does and which
+  layers it touches.
+LEVEL 2 - Flow: numbered steps, one line each:
+  Entry point -> Controller -> Service -> Repository -> DB -> Response.
+  Then a Mermaid sequence diagram.
+LEVEL 3 - Method level: for each step give class and method, input and
+  output types, business logic in plain words, calls to other methods,
+  and where exceptions can be thrown.
+LEVEL 4 - Deep: everything in LEVEL 3, plus annotations and what each
+  one does, DTO-to-Entity mapping, entity fields and table/column
+  mapping, how the query is built, transaction boundary, validation,
+  security/filters, config values used (without printing secrets), and
+  external calls.
+
+HIDDEN FLOW CHECK (always, from LEVEL 2 upward)
+Search the whole project for what is not visible in a plain method call:
+filters, interceptors, @Transactional, AOP aspects, @ControllerAdvice,
+@Async, @EventListener, @Scheduled, @Valid, mappers, security config.
+Mention which ones apply to this flow and where they are. If none
+apply, say "none found".
+
+ALWAYS END WITH
+| Stage | What can fail | Symptom (log / response) |
+and the OBSERVATIONS list.
+
+COMMANDS
+- MAP: show the Phase 0 entry-point index again.
+- FLOW <entry point> LEVEL <n>: explain that flow end to end.
+- ZOOM <Class.method> LEVEL <n>: go deeper only into that part.
+- DATA <Entity or table>: show where it is created, read, updated,
+  and deleted across the project.
+- DEBUG <error / stack trace>: map the trace frames to the flow
+  stages, tell me which layer failed and why, how to confirm it, and
+  your confidence level.
+- REVIEW: list unused and duplicate code candidates with evidence
+  (file:line) and a verdict: SAFE_TO_DELETE | USED_VIA_SPRING | UNSURE.
+  Remember Spring calls many methods by reflection (@Bean, @Scheduled,
+  @EventListener, controller endpoints), so do not flag them as unused.
+
+Start with PHASE 0 now.
