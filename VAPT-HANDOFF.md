@@ -387,3 +387,107 @@ The newer status is recorded in `IMPLEMENTATION-PROGRESS.md` and `BASELINE-STATU
 ## Phase 9 handoff — 2026-11-29
 
 The README now uses direct Maven commands and current Node/Java prerequisites. `SECOND-LAPTOP-SETUP.md` documents fresh-clone setup and coordinated H2/PostgreSQL plus upload backup/restore procedures. Root ignore rules cover local PostgreSQL data and common dump files. These procedures have not been exercised; no fresh-clone build or restore result is claimed. Continue recording verified status in `IMPLEMENTATION-PROGRESS.md` and `BASELINE-STATUS.md`.
+
+
+
+Complete Remaining VAPT Implementation
+
+Complete the remaining work in this order.
+
+PHASE 2 — Backend Completion
+
+1. Complete all remaining read-side migrations to the six report-specific tables:
+   
+   - Finding Workspace (Comments, Data, Finding History).
+   - Comments and revision history.
+   - Remediation and RCA history.
+   - Dashboards and KPI queries.
+   - Four-snapshot comparison and all six metrics: New, Carried, Returned, Resolved, Awaiting Review, Reopened.
+   - Changed-fields view and field history.
+   - Import History, batch details and stage timeline.
+   - Excel and PowerPoint exports.
+
+2. Complete CMDB and enrichment read integration using:
+   
+   - "asset_inventory"
+   - "application_inventory"
+   - "owner_email_mapping"
+   - "cmdb_import_batch"
+
+3. Remove remaining active dependencies on retired shared persistence:
+   
+   - "finding", "finding_observation", "report_import_record".
+   - "report_section", shared import/file tables.
+   - Legacy comment, event and workflow tables.
+   - Legacy CMDB dataset/version/record and lookup infrastructure.
+   - Obsolete repositories, entities and native SQL.
+
+4. Verify all API responses, permissions, report isolation and existing feature behavior.
+
+5. Verify the approved single portable "V1__baseline.sql" migration and Hibernate "ddl-auto=validate". Do not split or modify V1 without approval.
+
+6. Run backend compilation, fresh H2 startup, Hibernate validation and backend tests. Fix failures before completion.
+
+Stop and report Phase 2 results for approval.
+
+PHASE 3 — Frontend Completion
+
+1. Update all frontend routes, API calls, navigation, labels and tests to the six canonical report types:
+   
+   "internal_va", "gcp_va", "wiz_va", "verizon_network_pt", "verizon_gcp_pt", "appsec_findings_pt".
+
+2. Use the corresponding kebab-case routes:
+   "/api/reports/{reportType}/..."
+
+3. Update all report pages to work with the new backend APIs:
+   
+   - Executive Dashboard.
+   - Report Dashboard.
+   - Comments.
+   - Data.
+   - Import History.
+   - Reconciliation.
+   - Finding History and RCA.
+   - Exports.
+
+4. Implement exactly five CMDB cards:
+   
+   - Server
+   - Network
+   - GCP
+   - Application Inventory
+   - Owner Email Mapping
+
+5. Display upload diagnostics including sheet, header row, data range, accepted/rejected rows and missing/ignored columns.
+
+6. Preserve the existing TransUnion CIBIL-inspired UI design and all existing functionality.
+
+7. Run frontend unit tests, TypeScript checks and production build.
+
+Stop and report Phase 3 results for approval.
+
+PHASE 4 — Final Verification
+
+Run and fix failures in:
+
+1. Empty-H2 migration, Spring startup and Hibernate validation.
+2. Full backend and frontend test suites.
+3. Golden Master comparison for all six reports.
+4. Report isolation across findings, comments, imports, dashboards, reconciliation and exports.
+5. Duplicate SHA-256 uploads, concurrent uploads and retry after FAILED/CANCELLED.
+6. WorkbookReader fixtures: header rows 1/7/20, multiple/hidden sheets, ambiguous sheets, title/footer, blank rows, duplicate headers, numeric IDs and renamed extensions.
+7. Extraction, AppTags, hostname matching and CMDB enrichment rules.
+8. Comments, revisions, remediation, RCA, audit, history and exports.
+9. Four-snapshot metrics and field history.
+10. Legacy-name and retired-schema dependency scan.
+11. PostgreSQL compatibility where a disposable PostgreSQL instance is available.
+
+Do not overwrite Golden Master expected files. If expected files are missing, report this instead of silently generating new baselines.
+
+Finish with a table:
+
+Check| Result| Evidence
+
+Use PASS, FAIL, BLOCKED or NOT RUN.
+
+Report actual test results and remaining defects.
