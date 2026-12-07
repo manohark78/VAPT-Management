@@ -57,3 +57,4 @@ public class StorageProperties {
         this.maxFileSizeBytes = maxFileSizeBytes;
     }
 }
+

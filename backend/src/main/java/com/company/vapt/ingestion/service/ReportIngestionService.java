@@ -9,7 +9,7 @@ import com.company.vapt.ingestion.domain.StageStatus;
 import com.company.vapt.ingestion.entity.ImportBatch;
 import com.company.vapt.ingestion.storage.FileStorageService;
 import com.company.vapt.ingestion.storage.StoredFile;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
 import com.company.vapt.enrichment.service.ReportToCmdbEnrichmentService;
 import com.company.vapt.finding.service.FindingReconciliationService;
 import org.slf4j.Logger;
@@ -55,7 +55,7 @@ public class ReportIngestionService {
 
     public ImportBatch process(ImportBatch createdBatch, StoredFile sourceFile) {
         UUID batchId = createdBatch.getId();
-        ReportSectionId sectionId = ReportSectionId.valueOf(createdBatch.getReportSection().getId());
+        ReportType sectionId = ReportType.valueOf(createdBatch.getReportSection().getId());
         java.util.concurrent.atomic.AtomicReference<String> failedStage = new java.util.concurrent.atomic.AtomicReference<>("VALIDATING");
         Instant validationStarted = Instant.now();
         java.util.concurrent.atomic.AtomicReference<Instant> stageStarted = new java.util.concurrent.atomic.AtomicReference<>(validationStarted);
@@ -89,6 +89,9 @@ public class ReportIngestionService {
             if (counters.total == 0) {
                 throw new ImportProcessingException("STAGING", "NO_DATA_ROWS", "The report contains no non-empty data rows.");
             }
+            int duplicateRows = recordPersistenceService.scrubDuplicateRows(batchId);
+            if (duplicateRows > 0) log.info("operation=report.validation event=duplicate_identity_rows status=RECORDED batchId={} reportType={} outcome=DUPLICATE_UID rows={} sourcePayloadStored=false",
+                    batchId, sectionId, duplicateRows);
             importBatchService.updateImportCounts(batchId, counters.total, counters.accepted, 0);
             log.info("operation=report.validation event=completed status=SUCCESS batchId={} reportType={} rowsParsed={} validRows={} rejectedRows={} skippedRows={}",
                     batchId, sectionId, counters.total, counters.accepted,
@@ -102,7 +105,7 @@ public class ReportIngestionService {
             var run = enrichmentService.enrichNewImport(batchId, sectionId.name(), createdBatch.getSourceFile().getUploadedBy());
             complete(batchId, "ENRICHING", ImportStatus.RECONCILING, stageStartedNanos.get(),
                     "Enriched " + run.getProcessedRows() + " report records using pinned CMDB versions "
-                            + run.getJasVersionId() + "," + run.getHeadcountVersionId() + "," + run.getAppInventoryVersionId());
+                            + run.getServerVersionId() + "," + run.getOwnerEmailMappingVersionId() + "," + run.getApplicationInventoryVersionId());
 
             failedStage.set("RECONCILING");
             stageStarted.set(Instant.now());
@@ -112,12 +115,20 @@ public class ReportIngestionService {
             long durationMs = elapsedMillis(stageStartedNanos.get());
             importBatchService.recordStageExecution(batchId, "RECONCILING", StageStatus.COMPLETED,
                     durationMs, stageStarted.get(), Instant.now(),
-                    "identity=" + (sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? "Record Id" : "UID")
+                    "identity=" + (sectionId == ReportType.appsec_findings_pt ? "Record Id" : "UID")
                             + ";processed=" + result.processedRows() + ";baseline=" + result.baselineFindings()
                             + ";new=" + result.newFindings()
                             + ";existingOpen=" + result.existingOpen()
                             + ";unmatchedIdentity=" + result.unmatchedIdentity());
-            return importBatchService.commitAndActivate(batchId);
+            ImportBatch committed = importBatchService.commitAndActivate(batchId);
+            try {
+                recordPersistenceService.deleteBatchRows(batchId);
+            } catch (Exception cleanupFailure) {
+                log.error("Committed import but failed to clear transient report stage: batchId={} reportType={} correlationId={} errorType={}",
+                        batchId, sectionId.name(), correlationId(), cleanupFailure.getClass().getSimpleName(),
+                        SanitizedLogException.from(cleanupFailure));
+            }
+            return committed;
         } catch (Exception e) {
             String safeMessage = safeMessage(e);
             String diagnosticCode = e instanceof ImportProcessingException p ? p.getDiagnosticCode() : "PROCESSING_FAILED";
@@ -180,11 +191,11 @@ public class ReportIngestionService {
         }
     }
 
-    private void flush(UUID batchId, ReportSectionId sectionId,
+    private void flush(UUID batchId, ReportType sectionId,
                        List<ReportRecordPersistenceService.SourceRow> chunk, Counters counters) {
         if (chunk.isEmpty()) return;
         try {
-            if (sectionId == ReportSectionId.APPSEC_FINDINGS_PT) {
+            if (sectionId == ReportType.appsec_findings_pt) {
                 java.util.Set<String> chunkIdentities = new java.util.HashSet<>();
                 for (ReportRecordPersistenceService.SourceRow row : chunk) {
                     if (!chunkIdentities.add(row.identity())) {
@@ -252,3 +263,4 @@ public class ReportIngestionService {
         int accepted;
     }
 }
+

@@ -2,39 +2,128 @@ package com.company.vapt.ingestion.repository;
 
 import com.company.vapt.ingestion.entity.ImportBatch;
 import com.company.vapt.ingestion.entity.ReportImportRecord;
+import com.company.vapt.report.domain.ReportType;
+import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
-
-import java.util.UUID;
-import java.util.List;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
-public interface ReportImportRecordRepository extends JpaRepository<ReportImportRecord, UUID> {
+/** Reads transient staged rows. No raw rows are stored in the legacy report_import_record table. */
+@Repository
+public class ReportImportRecordRepository {
+    private final JdbcTemplate jdbc;
+    private final ImportBatchRepository batches;
 
-    long countByImportBatchId(UUID batchId);
+    public ReportImportRecordRepository(JdbcTemplate jdbc, ImportBatchRepository batches) {
+        this.jdbc = jdbc;
+        this.batches = batches;
+    }
 
-    List<ReportImportRecord> findByImportBatchIdOrderBySourceRowNumber(UUID batchId);
+    public long countByImportBatchId(UUID batchId) {
+        ReportType type = reportType(batchId);
+        return jdbc.queryForObject("select count(*) from " + stage(type) + " where batch_id=?", Long.class, batchId);
+    }
 
-    List<ReportImportRecord> findByImportBatchIdAndSourceRowNumberGreaterThanOrderBySourceRowNumberAsc(UUID batchId, int sourceRowNumber, org.springframework.data.domain.Pageable pageable);
+    public List<ReportImportRecord> findByImportBatchIdOrderBySourceRowNumber(UUID batchId) {
+        ReportType type = reportType(batchId);
+        return jdbc.query("select * from " + stage(type) + " where batch_id=? order by source_row_number",
+                (rs, n) -> map(rs, batchId), batchId);
+    }
 
-    @org.springframework.data.jpa.repository.Query("""
-            select r.sourceIdentity, count(r)
-            from ReportImportRecord r
-            where r.importBatch.id = :batchId and r.sourceIdentity in :identities
-            group by r.sourceIdentity
-            """)
-    List<Object[]> countIdentities(@Param("batchId") UUID batchId,
-                                   @Param("identities") Collection<String> identities);
+    public List<ReportImportRecord> findByImportBatchIdAndSourceRowNumberGreaterThanOrderBySourceRowNumberAsc(
+            UUID batchId, int sourceRowNumber, Pageable page) {
+        ReportType type = reportType(batchId);
+        String sql = "select * from " + stage(type) + " where batch_id=? and source_row_number>? order by source_row_number";
+        if (page.isPaged()) sql += " limit ? offset ?";
+        return page.isPaged()
+                ? jdbc.query(sql, (rs, n) -> map(rs, batchId), batchId, sourceRowNumber, page.getPageSize(), page.getOffset())
+                : jdbc.query(sql, (rs, n) -> map(rs, batchId), batchId, sourceRowNumber);
+    }
 
-    boolean existsByImportBatchIdAndSourceIdentityIn(UUID batchId, Collection<String> identities);
+    public List<Object[]> countIdentities(UUID batchId, Collection<String> identities) {
+        if (identities.isEmpty()) return List.of();
+        ReportType type = reportType(batchId);
+        String identity = type.getStageIdentityColumn();
+        String marks = String.join(",", java.util.Collections.nCopies(identities.size(), "?"));
+        return jdbc.query("select " + identity + ",count(*) from " + stage(type) + " where batch_id=? and "
+                        + identity + " in (" + marks + ") group by " + identity,
+                rs -> {
+                    java.util.ArrayList<Object[]> rows = new java.util.ArrayList<>();
+                    while (rs.next()) rows.add(new Object[]{rs.getString(1), rs.getLong(2)});
+                    return rows;
+                }, prepend(batchId, identities));
+    }
 
-    Optional<ReportImportRecord> findFirstByImportBatchIdAndSourceIdentity(UUID batchId, String sourceIdentity);
+    public boolean existsByImportBatchIdAndSourceIdentityIn(UUID batchId, Collection<String> identities) {
+        if (identities.isEmpty()) return false;
+        ReportType type = reportType(batchId);
+        String identity = type.getStageIdentityColumn();
+        String marks = String.join(",", java.util.Collections.nCopies(identities.size(), "?"));
+        String sql = "select exists(select 1 from " + stage(type) + " where batch_id=? and " + identity + " in (" + marks + "))";
+        return Boolean.TRUE.equals(jdbc.queryForObject(sql, Boolean.class, prepend(batchId, identities)));
+    }
 
-    @Modifying
-    @Query("DELETE FROM ReportImportRecord r WHERE r.importBatch.id = :batchId")
-    int deleteAllForBatch(@Param("batchId") UUID batchId);
+    public Optional<ReportImportRecord> findFirstByImportBatchIdAndSourceIdentity(UUID batchId, String identity) {
+        ReportType type = reportType(batchId);
+        String column = type.getStageIdentityColumn();
+        return jdbc.query("select * from " + stage(type) + " where batch_id=? and " + column + "=? order by source_row_number limit 1",
+                (rs, n) -> map(rs, batchId), batchId, identity).stream().findFirst();
+    }
+
+    public int deleteAllForBatch(UUID batchId) {
+        ReportType type = reportType(batchId);
+        return jdbc.update("delete from " + stage(type) + " where batch_id=?", batchId);
+    }
+
+    /** Strip duplicate source payloads while retaining row number and identity for DUPLICATE_UID outcomes. */
+    public int scrubDuplicateSourceValues(UUID batchId) {
+        ReportType type = reportType(batchId);
+        String column = type.getStageIdentityColumn();
+        List<String> duplicates = jdbc.query("select " + column + " from " + stage(type)
+                        + " where batch_id=? and " + column + " is not null group by " + column + " having count(*)>1",
+                (rs,n) -> rs.getString(1), batchId);
+        if (duplicates.isEmpty()) return 0;
+        String marks = String.join(",", Collections.nCopies(duplicates.size(), "?"));
+        String sql = "update " + stage(type) + " set source_values=? where batch_id=? and " + column + " in (" + marks + ")";
+        Object[] args = new Object[duplicates.size()+2]; args[0]="{\"_outcome\":\"DUPLICATE_UID\"}"; args[1]=batchId;
+        for(int i=0;i<duplicates.size();i++)args[i+2]=duplicates.get(i);
+        return jdbc.update(sql,args);
+    }
+
+    public long count() {
+        long total = 0;
+        for (ReportType type : ReportType.values()) total += jdbc.queryForObject("select count(*) from " + stage(type), Long.class);
+        return total;
+    }
+
+    private ReportImportRecord map(ResultSet rs, UUID batchId) throws SQLException {
+        int row = rs.getInt("source_row_number");
+        ImportBatch batch = batches.findById(batchId).orElseThrow(() -> new IllegalStateException("Staged row has no import batch"));
+        ReportType type = ReportType.valueOf(batch.getReportSection().getId());
+        String identity = rs.getString(type.getStageIdentityColumn());
+        return ReportImportRecord.restore(ReportImportRecord.sourceId(batchId, row), batch, row, identity,
+                rs.getString("source_values"));
+    }
+
+    private ReportType reportType(UUID batchId) {
+        return batches.findById(batchId).map(batch -> ReportType.valueOf(batch.getReportSection().getId()))
+                .orElseThrow(() -> new IllegalArgumentException("Unknown report batch " + batchId));
+    }
+
+    private static String stage(ReportType type) { return type.name() + "_stage"; }
+
+    private static Object[] prepend(UUID batchId, Collection<String> values) {
+        Object[] result = new Object[values.size() + 1];
+        result[0] = batchId;
+        int i = 1;
+        for (String value : values) result[i++] = value;
+        return result;
+    }
 }

@@ -13,7 +13,7 @@ import java.util.Map;
 @Component
 public class CmdbLookupProjection {
     private static final int MAX_LOOKUP_VALUE_LENGTH = 4096;
-    private static final java.util.Set<String> INVENTORY_DATASETS = java.util.Set.of("JAS", "NETWORK", "GCP");
+    private static final java.util.Set<String> INVENTORY_DATASETS = java.util.Set.of("SERVER", "NETWORK", "GCP");
 
     private final ObjectMapper json = JsonMapper.builder().build();
     private final CmdbLookupNormalizer normalizer;
@@ -31,15 +31,15 @@ public class CmdbLookupProjection {
 
             if (INVENTORY_DATASETS.contains(datasetKey)) {
                 // Host / Hostname
-                Object hostObj = fields.get("Host") != null ? fields.get("Host") : fields.get("Hostname");
+                Object hostObj = fields.get("Hostname") != null ? fields.get("Hostname") : fields.get("Host");
                 if (hostObj == null && payload.get("source") instanceof Map<?, ?> source) {
                     hostObj = source.get("Hostname") != null ? source.get("Hostname") : source.get("Host");
                 }
                 String host = hostObj == null ? null : hostObj.toString();
-                String normHost = normalizer.normalize("Host", host);
+                String normHost = normalizer.normalize("Hostname", host);
                 if (normHost != null && normHost.length() <= MAX_LOOKUP_VALUE_LENGTH) {
                     rows.add(new CmdbRecordLookup(record.getVersionId(), record.getId(),
-                            record.getSourceRowNumber(), "Host", normalizer.hash(normHost), normHost));
+                            record.getSourceRowNumber(), "Hostname", normalizer.hash(normHost), normHost));
                     if (normHost.contains(".")) {
                         String firstLabel = normHost.split("\\.", -1)[0];
                         rows.add(new CmdbRecordLookup(record.getVersionId(), record.getId(),
@@ -68,9 +68,9 @@ public class CmdbLookupProjection {
                 addLookup(record, fields, "IP Address", "IP Address", rows);
                 addLookup(record, fields, "OwnedBy", "OwnedBy", rows);
                 addLookup(record, fields, "Application ID", "Application ID", rows);
-            } else if ("HEADCOUNT".equals(datasetKey)) {
+            } else if ("OWNER_EMAIL_MAPPING".equals(datasetKey)) {
                 addLookup(record, fields, "Preferred Name", "Preferred Name", rows);
-            } else if ("APP_INVENTORY".equals(datasetKey)) {
+            } else if ("APPLICATION_INVENTORY".equals(datasetKey)) {
                 addLookup(record, fields, "ApplicationId", "ApplicationId", rows);
             }
 
@@ -90,3 +90,4 @@ public class CmdbLookupProjection {
         }
     }
 }
+

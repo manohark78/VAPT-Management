@@ -14,16 +14,16 @@ The application has been upgraded to fully implement the **VAPT Data Extraction 
 ## 2. Implemented Specification Changes
 
 ### 2.1 CMDB Datasets & Database Schema Migrations (Flyway V11 & V12)
-- Added `NETWORK` (Network Inventory) and `GCP` (GCP Inventory) to `cmdb_dataset` and `CmdbDatasetType` enum alongside `JAS`, `APP_INVENTORY`, and `HEADCOUNT`.
+- Added `NETWORK` (Network Inventory) and `GCP` (GCP Inventory) to `cmdb_dataset` and `CmdbDatasetType` enum alongside `SERVER`, `APPLICATION_INVENTORY`, and `OWNER_EMAIL_MAPPING`.
 - Created Flyway migration `V11__add_network_and_gcp_cmdb_datasets.sql` to register the new CMDB datasets.
 - Created Flyway migration `V12__vapt_extraction_and_mapping_spec.sql`:
   - Added `network_version_id` and `gcp_version_id` foreign keys to `enrichment_run`.
   - Added `asset` (VARCHAR(50)) and `public_facing_application` (VARCHAR(255)) columns to `finding_observation`.
-- `CmdbLookupProjection` indexes `Host`, `HostShortLabel`, `FQDN`, `IP Address`, `OwnedBy`, and `Application ID` for JAS, Network, and GCP inventories.
+- `CmdbLookupProjection` indexes `Host`, `HostShortLabel`, `FQDN`, `IP Address`, `OwnedBy`, and `Application ID` for SERVER, Network, and GCP inventories.
 - `CmdbVersionSnapshot` and `CmdbVersionSnapshotService` now capture and validate versions for all 5 CMDB datasets.
 
 ### 2.2 Source Column Extraction (Section 2 & 10)
-- General VA report datasets (`INTERNAL_VA_BRINQA`, `GDP_VA_REPORT`, `WIZ`, `VERIZON_26_NETWORK_PT`, `PT_VERIZON_GCP`):
+- General VA report datasets (`INTERNAL_VA_BRINQA`, `GCP_VA_REPORT`, `WIZ`, `VERIZON_26_NETWORK_PT`, `PT_VERIZON_GCP`):
   - Extracted 12 canonical fields: `Display name` (and `Display Name`), `Type`, `Risk Score`, `Risk Rating`, `Compliance Status`, `Date Created (UTC)`, `First found (UTC)`, `Last found (UTC)`, `Reintroduced date`, `UID`, `Results`, `Targets`.
   - **`Severity` column is excluded** from the final processed outputs and exports for these 5 datasets.
 - AppSec Findings PT (`APPSEC_FINDINGS_PT`):
@@ -39,9 +39,9 @@ The application has been upgraded to fully implement the **VAPT Data Extraction 
 
 ### 2.4 Internal VA Brinqa Independent 3-Inventory Mapping & Asset Classification (Section 5)
 - In `ReportToCmdbEnrichmentService.resolveInternalVa()`:
-  - Performs independent lookups against JAS, Network, and GCP inventories (no priority/fallback chain).
+  - Performs independent lookups against SERVER, Network, and GCP inventories (no priority/fallback chain).
   - Determines `Asset` classification:
-    - Match in JAS Inventory -> `Server`
+    - Match in SERVER Inventory -> `Server`
     - Match in Network Inventory -> `Network`
     - Match in GCP Inventory -> `GCP/Cloud`
     - No match or multiple conflicting inventory matches -> `Unidentified`
@@ -52,9 +52,9 @@ The application has been upgraded to fully implement the **VAPT Data Extraction 
 
 ### 2.5 Single-Inventory Mapping for Other Vulnerability Reports (Section 6)
 - In `ReportToCmdbEnrichmentService.resolveSingleInventory()`:
-  - `VERIZON_26_NETWORK_PT` matches against Network Inventory (fallback to JAS if Network is unconfigured).
-  - `PT_VERIZON_GCP`, `WIZ`, and `GDP_VA_REPORT` match against GCP Inventory (fallback to JAS if GCP is unconfigured).
-  - Populates inventory attributes, employee headcount, and application inventory owners.
+  - `VERIZON_26_NETWORK_PT` matches against Network Inventory (fallback to SERVER if Network is unconfigured).
+  - `PT_VERIZON_GCP`, `WIZ`, and `GCP_VA_REPORT` match against GCP Inventory (fallback to SERVER if GCP is unconfigured).
+  - Populates inventory attributes, employee ownerEmailMapping, and application inventory owners.
   - No `Asset` column is emitted for these reports.
 
 ### 2.6 AppSec Findings PT Mapping (Section 7)
@@ -91,7 +91,7 @@ The application has been upgraded to fully implement the **VAPT Data Extraction 
   - Group headers bolded: `Executive Summary`, `Vulnerability Assessment (VA)`, `Penetration Testing (PT)`, `CMDB`, `User & Scope Management`.
   - `CMDB` section simplified to show a single unified `CMDB` item leading directly to the CMDB Management page.
 - **CMDB Management Page:**
-  - Expanded dataset management grid to display all 5 CMDB datasets side-by-side: `ApplicationInventory`, `TuHeadCount EE & CWR`, `JAS Inventory`, `Network Inventory`, and `GCP Inventory`.
+  - Expanded dataset management grid to display all 5 CMDB datasets side-by-side: `ApplicationInventory`, `TuHeadCount EE & CWR`, `SERVER Inventory`, `Network Inventory`, and `GCP Inventory`.
   - Each card supports file selection (CSV/XLS/XLSX), active version inspection, and diagnostic profiles.
 
 ---
@@ -127,7 +127,7 @@ npm.cmd run build
 | `CmdbLookupProjection.java` | Indexes Host, HostShortLabel, FQDN, IP Address, OwnedBy, Application ID |
 | `CmdbLookupResolver.java` | Exact + unambiguous label matching with match method output |
 | `CmdbVersionSnapshot.java` & `Service` | Tracks all 5 dataset versions with section-aware completeness checks |
-| `ReportToCmdbEnrichmentService.java` | Complete rewrite implementing independent 3-inventory Internal VA lookup, single-inventory lookups, AppSec headcount lookup, and `"Unidentified"` defaults |
+| `ReportToCmdbEnrichmentService.java` | Complete rewrite implementing independent 3-inventory Internal VA lookup, single-inventory lookups, AppSec ownerEmailMapping lookup, and `"Unidentified"` defaults |
 | `FindingObservation.java` | Added `asset` and `publicFacingApplication` fields |
 | `FindingRowDto.java` | Added `asset` and `publicFacingApplication` fields to DTO |
 | `FindingReconciliationWorker.java` | Extracts `asset` and `publicFacingApplication` from enriched payload |
@@ -163,13 +163,13 @@ Remaining policy limitation: the product has not defined USER permissions/scope 
 
 ## Report Import Enrichment Failure Investigation (2026-11-23)
 
-The supplied console log shows ENRICHING failures for Internal VA batch `0f5b5c5f-4e7e-4518-b908-29f7f682c1d4` (correlation `48847fc5-7910-4345-9e62-b7b97bcf543f`), GDP VA batch `c643ad53-90a6-4151-ad38-600e41be569a` (correlation `15a3d816-3bc9-40f4-9496-a5a640ae4377`), and WIZ batch `b0e1f7f9-a3b3-4561-9d0c-c37fc9016007` (correlation `7e965b39-a615-4824-882e-5da76ff4f55b`). An earlier Internal VA batch also failed at ENRICHING. The historical log does not contain the original exception, diagnostic code, pinned CMDB version IDs, or per-batch missing dependency; it is therefore not possible to prove which exact CMDB dataset was absent for each historical batch.
+The supplied console log shows ENRICHING failures for Internal VA batch `0f5b5c5f-4e7e-4518-b908-29f7f682c1d4` (correlation `48847fc5-7910-4345-9e62-b7b97bcf543f`), GCP VA batch `c643ad53-90a6-4151-ad38-600e41be569a` (correlation `15a3d816-3bc9-40f4-9496-a5a640ae4377`), and WIZ batch `b0e1f7f9-a3b3-4561-9d0c-c37fc9016007` (correlation `7e965b39-a615-4824-882e-5da76ff4f55b`). An earlier Internal VA batch also failed at ENRICHING. The historical log does not contain the original exception, diagnostic code, pinned CMDB version IDs, or per-batch missing dependency; it is therefore not possible to prove which exact CMDB dataset was absent for each historical batch.
 
-The code path shows that a missing or non-READY required active CMDB version fails the run before row matching starts. The prior Internal VA readiness check only reported an inventory dependency missing when **all three** of JAS, Network, and GCP were missing. It now checks each required inventory independently. GCP VA/WIZ continue to require GCP Inventory; no JAS fallback or mapping changes were introduced. The affected CMDB lookup requirements remain validated against active `READY` versions captured by the enrichment run.
+The code path shows that a missing or non-READY required active CMDB version fails the run before row matching starts. The prior Internal VA readiness check only reported an inventory dependency missing when **all three** of SERVER, Network, and GCP were missing. It now checks each required inventory independently. GCP VA/WIZ continue to require GCP Inventory; no SERVER fallback or mapping changes were introduced. The affected CMDB lookup requirements remain validated against active `READY` versions captured by the enrichment run.
 
 Failure logs now include report section, batch/run ID, failed stage, diagnostic code, safe dependency names, exception/root exception types where present, and correlation ID; uploaded report cell contents and exception messages are not logged. Failed report processing returns HTTP 422 with the persisted `FAILED` batch and diagnostic envelope. The API duration metric therefore records `CLIENT_ERROR` instead of `SUCCESS`, and the upload UI displays the final status, batch ID, safe failure message, and correlation ID.
 
-Regression coverage verifies missing GCP causes explicit failures for Internal VA, GDP VA, and WIZ, then verifies those report types import and commit sequentially once a valid GCP version is activated. Tests assert that the correct active versions are pinned and that the failure log contains dependency and correlation data without report cell values.
+Regression coverage verifies missing GCP causes explicit failures for Internal VA, GCP VA, and WIZ, then verifies those report types import and commit sequentially once a valid GCP version is activated. Tests assert that the correct active versions are pinned and that the failure log contains dependency and correlation data without report cell values.
 
 Verification on 2026-11-23:
 - Backend clean suite: 147 tests, 0 failures, 0 errors, 1 skipped; Maven `BUILD SUCCESS`.

@@ -3,7 +3,8 @@ package com.company.vapt.ingestion.service;
 import com.company.vapt.finding.entity.Finding;
 
 import com.company.vapt.ingestion.storage.FileStorageService;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
+import com.company.vapt.workbook.WorkbookReader;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
@@ -49,7 +50,7 @@ import java.util.function.Consumer;
 public class ReportFileParser {
     private static final Logger log = LoggerFactory.getLogger(ReportFileParser.class);
 
-    private static final int HEADER_SCAN_LIMIT = 50;
+    private static final int HEADER_SCAN_LIMIT = 100;
     private static final int MAX_COLUMNS = 512;
     private static final Map<String, String> GENERAL_FIELDS = Map.ofEntries(
             Map.entry("display name", "Display Name"),
@@ -79,7 +80,7 @@ public class ReportFileParser {
         this.fileStorageService = fileStorageService;
     }
 
-    public void parse(ReportSectionId sectionId, String storagePath, String extension,
+    public void parse(ReportType sectionId, String storagePath, String extension,
                       Consumer<Header> headerConsumer, Runnable rowStarted,
                       Consumer<ReportRecordPersistenceService.SourceRow> rowConsumer) {
         long startedNanos = System.nanoTime();
@@ -93,13 +94,7 @@ public class ReportFileParser {
                     sectionId, failure.getClass().getSimpleName());
             throw failure;
         }
-        String expected = extension == null ? "" : extension.toLowerCase(Locale.ROOT);
-        if (!detected.equals(expected)) {
-            log.warn("operation=file.detection event=completed status=REJECTED reportType={} detectedFormat={} reason=EXTENSION_MISMATCH",
-                    sectionId, detected);
-            throw new ImportProcessingException("VALIDATING", "FORMAT_MISMATCH",
-                    "File content does not match the uploaded file format.");
-        }
+        // The file signature is authoritative. Renamed extensions are accepted when the content is supported.
         log.info("operation=file.detection event=completed status=SUCCESS reportType={} detectedFormat={}", sectionId, detected);
         log.info("operation=file.parsing event=started status=RUNNING reportType={} parser={}", sectionId, detected);
         java.util.concurrent.atomic.AtomicLong parsedRows = new java.util.concurrent.atomic.AtomicLong();
@@ -128,26 +123,15 @@ public class ReportFileParser {
     }
 
     private String detectFormat(Path path) {
-        try (InputStream in = new BufferedInputStream(java.nio.file.Files.newInputStream(path))) {
-            in.mark(8);
-            byte[] prefix = in.readNBytes(8);
-            if (prefix.length >= 4 && prefix[0] == 'P' && prefix[1] == 'K' && prefix[2] == 3 && prefix[3] == 4) return ".xlsx";
-            if (prefix.length >= 8 && (prefix[0] & 0xff) == 0xd0 && (prefix[1] & 0xff) == 0xcf
-                    && (prefix[2] & 0xff) == 0x11 && (prefix[3] & 0xff) == 0xe0) return ".xls";
-            if (prefix.length > 0 && Arrays.stream(toUnsignedInts(prefix)).noneMatch(b -> b == 0)) return ".csv";
-            throw new ImportProcessingException("VALIDATING", "UNSUPPORTED_FORMAT", "The uploaded content is not CSV, XLS, or XLSX.");
-        } catch (IOException e) {
-            throw new ImportProcessingException("VALIDATING", "FILE_READ_FAILED", "The uploaded file could not be read.", e);
+        try {
+            return WorkbookReader.detectFormat(path);
+        } catch (IllegalArgumentException failure) {
+            throw new ImportProcessingException("VALIDATING", "UNSUPPORTED_FORMAT",
+                    "The uploaded content is not a readable CSV, XLS, or XLSX file.", failure);
         }
     }
 
-    private int[] toUnsignedInts(byte[] bytes) {
-        int[] values = new int[bytes.length];
-        for (int i = 0; i < bytes.length; i++) values[i] = bytes[i] & 0xff;
-        return values;
-    }
-
-    private void parseCsv(ReportSectionId sectionId, Path path, Consumer<Header> headerConsumer, Runnable rowStarted,
+    private void parseCsv(ReportType sectionId, Path path, Consumer<Header> headerConsumer, Runnable rowStarted,
                           Consumer<ReportRecordPersistenceService.SourceRow> rowConsumer) {
         try (InputStream in = java.nio.file.Files.newInputStream(path);
              InputStreamReader reader = new InputStreamReader(in, StandardCharsets.UTF_8.newDecoder()
@@ -185,7 +169,7 @@ public class ReportFileParser {
     }
 
     /** Reads XLS with POI's event model; rows are emitted as cell records arrive. */
-    private void parseXls(ReportSectionId sectionId, Path path, Consumer<Header> headerConsumer, Runnable rowStarted,
+    private void parseXls(ReportType sectionId, Path path, Consumer<Header> headerConsumer, Runnable rowStarted,
                           Consumer<ReportRecordPersistenceService.SourceRow> rowConsumer) {
         try {
             List<SheetHeader> candidates;
@@ -227,7 +211,7 @@ public class ReportFileParser {
     }
 
     /** Reads XLSX through POI's SAX event model so worksheet rows are not materialised in memory. */
-    private void parseXlsx(ReportSectionId sectionId, Path path, Consumer<Header> headerConsumer, Runnable rowStarted,
+    private void parseXlsx(ReportType sectionId, Path path, Consumer<Header> headerConsumer, Runnable rowStarted,
                           Consumer<ReportRecordPersistenceService.SourceRow> rowConsumer) {
         try (OPCPackage pkg = OPCPackage.open(path.toFile(), PackageAccess.READ)) {
             XSSFReader workbookReader = new XSSFReader(pkg);
@@ -245,7 +229,7 @@ public class ReportFileParser {
                     try {
                         parseSheetXml(sheet, styles, sharedStrings, formatter, handler);
                     } catch (StopSheetScan ignored) {
-                        // Header discovery is limited to the first 50 physical rows of each worksheet.
+                        // Header discovery is limited to the first 100 physical rows of each worksheet.
                     }
                     candidates.addAll(handler.headers);
                     sheetIndex++;
@@ -302,14 +286,15 @@ public class ReportFileParser {
 
     private void emitRow(List<String> values, int rowNumber, Header header, Runnable rowStarted,
                          Consumer<ReportRecordPersistenceService.SourceRow> consumer) {
-        if (values.stream().allMatch(value -> value == null || value.isBlank())) return;
+        if (WorkbookReader.isBlankRow(values)) return;
+        if (WorkbookReader.isFooterRow(values)) return;
         rowStarted.run();
         if (values.size() > header.columns().size()) {
             for (int i = header.columns().size(); i < values.size(); i++) {
                 if (!values.get(i).isBlank()) throw rowError(rowNumber, "an unnamed column contains data");
             }
         }
-        String identity = valueAt(values, header.identityColumn()).trim();
+        String identity = Objects.toString(valueAt(values, header.identityColumn()), "").trim();
         if (identity.isEmpty() && "Record Id".equals(header.identityName())) {
             throw rowError(rowNumber, header.identityName() + " is required");
         }
@@ -327,7 +312,7 @@ public class ReportFileParser {
                 String derived = AppTagDerivation.derive(displayName);
                 fields.put("AppTag", derived);
                 fields.put("AppTags", derived);
-                if (header.sectionId() == ReportSectionId.INTERNAL_VA_BRINQA) {
+                if (header.sectionId() == ReportType.internal_va) {
                     fields.put("AppTags/Findings", derived);
                 }
             }
@@ -336,17 +321,17 @@ public class ReportFileParser {
     }
 
     private String valueAt(List<String> values, int index) {
-        return index < values.size() && values.get(index) != null ? values.get(index) : "";
+        return index >= values.size() ? null : WorkbookReader.cellValue(values.get(index));
     }
 
-    private Header makeHeader(ReportSectionId sectionId, List<String> raw, int rowNumber) {
+    private Header makeHeader(ReportType sectionId, List<String> raw, int rowNumber) {
         if (raw == null || raw.isEmpty() || raw.size() > MAX_COLUMNS) {
             throw new ImportProcessingException("VALIDATING", "INVALID_HEADER", "The report header is empty or contains too many columns.");
         }
         Map<String, Integer> seen = new HashMap<>();
         List<String> columns = new ArrayList<>(raw.size());
         int identityColumn = -1;
-        String identityName = sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? "Record Id" : "UID";
+        String identityName = sectionId == ReportType.appsec_findings_pt ? "Record Id" : "UID";
         for (int i = 0; i < raw.size(); i++) {
             String original = raw.get(i) == null ? "" : raw.get(i).replace("\uFEFF", "").trim();
             if (original.isEmpty()) throw new ImportProcessingException("VALIDATING", "BLANK_HEADER", "The report header contains a blank column name.");
@@ -357,16 +342,26 @@ public class ReportFileParser {
             if (normalizeHeader(identityName).equals(key)) identityColumn = i;
         }
         if (identityColumn < 0) throw missingIdentityHeader(sectionId);
+        Set<String> required = sectionId == ReportType.appsec_findings_pt
+                ? Set.of("Record Id", "Primary Owner", "Title")
+                : Set.of("UID", "Targets", "Display Name", "Risk Rating");
+        Set<String> present = new HashSet<>(columns);
+        Set<String> missing = new LinkedHashSet<>(required);
+        missing.removeAll(present);
+        if (!missing.isEmpty()) {
+            throw new ImportProcessingException("VALIDATING", "REQUIRED_COLUMNS_MISSING",
+                    "Required report columns are missing: " + String.join(", ", missing));
+        }
         return new Header(sectionId, columns, identityColumn, identityName, rowNumber);
     }
 
-    private boolean containsIdentityHeader(ReportSectionId sectionId, List<String> values) {
-        String identity = normalizeHeader(sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? "Record Id" : "UID");
+    private boolean containsIdentityHeader(ReportType sectionId, List<String> values) {
+        String identity = normalizeHeader(sectionId == ReportType.appsec_findings_pt ? "Record Id" : "UID");
         return values.stream().filter(Objects::nonNull).anyMatch(value -> normalizeHeader(value).equals(identity));
     }
 
-    private String canonicalField(ReportSectionId sectionId, String normalized) {
-        Map<String, String> recognized = sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? APPSEC_FIELDS : GENERAL_FIELDS;
+    private String canonicalField(ReportType sectionId, String normalized) {
+        Map<String, String> recognized = sectionId == ReportType.appsec_findings_pt ? APPSEC_FIELDS : GENERAL_FIELDS;
         return recognized.entrySet().stream()
                 .filter(entry -> normalizeHeader(entry.getKey()).equals(normalized))
                 .map(Map.Entry::getValue)
@@ -374,11 +369,11 @@ public class ReportFileParser {
     }
 
     private String normalizeHeader(String value) {
-        return value == null ? "" : value.replace("\uFEFF", "").trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        return WorkbookReader.normalizeHeader(value);
     }
 
-    private ImportProcessingException missingIdentityHeader(ReportSectionId sectionId) {
-        String identity = sectionId == ReportSectionId.APPSEC_FINDINGS_PT ? "Record Id" : "UID";
+    private ImportProcessingException missingIdentityHeader(ReportType sectionId) {
+        String identity = sectionId == ReportType.appsec_findings_pt ? "Record Id" : "UID";
         return new ImportProcessingException("VALIDATING", "IDENTITY_HEADER_MISSING",
                 "Could not confidently identify the report header. A " + identity + " column is required.");
     }
@@ -394,16 +389,16 @@ public class ReportFileParser {
 
     private record SheetHeader(int sheetIndex, int headerRow, List<String> headers) { }
     private record StreamingSheetHeader(int sheetIndex, String sheetName, int headerRow, List<String> headers) { }
-    public record Header(ReportSectionId sectionId, List<String> columns, int identityColumn, String identityName, int rowNumber) { }
+    public record Header(ReportType sectionId, List<String> columns, int identityColumn, String identityName, int rowNumber) { }
 
     private final class ScanHandler implements XSSFSheetXMLHandler.SheetContentsHandler {
-        private final ReportSectionId sectionId;
+        private final ReportType sectionId;
         private final int sheetIndex;
         private final String sheetName;
         private final List<StreamingSheetHeader> headers = new ArrayList<>();
         private final List<String> row = new ArrayList<>();
 
-        private ScanHandler(ReportSectionId sectionId, int sheetIndex, String sheetName) {
+        private ScanHandler(ReportType sectionId, int sheetIndex, String sheetName) {
             this.sectionId = sectionId;
             this.sheetIndex = sheetIndex;
             this.sheetName = sheetName;
@@ -458,7 +453,7 @@ public class ReportFileParser {
     private static final class StopSheetScan extends RuntimeException { }
 
     private final class XlsEventCollector implements HSSFListener {
-        private final ReportSectionId sectionId;
+        private final ReportType sectionId;
         private final int targetSheet;
         private final int headerRow;
         private final Header header;
@@ -474,7 +469,7 @@ public class ReportFileParser {
         private int pendingFormulaRow = -1;
         private int pendingFormulaColumn = -1;
 
-        private XlsEventCollector(ReportSectionId sectionId, int targetSheet, int headerRow, Header header,
+        private XlsEventCollector(ReportType sectionId, int targetSheet, int headerRow, Header header,
                                   Runnable rowStarted, Consumer<ReportRecordPersistenceService.SourceRow> rowConsumer) {
             this.sectionId = sectionId;
             this.targetSheet = targetSheet;
@@ -579,3 +574,4 @@ public class ReportFileParser {
         private void finish() { finishRow(); }
     }
 }
+

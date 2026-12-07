@@ -15,3 +15,4 @@ public interface AuditEventRepository extends JpaRepository<AuditEvent, Long> {
     Page<AuditEvent> findByActionIgnoreCaseOrderByTimestampDesc(String action, Pageable pageable);
     Page<AuditEvent> findAllByOrderByTimestampDesc(Pageable pageable);
 }
+

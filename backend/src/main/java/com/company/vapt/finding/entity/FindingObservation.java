@@ -10,12 +10,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
 
-/** Immutable row-level evidence from a specific report import. */
-@Entity
-@Table(name = "finding_observation", indexes = {
-        @Index(name = "idx_finding_observation_finding_time", columnList = "finding_id, observed_at"),
-        @Index(name = "idx_finding_observation_batch_row", columnList = "import_batch_id, report_import_record_id")
-})
+/** In-memory workspace projection; historical presence is stored in <r>_batch_presence. */
 public class FindingObservation {
     @Id
     @Column(nullable = false, updatable = false)
@@ -71,7 +66,7 @@ public class FindingObservation {
     @Column(name = "application_id", length = 500) private String applicationId;
     @Column(name = "remediation_date") private LocalDate remediationDate;
     @Column(name = "sla_due_at") private Instant slaDueAt;
-    @Column(name = "headcount_email", length = 1000) private String headcountEmail;
+    @Column(name = "owner_email", length = 1000) private String ownerEmail;
     @Column(name = "cm4", length = 1000) private String cm4;
     @Column(name = "cm5", length = 1000) private String cm5;
     @Column(name = "cm6", length = 1000) private String cm6;
@@ -84,7 +79,7 @@ public class FindingObservation {
             String complianceStatus, String severity, String findingType, String port,
             String results, String targets, String displayName, String appTag, String ipAddress,
             String applicationName, String environment, String ownedBy, String applicationId,
-            LocalDate remediationDate, Instant slaDueAt, String headcountEmail, String cm4, String cm5, String cm6,
+            LocalDate remediationDate, Instant slaDueAt, String ownerEmail, String cm4, String cm5, String cm6,
             String planApplicationOwner1, String planApplicationOwner2,
             String asset, String publicFacingApplication) { }
 
@@ -124,7 +119,7 @@ public class FindingObservation {
             this.ownedBy = values.ownedBy(); this.applicationId = values.applicationId();
             this.remediationDate = values.remediationDate();
             this.slaDueAt = values.slaDueAt();
-            this.headcountEmail = values.headcountEmail(); this.cm4 = values.cm4(); this.cm5 = values.cm5(); this.cm6 = values.cm6();
+            this.ownerEmail = values.ownerEmail(); this.cm4 = values.cm4(); this.cm5 = values.cm5(); this.cm6 = values.cm6();
             this.planApplicationOwner1 = values.planApplicationOwner1(); this.planApplicationOwner2 = values.planApplicationOwner2();
             this.asset = values.asset();
             this.publicFacingApplication = values.publicFacingApplication();
@@ -160,7 +155,7 @@ public class FindingObservation {
     public String getApplicationId() { return applicationId; }
     public LocalDate getRemediationDate() { return remediationDate; }
     public Instant getSlaDueAt() { return slaDueAt; }
-    public String getHeadcountEmail() { return headcountEmail; }
+    public String getOwnerEmail() { return ownerEmail; }
     public String getCm4() { return cm4; } public String getCm5() { return cm5; } public String getCm6() { return cm6; }
     public String getPlanApplicationOwner1() { return planApplicationOwner1; }
     public String getPlanApplicationOwner2() { return planApplicationOwner2; }
@@ -169,7 +164,8 @@ public class FindingObservation {
     public SnapshotValues snapshotValues() {
         return new SnapshotValues(sourceValues,riskRating,riskScore,complianceStatus,severity,findingType,port,results,targets,
                 displayName,appTag,ipAddress,applicationName,environment,ownedBy,applicationId,remediationDate,slaDueAt,
-                headcountEmail,cm4,cm5,cm6,planApplicationOwner1,planApplicationOwner2,
+                ownerEmail,cm4,cm5,cm6,planApplicationOwner1,planApplicationOwner2,
                 asset,publicFacingApplication);
     }
 }
+

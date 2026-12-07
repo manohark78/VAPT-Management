@@ -12,17 +12,17 @@ class CmdbVersionSnapshotTest {
 
     @Test
     void internalVaRequiresEachOfItsThreeInventoriesIndependently() {
-        assertEquals(List.of("JAS"), snapshot("JAS").missingFor("INTERNAL_VA_BRINQA"));
-        assertEquals(List.of("NETWORK"), snapshot("NETWORK").missingFor("INTERNAL_VA_BRINQA"));
-        assertEquals(List.of("GCP"), snapshot("GCP").missingFor("INTERNAL_VA_BRINQA"));
+        assertEquals(List.of("SERVER"), snapshot("SERVER").missingFor("internal_va"));
+        assertEquals(List.of("NETWORK"), snapshot("NETWORK").missingFor("internal_va"));
+        assertEquals(List.of("GCP"), snapshot("GCP").missingFor("internal_va"));
     }
 
     @Test
-    void gcpVaAndWizRequireGcpInventoryWithoutJasFallback() {
+    void gcpVaAndWizRequireGcpInventoryWithoutServerFallback() {
         CmdbVersionSnapshot missingGcp = snapshot("GCP");
-        assertTrue(missingGcp.missingFor("GDP_VA_REPORT").contains("GCP"));
-        assertTrue(missingGcp.missingFor("WIZ").contains("GCP"));
-        assertTrue(missingGcp.missingFor("PT_VERIZON_GCP").contains("GCP"));
+        assertTrue(missingGcp.missingFor("gcp_va").contains("GCP"));
+        assertTrue(missingGcp.missingFor("wiz_va").contains("GCP"));
+        assertTrue(missingGcp.missingFor("verizon_gcp_pt").contains("GCP"));
     }
 
     private CmdbVersionSnapshot snapshot(String missing) {

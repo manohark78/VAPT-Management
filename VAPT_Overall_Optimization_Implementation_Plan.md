@@ -124,17 +124,17 @@ AppSec final output has **9 columns** after removing `Finding ID`:
 
 The reference datasets are:
 
-- Server inventory (historically named JAS Inventory)
+- Server inventory (historically named SERVER Inventory)
 - Network Inventory
 - GCP Inventory
 - TuHeadCount EE & CWR
 - Application Inventory
 
-Rename the human-facing **JAS** label to **Server** everywhere it is presented: UI labels, user-facing messages, report labels, documentation and relevant API presentation. Preserve compatibility with already-applied Flyway migrations, persisted dataset keys and existing records. If internal identifiers need to change, use a forward migration and a compatibility/backfill strategy; do not rewrite applied migrations or break existing database contents.
+Rename the human-facing **SERVER** label to **Server** everywhere it is presented: UI labels, user-facing messages, report labels, documentation and relevant API presentation. Preserve compatibility with already-applied Flyway migrations, persisted dataset keys and existing records. If internal identifiers need to change, use a forward migration and a compatibility/backfill strategy; do not rewrite applied migrations or break existing database contents.
 
 Inventory fields include `Name`, `Hostname`, `IP Address`, `Environment`, `Tu_AppName`, `OwnedBy`, `Public Facing Application` and `Application ID`.
 
-Headcount fields include `Preferred Name`, `Associated's Email`, `CM4`, `CM5`, `CM6`.
+Owner Email Mapping fields include `Preferred Name`, `Associated's Email`, `CM4`, `CM5`, `CM6`.
 
 Application Inventory fields include `ApplicationId`, `Plan Application Owner 1` and `Plan Application Owner 2`.
 
@@ -168,7 +168,7 @@ The parser must identify the real table header rather than assuming the first ro
 - For Internal VA, independently look up each target in Server, Network and GCP inventories. Do not use a priority/fallback chain. A conflict between inventories must not be silently resolved by ordering.
 - Internal VA `Asset` values are `Server`, `Network`, `GCP/Cloud` or `Unidentified`.
 - Verizon Network PT must use Network Inventory only.
-- Verizon GCP PT, WIZ VA and GCP VA must use GCP Inventory only. No Server/JAS fallback is allowed.
+- Verizon GCP PT, WIZ VA and GCP VA must use GCP Inventory only. No Server/SERVER fallback is allowed.
 - If a required inventory version is missing, preserve the existing `CMDB_VERSION_MISSING` failure behaviour.
 - For applicable vulnerability reports, map `OwnedBy` to HeadCount `Preferred Name`, then retrieve email and CM4/CM5/CM6.
 - Map `Application ID` to Application Inventory `ApplicationId`, then retrieve Plan Application Owner 1 and Plan Application Owner 2.
@@ -247,10 +247,10 @@ Implement the following as one integrated solution. The agent may sequence its i
 2. Build or load lookup indexes once per required CMDB version, not once per report row.
 3. Normalize keys once and preserve source values.
 4. Within each report batch, collect distinct targets and resolve them in bulk. Reuse results for duplicate targets in that batch and, when safe, across batches for the same immutable CMDB version.
-5. Avoid one database query per finding for host, headcount or application-owner lookups.
+5. Avoid one database query per finding for host, ownerEmailMapping or application-owner lookups.
 6. Keep independent inventory lookups and ambiguity detection for Internal VA.
 7. Keep strict Network-only and GCP-only inventory selection for the other report types.
-8. Map owner/headcount and application-owner attributes independently.
+8. Map owner/ownerEmailMapping and application-owner attributes independently.
 9. For large inventories, do not blindly load every lookup column into heap. Measure the index footprint. If needed, use a bounded cache or database staging-table/join strategy that fits the existing persistence architecture.
 10. Any cache must be keyed by immutable CMDB version and lookup type, have a bounded lifecycle, and be invalidated when the corresponding version changes. Do not serve stale results after a CMDB import.
 11. Preserve `CMDB_VERSION_MISSING` and all `Unidentified`/`NA` semantics.
@@ -452,7 +452,7 @@ The test dataset generator must support at least:
 - 200,000 rows
 - Optional 500,000+ stress run
 
-Generate matching and non-matching hostnames, FQDNs, short hostnames, ambiguous names, duplicated targets, missing values, different risk ratings, different finding identities, headcount matches, application-owner matches and unresolved mappings. Include both successful and error cases.
+Generate matching and non-matching hostnames, FQDNs, short hostnames, ambiguous names, duplicated targets, missing values, different risk ratings, different finding identities, ownerEmailMapping matches, application-owner matches and unresolved mappings. Include both successful and error cases.
 
 Use a fixed seed so the same test input produces the same expected counts and mapping results. Clean up generated test files and temporary database state after the run, unless the user explicitly configures retention for diagnostics.
 
@@ -523,7 +523,7 @@ The final automated test suite must cover the following. Reuse existing tests an
 - Network PT uses Network only.
 - GCP VA, WIZ and Verizon GCP PT use GCP only.
 - Missing required inventory produces `CMDB_VERSION_MISSING`.
-- Headcount and application-owner mapping remain independent.
+- Owner Email Mapping and application-owner mapping remain independent.
 - Missing source columns produce `NA` as specified.
 - Existing source column with unresolved row-level value produces `Unidentified` as specified.
 - AppTags rule order and edge cases.

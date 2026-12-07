@@ -142,3 +142,4 @@ public class AppUser {
         this.updatedAt = updatedAt;
     }
 }
+

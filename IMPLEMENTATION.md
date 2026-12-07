@@ -7,8 +7,8 @@
 
 **Work**
 - Treat the six report sections and their independence as confirmed scope.
-- Implement six independent report sections: GDP VA Report, Internal VA Brinqa, Wiz, VERIZON 26 Network PT, PT Verizon GCP and AppSec Findings PT.
-- Keep Internal VA Brinqa and GDP VA Report as distinct sources with separate import histories, finding namespaces and report dashboards.
+- Implement six independent report sections: GCP VA Report, Internal VA Brinqa, Wiz, VERIZON 26 Network PT, PT Verizon GCP and AppSec Findings PT.
+- Keep Internal VA Brinqa and GCP VA Report as distinct sources with separate import histories, finding namespaces and report dashboards.
 - Confirm AppSec Finding ID versus Record Id.
 - Preserve Comments for the five general VA/PT sources; keep AppSec excluded until its mapping is defined. Confirm any remaining comment-to-finding association detail and Remediation Date meaning.
 - Confirm completeness semantics for weekly exports and the RCA fields.
@@ -69,7 +69,7 @@
 - Create import-batch lifecycle and status API.
 
 **Tests / exit criteria**
-- All six sections are independently addressable; GDP VA Report and Internal VA Brinqa never share import or finding namespaces.
+- All six sections are independently addressable; GCP VA Report and Internal VA Brinqa never share import or finding namespaces.
 - A user cannot accidentally mix one section's filters, import history or findings with another.
 - Source file checksum and upload metadata are retained.
 
@@ -80,7 +80,7 @@
 - Add the three CMDB data adapters.
 - Add preview/confirmation for ambiguous header/sheet/column detection.
 - Add CMDB version history and active-version activation.
-- Profile JAS columns to identify the FQDN-valued column; persist the admin-confirmed source header.
+- Profile SERVER columns to identify the FQDN-valued column; persist the admin-confirmed source header.
 - Implement exact match and controlled normalisation functions with test fixtures.
 
 **Tests / exit criteria**
@@ -125,9 +125,9 @@
 ## Phase 7 — Enrichment and user mapping
 
 **Work**
-- Join report Targets to JAS using exact IP/FQDN and controlled Host fallback.
-- Map JAS OwnedBy to HeadCount Preferred Name.
-- Map JAS Application ID to ApplicationInventory ApplicationId.
+- Join report Targets to SERVER using exact IP/FQDN and controlled Host fallback.
+- Map SERVER OwnedBy to HeadCount Preferred Name.
+- Map SERVER Application ID to ApplicationInventory ApplicationId.
 - Create finding mapping provenance and ambiguity resolution UI.
 - Link users to asset/application scopes.
 
@@ -139,7 +139,7 @@
 ## Phase 8 — Comments, remediation and audit
 
 **Work**
-- Implement Comments for GDP VA Report, Internal VA Brinqa, Wiz, VERIZON 26 Network PT and PT Verizon GCP. Exclude AppSec Findings PT until its mapping workflow is defined.
+- Implement Comments for GCP VA Report, Internal VA Brinqa, Wiz, VERIZON 26 Network PT and PT Verizon GCP. Exclude AppSec Findings PT until its mapping workflow is defined.
 - Build IP → application → AppTag navigation.
 - Display Application Name above the table.
 - Show AppTags, Critical, High, Medium, Low, Comments and Remediation columns.

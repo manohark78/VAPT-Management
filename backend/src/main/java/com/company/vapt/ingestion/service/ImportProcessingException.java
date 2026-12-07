@@ -20,3 +20,4 @@ public class ImportProcessingException extends RuntimeException {
     public String getStage() { return stage; }
     public String getDiagnosticCode() { return diagnosticCode; }
 }
+

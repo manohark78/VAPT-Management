@@ -265,18 +265,18 @@ Send a minimal telemetry event to the backend only for approved diagnostics, car
 
 This is a logical starting model, not a final SQL migration. Exact columns and constraints are refined after schema review.
 
-Use stable code keys for these definitions: `GDP_VA_REPORT`, `INTERNAL_VA_BRINQA`, `WIZ`, `VERIZON_26_NETWORK_PT`, `PT_VERIZON_GCP` and `APPSEC_FINDINGS_PT`. Each key has its own upload/import namespace and report-specific dashboard/data filters. The first five general sections support Comments/remediation; `APPSEC_FINDINGS_PT` does not expose Comments until its mapping workflow is approved.
+Use stable code keys for these definitions: `GCP_VA_REPORT`, `INTERNAL_VA_BRINQA`, `WIZ`, `VERIZON_26_NETWORK_PT`, `PT_VERIZON_GCP` and `APPSEC_FINDINGS_PT`. Each key has its own upload/import namespace and report-specific dashboard/data filters. The first five general sections support Comments/remediation; `APPSEC_FINDINGS_PT` does not expose Comments until its mapping workflow is approved.
 
 | Entity | Purpose |
 |---|---|
-| `report_section` | Six controlled report-section definitions: GDP VA Report, Internal VA Brinqa, Wiz, VERIZON 26 Network PT, PT Verizon GCP and AppSec Findings PT |
+| `report_section` | Six controlled report-section definitions: GCP VA Report, Internal VA Brinqa, Wiz, VERIZON 26 Network PT, PT Verizon GCP and AppSec Findings PT |
 | `app_user` | Login identity, normalized email, role/status, BCrypt password hash and lockout metadata |
 | `role` / `user_role` | ADMIN and USER role assignments |
 | `asset` | Stable internal asset identity, hostname/IP attributes |
 | `user_scope` | User-to-asset/application scope mappings |
 | `cmdb_dataset` | The three CMDB dataset types |
 | `cmdb_version` | Version metadata, checksum, upload/activation state |
-| `cmdb_record_*` | Normalised records for HeadCount, JAS and ApplicationInventory |
+| `cmdb_record_*` | Normalised records for HeadCount, SERVER and ApplicationInventory |
 | `source_file` | Immutable file metadata and controlled file-store reference |
 | `import_batch` | Import status, report section, counts, durations, CMDB versions used |
 | `finding` | Stable internal finding identity and current lifecycle state |
@@ -293,7 +293,7 @@ AppSec-specific fields may use a dedicated extension table or report-specific fi
 
 ### 6.3 Finding identity
 
-For the five general report sections (GDP VA Report, Internal VA Brinqa, Wiz, VERIZON 26 Network PT and PT Verizon GCP), expected source identity is `(report_section_id, source_uid)` after verifying UID uniqueness and stability. GDP VA Report and Internal VA Brinqa are distinct sections and must not share an import namespace. For AppSec Findings PT, use the confirmed source Finding ID. The internal `finding_id` is always the primary key for relationships.
+For the five general report sections (GCP VA Report, Internal VA Brinqa, Wiz, VERIZON 26 Network PT and PT Verizon GCP), expected source identity is `(report_section_id, source_uid)` after verifying UID uniqueness and stability. GCP VA Report and Internal VA Brinqa are distinct sections and must not share an import namespace. For AppSec Findings PT, use the confirmed source Finding ID. The internal `finding_id` is always the primary key for relationships.
 
 If a UID is blank, duplicated within the same source import, or unstable across imports, mark the row for identity resolution; do not silently merge records using IP/AppTag alone.
 
@@ -346,7 +346,7 @@ flowchart TD
 - Inspect workbook sheet names, visible/hidden state, dimensions and candidate header rows.
 - Normalise header labels for matching (case, whitespace, punctuation) while retaining original headers.
 - Score candidate sheets/rows against required/known column aliases and value patterns.
-- FQDN column detection in JAS should use header hints plus value profiling. Because the actual header is unknown, the importer must present a preview and let an admin confirm the FQDN column when confidence is not high.
+- FQDN column detection in SERVER should use header hints plus value profiling. Because the actual header is unknown, the importer must present a preview and let an admin confirm the FQDN column when confidence is not high.
 - Persist the selected sheet, header row and column mapping with the CMDB version/import metadata.
 - Do not hardcode worksheet names.
 
@@ -357,11 +357,11 @@ Each CMDB dataset has an active version pointer. New uploads are staged and vali
 ### 7.5 Matching rules
 
 1. Classify report `Targets` as IP or hostname/FQDN.
-2. IP → exact JAS `IP Address` match.
+2. IP → exact SERVER `IP Address` match.
 3. FQDN → exact match against the confirmed FQDN-values column.
-4. Fallback FQDN normalisation → compare normalised short host with JAS `Host`.
-5. JAS `OwnedBy` → HeadCount `Preferred Name`.
-6. JAS `Application ID` → ApplicationInventory `ApplicationId`.
+4. Fallback FQDN normalisation → compare normalised short host with SERVER `Host`.
+5. SERVER `OwnedBy` → HeadCount `Preferred Name`.
+6. SERVER `Application ID` → ApplicationInventory `ApplicationId`.
 7. Retrieve IP, Tu_AppName, Environment, owner, public-facing flag, HeadCount metadata and application owners.
 8. Mark `MATCHED`, `UNMATCHED` or `AMBIGUOUS`; never silently pick one of multiple matches.
 

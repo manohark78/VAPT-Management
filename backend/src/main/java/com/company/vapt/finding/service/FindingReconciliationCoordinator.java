@@ -51,9 +51,9 @@ public class FindingReconciliationCoordinator {
         if (runs.existsByImportBatchId(batchId)) {
             throw new ValidationException("This report import already has a reconciliation run");
         }
-        var section = sections.findByIdWithPessimisticLock(sectionId)
-                .orElseThrow(() -> new ResourceNotFoundException("ReportSection", sectionId));
-        if (runs.existsByReportSectionIdAndStatus(sectionId, "RUNNING"))
+        var section = sections.findById(sectionId).orElseThrow(() -> new ResourceNotFoundException("ReportSection", sectionId));
+        batches.lockReportBatches(sectionId);
+        if (runs.existsByReportTypeAndStatus(sectionId, "RUNNING"))
             throw new ValidationException("Another reconciliation is already running for this report section");
         String actorId = users.findByEmail(actor).map(user -> user.getId().toString()).orElse(actor);
         String correlationId = MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY);
@@ -67,3 +67,4 @@ public class FindingReconciliationCoordinator {
         return run;
     }
 }
+

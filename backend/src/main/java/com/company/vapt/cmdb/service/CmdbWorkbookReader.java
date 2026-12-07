@@ -14,6 +14,7 @@ import org.apache.poi.xssf.model.*;
 import org.apache.poi.xssf.usermodel.XSSFComment;
 import org.apache.poi.poifs.filesystem.POIFSFileSystem;
 import org.xml.sax.*;
+import com.company.vapt.workbook.WorkbookReader;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -23,9 +24,10 @@ import java.util.function.Consumer;
 /** Streams CSV/XLS/XLSX rows. Excel worksheet rows are decoded with POI event models. */
 final class CmdbWorkbookReader {
     private static final int MAX_COLUMNS=512;
-    void read(Path file,String extension,Consumer<RowData> consumer){
-        if(extension.equals(".csv")){readCsv(file,consumer);return;}
-        if(extension.equals(".xlsx")){readXlsx(file,consumer);return;}
+    void read(Path file,String ignoredExtension,Consumer<RowData> consumer){
+        String detected = WorkbookReader.detectFormat(file);
+        if(detected.equals(".csv")){readCsv(file,consumer);return;}
+        if(detected.equals(".xlsx")){readXlsx(file,consumer);return;}
         readXls(file,consumer);
     }
     private void readCsv(Path path,Consumer<RowData> out){
@@ -74,3 +76,4 @@ final class CmdbWorkbookReader {
         void finish(){if(rowNum>=0){out.accept(new RowData(sheet,sheetName,rowNum,List.copyOf(row)));rowNum=-1;row=new ArrayList<>();}}
     }
 }
+

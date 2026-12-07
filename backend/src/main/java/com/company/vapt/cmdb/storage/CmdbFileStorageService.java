@@ -55,3 +55,4 @@ public class CmdbFileStorageService {
     }
     public record StoredCmdbFile(String filename,String storagePath,long sizeBytes,String checksum,String extension) { }
 }
+

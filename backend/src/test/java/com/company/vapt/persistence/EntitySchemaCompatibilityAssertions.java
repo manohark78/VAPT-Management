@@ -38,6 +38,9 @@ public final class EntitySchemaCompatibilityAssertions {
             Map<String, String> tables = tableNames(metadata, connection);
             for (var entity : entityManagerFactory.getMetamodel().getEntities()) {
                 Class<?> javaType = entity.getJavaType();
+                if (javaType.isAnnotationPresent(org.hibernate.annotations.Subselect.class)) {
+                    continue;
+                }
                 Table tableMapping = javaType.getAnnotation(Table.class);
                 String table = tableMapping == null || tableMapping.name().isBlank()
                         ? snake(javaType.getSimpleName()) : tableMapping.name();
@@ -76,28 +79,14 @@ public final class EntitySchemaCompatibilityAssertions {
                 }
             }
 
-            assertDefault(metadata, connection, tables, "import_batch", "complete_snapshot", "false");
-            assertDefault(metadata, connection, tables, "finding", "lifecycle_version", "0");
-            assertDefault(metadata, connection, tables, "finding_reconciliation_run", "baseline_findings", "0");
-
-            // V17's six tables share FindingObservation's JPA shape while the entity remains mapped to legacy.
-            Class<?> observation = entityManagerFactory.getMetamodel().entity(
-                    com.company.vapt.finding.entity.FindingObservation.class).getJavaType();
-            for (String table : new String[] {"internal_va_observation", "gcp_va_observation", "wiz_va_observation",
-                    "appsec_findings_observation", "verizon_network_pt_observation", "verizon_gcp_pt_observation"}) {
-                String actualTable = tables.get(table);
-                Assertions.assertNotNull(actualTable, "Missing section observation table " + table);
-                Map<String, ColumnInfo> actualColumns = columns(metadata, connection, actualTable);
-                for (Field field : mappedFields(observation)) {
-                    if (field.isAnnotationPresent(Transient.class)) continue;
-                    Column column = field.getAnnotation(Column.class);
-                    JoinColumn join = field.getAnnotation(JoinColumn.class);
-                    if (column == null && join == null && !field.isAnnotationPresent(Id.class)) continue;
-                    String name = column != null && !column.name().isBlank() ? column.name()
-                            : join != null && !join.name().isBlank() ? join.name() : snake(field.getName());
-                    Assertions.assertTrue(actualColumns.containsKey(name.toLowerCase(Locale.ROOT)),
-                            "Section observation shape missing " + table + "." + name);
+            for (String report : new String[] {"internal_va", "gcp_va", "wiz_va",
+                    "verizon_network_pt", "verizon_gcp_pt", "appsec_findings_pt"}) {
+                assertDefault(metadata, connection, tables, "import_" + report + "_batch", "complete_snapshot", "false");
+                assertDefault(metadata, connection, tables, report + "_finding", "reopen_count", "0");
+                for (String suffix : new String[] {"_finding", "_reconciliation", "_batch_presence", "_finding_change"}) {
+                    Assertions.assertNotNull(tables.get(report + suffix), "Missing per-report table " + report + suffix);
                 }
+                Assertions.assertNotNull(tables.get("import_" + report + "_batch"), "Missing import batch table import_" + report + "_batch");
             }
         }
     }

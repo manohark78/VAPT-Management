@@ -1,536 +1,453 @@
 package com.company.vapt.finding.repository;
 
-import com.company.vapt.finding.entity.FindingComment;
-import com.company.vapt.finding.entity.Finding;
-import com.company.vapt.finding.entity.FindingObservation;
-import com.company.vapt.report.domain.ReportSectionId;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.Query;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.company.vapt.finding.dto.response.FindingRowDto;
+import com.company.vapt.report.domain.ReportType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.sql.Clob;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.*;
 
 /**
- * Routes all observation reads and writes to the section's dedicated physical observation table.
- * Table names are strictly resolved from {@link ObservationTableRegistry} (never user input).
+ * Report-isolated JDBC queries for workspace data, dashboards, comments hierarchy, and point-in-time history.
+ * Table names are strictly derived from canonical {@link ReportType} enums.
  */
 @Repository
 public class SectionObservationRepository {
 
     private static final Map<String, String> AGGREGATABLE_COLUMNS = Map.of(
-            "riskRating", "o.risk_rating",
-            "complianceStatus", "o.compliance_status",
-            "applicationName", "o.application_name",
-            "appTag", "o.app_tag",
-            "environment", "o.environment",
-            "riskScore", "o.risk_score",
-            "severity", "o.severity",
-            "asset", "o.asset",
-            "publicFacingApplication", "o.public_facing_application"
+            "riskRating", "f.risk_rating",
+            "complianceStatus", "f.compliance_status",
+            "applicationName", "f.application_name",
+            "appTag", "f.app_tag",
+            "environment", "f.environment",
+            "riskScore", "f.risk_score",
+            "severity", "f.severity",
+            "asset", "f.asset",
+            "publicFacingApplication", "f.public_facing_application"
     );
 
-    private final EntityManager em;
-    private final ObservationTableRegistry registry;
-    private final JdbcTemplate jdbc;
+    private static final Map<String, String> SORT_COLUMNS = Map.of(
+            "riskRating", "f.risk_rating",
+            "severity", "f.severity",
+            "appTag", "f.app_tag",
+            "applicationName", "f.application_name",
+            "ipAddress", "f.ip_address",
+            "environment", "f.environment",
+            "sourceRecord.sourceRowNumber", "f.created_at",
+            "observedAt", "f.updated_at"
+    );
 
-    public SectionObservationRepository(EntityManager em, ObservationTableRegistry registry, JdbcTemplate jdbc) {
-        this.em = em;
-        this.registry = registry;
+    private final NamedParameterJdbcTemplate jdbc;
+    private final ObjectMapper json = JsonMapper.builder().build();
+
+    public SectionObservationRepository(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 
-    public void saveAll(String sectionId, Collection<FindingObservation> observations) {
-        if (observations == null || observations.isEmpty()) return;
-        ReportSectionId section = ReportSectionId.valueOf(sectionId);
-        for (String table : registry.writeTablesFor(section)) insertBatch(table, observations);
-    }
-
-    /** Safe routing metadata for bounded persistence diagnostics. */
-    public List<String> writeTargets(String sectionId) {
-        return registry.writeTablesFor(ReportSectionId.valueOf(sectionId));
-    }
-
-    private void insertBatch(String table, Collection<FindingObservation> observations) {
-        String sql = "INSERT INTO " + table + " ("
-                + "id, finding_id, import_batch_id, report_section_id, report_import_record_id, "
-                + "classification, previous_state_classification, identity_issue, observed_at, "
-                + "source_values, risk_rating, risk_score, compliance_status, severity, finding_type, port, "
-                + "results, targets, display_name, app_tag, ip_address, application_name, environment, "
-                + "owned_by, application_id, remediation_date, sla_due_at, headcount_email, cm4, cm5, cm6, "
-                + "plan_application_owner_1, plan_application_owner_2, asset, public_facing_application, enrichment_run_id"
-                + ") VALUES ("
-                + String.join(",", Collections.nCopies(36, "?"))
-                + ")";
-        jdbc.batchUpdate(sql, observations, 250, (statement, o) -> {
-            Object[] values = {o.getId(), o.getFinding() == null ? null : o.getFinding().getId(),
-                    o.getImportBatch().getId(), o.getReportSection().getId(),
-                    o.getSourceRecord() == null ? null : o.getSourceRecord().getId(), o.getClassification(),
-                    o.getPreviousStateClassification(), o.getIdentityIssue(), Timestamp.from(o.getObservedAt()),
-                    o.getSourceValues(), o.getRiskRating(), o.getRiskScore(), o.getComplianceStatus(), o.getSeverity(),
-                    o.getFindingType(), o.getPort(), o.getResults(), o.getTargets(), o.getDisplayName(), o.getAppTag(),
-                    o.getIpAddress(), o.getApplicationName(), o.getEnvironment(), o.getOwnedBy(), o.getApplicationId(),
-                    o.getRemediationDate(), o.getSlaDueAt() == null ? null : Timestamp.from(o.getSlaDueAt()),
-                    o.getHeadcountEmail(), o.getCm4(), o.getCm5(), o.getCm6(), o.getPlanApplicationOwner1(),
-                    o.getPlanApplicationOwner2(), o.getAsset(), o.getPublicFacingApplication(), o.getEnrichmentRunId()};
-            for (int i = 0; i < values.length; i++) statement.setObject(i + 1, values[i]);
-        });
-    }
-
-    @SuppressWarnings("unchecked")
-    public List<Finding> findOpenMissingFromBatch(String sectionId, UUID batchId, UUID afterFindingId, int limit) {
-        String table = registry.tableFor(sectionId);
-        String cursor = afterFindingId == null ? "" : "and f.id>:afterFindingId ";
-        Query query = em.createNativeQuery("select f.* from finding f where f.report_section_id=:sectionId "
-                + "and f.lifecycle_state='OPEN' "
-                + "and not exists (select r.id from report_import_record r where r.import_batch_id=:batchId and r.source_identity=f.source_uid) "
-                + "and not exists (select o.id from " + table + " o where o.import_batch_id=:batchId and o.finding_id=f.id) "
-                + "and not exists (select other.id from finding other where other.report_section_id=f.report_section_id "
-                + "and other.source_uid=f.source_uid and other.id<>f.id) " + cursor + "order by f.id asc", Finding.class)
-                .setParameter("sectionId", sectionId).setParameter("batchId", batchId).setMaxResults(Math.max(1, Math.min(1000, limit)));
-        if (afterFindingId != null) query.setParameter("afterFindingId", afterFindingId);
-        return query.getResultList();
-    }
-
-    @SuppressWarnings("unchecked")
-    public List<FindingObservation> findByImportBatchIdOrderBySourceRow(String sectionId, UUID batchId) {
-        String table = registry.tableFor(sectionId);
-        return em.createNativeQuery(
-                        "select o.* from " + table + " o "
-                                + "left join report_import_record rr on rr.id = o.report_import_record_id "
-                                + "where o.import_batch_id = :batchId "
-                                + "order by rr.source_row_number asc, o.id asc",
-                        FindingObservation.class)
-                .setParameter("batchId", batchId)
-                .getResultList();
-    }
-
-    @SuppressWarnings("unchecked")
-    public List<FindingObservation> findByFindingIdOrderByObservedAtDesc(String sectionId, UUID findingId) {
-        String table = registry.tableFor(sectionId);
-        return em.createNativeQuery(
-                        "select o.* from " + table + " o where o.finding_id = :findingId order by o.observed_at desc, o.id desc",
-                        FindingObservation.class)
-                .setParameter("findingId", findingId)
-                .getResultList();
-    }
-
-    @SuppressWarnings("unchecked")
-    public Optional<FindingObservation> findFirstByFindingIdOrderByObservedAtDesc(String sectionId, UUID findingId) {
-        String table = registry.tableFor(sectionId);
-        List<FindingObservation> rows = em.createNativeQuery(
-                        "select o.* from " + table + " o where o.finding_id = :findingId order by o.observed_at desc, o.id desc limit 1",
-                        FindingObservation.class)
-                .setParameter("findingId", findingId)
-                .getResultList();
-        return rows.stream().findFirst();
-    }
-
-    @SuppressWarnings("unchecked")
-    public Optional<FindingObservation> findFirstByFindingIdAndClassificationOrderByObservedAtDesc(
-            String sectionId, UUID findingId, String classification) {
-        String table = registry.tableFor(sectionId);
-        List<FindingObservation> rows = em.createNativeQuery(
-                        "select o.* from " + table + " o where o.finding_id = :findingId and o.classification = :classification order by o.observed_at desc, o.id desc limit 1",
-                        FindingObservation.class)
-                .setParameter("findingId", findingId)
-                .setParameter("classification", classification)
-                .getResultList();
-        return rows.stream().findFirst();
-    }
-
-    @SuppressWarnings("unchecked")
-    public List<FindingObservation> findLatestForFindings(String sectionId, Collection<UUID> findingIds) {
-        if (findingIds == null || findingIds.isEmpty()) return List.of();
-        String table = registry.tableFor(sectionId);
-        return em.createNativeQuery(
-                        "select o.* from " + table + " o where o.finding_id in (:findingIds) "
-                                + "and not exists (select 1 from " + table + " later "
-                                + "where later.finding_id = o.finding_id and (later.observed_at > o.observed_at "
-                                + "or (later.observed_at = o.observed_at and later.id > o.id)))",
-                        FindingObservation.class)
-                .setParameter("findingIds", findingIds)
-                .getResultList();
-    }
-
-    public long countByImportBatchId(String sectionId, UUID batchId) {
-        String table = registry.tableFor(sectionId);
-        Object count = em.createNativeQuery("select count(*) from " + table + " where import_batch_id = :batchId")
-                .setParameter("batchId", batchId)
-                .getSingleResult();
-        return ((Number) count).longValue();
-    }
-
-    @SuppressWarnings("unchecked")
-    public Page<FindingObservation> findCurrentPage(String sectionId, boolean admin, Long userId,
+    public Page<FindingRowDto> findCurrentPage(String sectionId, boolean admin, Long userId,
             String ip, String application, String appTag, String riskRating, String compliance,
             String environment, String query, String severity, String sortBy, String direction, Pageable pageable) {
-        String table = registry.tableFor(sectionId);
-        String where = "where o.report_section_id=:sectionId and b.is_active=true "
-                + "and (:ip is null or lower(o.ip_address)=lower(cast(:ip as varchar))) "
-                + "and (:application is null or lower(o.application_name)=lower(cast(:application as varchar))) "
-                + "and (:appTag is null or lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else o.app_tag end)=lower(cast(:appTag as varchar))) "
-                + "and (:riskRating is null or lower(o.risk_rating)=lower(cast(:riskRating as varchar))) "
-                + "and (:severity is null or lower(o.severity)=lower(cast(:severity as varchar))) "
-                + "and (:compliance is null or lower(o.compliance_status)=lower(cast(:compliance as varchar))) "
-                + "and (:environment is null or lower(o.environment)=lower(cast(:environment as varchar))) "
-                + "and (:query is null or lower(coalesce(o.display_name,'')) like concat('%',lower(cast(:query as varchar)),'%') "
-                + "     or lower(coalesce(o.source_values,'')) like concat('%',lower(cast(:query as varchar)),'%')) "
-                + "and (:admin=true or (o.finding_id is not null and exists "
-                + "     (select 1 from user_scope s where s.user_id=:userId "
-                + "      and ((s.ip_address is not null and lower(s.ip_address)=lower(o.ip_address)) "
-                + "        or (s.application_name is not null and lower(s.application_name)=lower(o.application_name)))))) ";
+        ReportType type = ReportType.valueOf(sectionId);
+        String findingTable = type.name() + "_finding";
+        String presenceTable = type.name() + "_batch_presence";
+        String identityExpr = type == ReportType.appsec_findings_pt ? "f.record_id" : "f.uid";
+        String tagExpr = type == ReportType.appsec_findings_pt ? "f.record_id" : "f.app_tag";
 
-        String orderBy = "order by "
-                + "case when :sortBy='riskRating' and :direction='asc' then o.risk_rating end asc, "
-                + "case when :sortBy='riskRating' and :direction='desc' then o.risk_rating end desc, "
-                + "case when :sortBy='severity' and :direction='asc' then o.severity end asc, "
-                + "case when :sortBy='severity' and :direction='desc' then o.severity end desc, "
-                + "case when :sortBy='appTag' and :direction='asc' then o.app_tag end asc, "
-                + "case when :sortBy='appTag' and :direction='desc' then o.app_tag end desc, "
-                + "case when :sortBy='applicationName' and :direction='asc' then o.application_name end asc, "
-                + "case when :sortBy='applicationName' and :direction='desc' then o.application_name end desc, "
-                + "case when :sortBy='ipAddress' and :direction='asc' then o.ip_address end asc, "
-                + "case when :sortBy='ipAddress' and :direction='desc' then o.ip_address end desc, "
-                + "case when :sortBy='environment' and :direction='asc' then o.environment end asc, "
-                + "case when :sortBy='environment' and :direction='desc' then o.environment end desc, "
-                + "case when :sortBy='sourceRecord.sourceRowNumber' and :direction='asc' then rr.source_row_number end asc, "
-                + "case when :sortBy='sourceRecord.sourceRowNumber' and :direction='desc' then rr.source_row_number end desc, "
-                + "case when :sortBy='observedAt' and :direction='asc' then o.observed_at end asc, "
-                + "case when :sortBy='observedAt' and :direction='desc' then o.observed_at end desc, "
-                + "o.id asc";
+        String where = "where (:ip is null or lower(f.ip_address)=lower(cast(:ip as varchar))) "
+                + "and (:application is null or lower(f.application_name)=lower(cast(:application as varchar))) "
+                + "and (:appTag is null or lower(" + tagExpr + ")=lower(cast(:appTag as varchar))) "
+                + "and (:riskRating is null or lower(f.risk_rating)=lower(cast(:riskRating as varchar))) "
+                + "and (:severity is null or lower(f.severity)=lower(cast(:severity as varchar))) "
+                + "and (:compliance is null or lower(f.compliance_status)=lower(cast(:compliance as varchar))) "
+                + "and (:environment is null or lower(f.environment)=lower(cast(:environment as varchar))) "
+                + "and (:query is null or lower(coalesce(f.display_name,'')) like concat('%',lower(cast(:query as varchar)),'%') "
+                + "     or lower(coalesce(f.source_values,'')) like concat('%',lower(cast(:query as varchar)),'%') "
+                + "     or lower(coalesce(" + identityExpr + ",'')) like concat('%',lower(cast(:query as varchar)),'%')) "
+                + "and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId "
+                + "     and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) "
+                + "       or (s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) ";
 
-        String dataSql = "select o.* from " + table + " o join import_batch b on b.id=o.import_batch_id "
-                + "left join finding f on f.id=o.finding_id "
-                + "left join report_import_record rr on rr.id=o.report_import_record_id " + where + orderBy;
-        String countSql = "select count(*) from " + table + " o join import_batch b on b.id=o.import_batch_id "
-                + "left join finding f on f.id=o.finding_id " + where;
+        String sortCol = SORT_COLUMNS.getOrDefault(sortBy, "f.updated_at");
+        String dir = "asc".equalsIgnoreCase(direction) ? "asc" : "desc";
+        String orderBy = "order by " + sortCol + " " + dir + ", f.id asc";
 
-        Query dataQuery = em.createNativeQuery(dataSql, FindingObservation.class)
-                .setParameter("sortBy", sortBy)
-                .setParameter("direction", direction);
-        Query countQuery = em.createNativeQuery(countSql);
-        bindFilterParams(dataQuery, sectionId, admin, userId, ip, application, appTag, riskRating, severity, compliance, environment, query);
-        bindFilterParams(countQuery, sectionId, admin, userId, ip, application, appTag, riskRating, severity, compliance, environment, query);
+        String dataSql = "select f.*, " + identityExpr + " as resolved_identity, p.classification as batch_classification "
+                + "from " + findingTable + " f "
+                + "left join " + presenceTable + " p on p.finding_id=f.id and p.batch_id=f.last_seen_batch_id "
+                + where + orderBy + " limit :limit offset :offset";
+        String countSql = "select count(*) from " + findingTable + " f " + where;
 
-        dataQuery.setFirstResult((int) pageable.getOffset()).setMaxResults(pageable.getPageSize());
-        List<FindingObservation> content = dataQuery.getResultList();
-        long total = ((Number) countQuery.getSingleResult()).longValue();
-        return new PageImpl<>(content, pageable, total);
+        MapSqlParameterSource params = filterParams(admin, userId, ip, application, appTag, riskRating, severity, compliance, environment, query)
+                .addValue("limit", pageable.getPageSize())
+                .addValue("offset", pageable.getOffset());
+
+        List<FindingRowDto> content = jdbc.query(dataSql, params, (rs, rowNum) -> mapFindingRow(rs));
+        Long total = jdbc.queryForObject(countSql, params, Long.class);
+        return new PageImpl<>(content, pageable, total == null ? 0 : total);
     }
 
-    @SuppressWarnings("unchecked")
     public List<Object[]> aggregateColumn(String sectionId, String columnKey, boolean admin, Long userId,
             String application, String appTag, String riskRating, String compliance, String environment,
             String asset, String publicFacing) {
         String col = AGGREGATABLE_COLUMNS.get(columnKey);
         if (col == null) throw new IllegalArgumentException("Unsupported aggregate column: " + columnKey);
-        String table = registry.tableFor(sectionId);
-        String extra = "severity".equals(columnKey) ? "" : "o.finding_id is not null and ";
-        String sql = "select " + col + ", count(o.id) from " + table + " o join import_batch b on b.id=o.import_batch_id "
-                + "where " + extra + "o.report_section_id=:sectionId and b.is_active=true "
-                + dashboardFilterPredicate(false)
-                + "group by " + col;
-        Query q = em.createNativeQuery(sql);
-        bindDashboardParams(q, sectionId, admin, userId, application, appTag, riskRating, compliance, environment, asset, publicFacing);
-        return q.getResultList();
+        ReportType type = ReportType.valueOf(sectionId);
+        String sql = "select " + col + ", count(f.id) from " + type.name() + "_finding f "
+                + "where " + dashboardFilterPredicate(false) + " group by " + col;
+        return jdbc.query(sql, dashboardParams(admin, userId, application, appTag, riskRating, compliance, environment, asset, publicFacing),
+                (rs, n) -> new Object[]{rs.getString(1), rs.getLong(2)});
     }
 
-    @SuppressWarnings("unchecked")
     public List<Object[]> aggregateLifecycle(String sectionId, boolean admin, Long userId,
             String application, String appTag, String riskRating, String compliance, String environment,
             String asset, String publicFacing) {
-        String table = registry.tableFor(sectionId);
-        String sql = "select f.lifecycle_state, count(f.id) from finding f where f.report_section_id=:sectionId "
-                + "and exists (select 1 from " + table + " o join import_batch b on b.id=o.import_batch_id "
-                + "where o.finding_id=f.id and b.is_active=true "
-                + dashboardFilterPredicate(true)
-                + ") group by f.lifecycle_state";
-        Query q = em.createNativeQuery(sql);
-        bindDashboardParams(q, sectionId, admin, userId, application, appTag, riskRating, compliance, environment, asset, publicFacing);
-        return q.getResultList();
+        ReportType type = ReportType.valueOf(sectionId);
+        String sql = "select f.lifecycle_state, count(f.id) from " + type.name() + "_finding f "
+                + "where " + dashboardFilterPredicate(false) + " group by f.lifecycle_state";
+        return jdbc.query(sql, dashboardParams(admin, userId, application, appTag, riskRating, compliance, environment, asset, publicFacing),
+                (rs, n) -> new Object[]{rs.getString(1), rs.getLong(2)});
     }
 
-    @SuppressWarnings("unchecked")
     public List<Object[]> aggregateCurrentActions(String sectionId, boolean admin, Long userId,
             String application, String appTag, String riskRating, String compliance, String environment,
             String asset, String publicFacing) {
-        String table = registry.tableFor(sectionId);
-        String sql = "select a.action_type, count(a.id) from finding_remediation_action a "
-                + "join finding f on f.id=a.finding_id "
-                + "where a.action_type<>'REMEDIATION_DATE' and f.report_section_id=:sectionId "
-                + "and not exists (select 1 from finding_remediation_action newer "
-                + "where newer.finding_id=a.finding_id and newer.created_at>a.created_at and newer.action_type<>'REMEDIATION_DATE') "
-                + "and exists (select 1 from " + table + " o join import_batch b on b.id=o.import_batch_id "
-                + "where o.finding_id=f.id and b.is_active=true "
-                + dashboardFilterPredicate(true)
-                + ") group by a.action_type";
-        Query q = em.createNativeQuery(sql);
-        bindDashboardParams(q, sectionId, admin, userId, application, appTag, riskRating, compliance, environment, asset, publicFacing);
-        return q.getResultList();
+        ReportType type = ReportType.valueOf(sectionId);
+        String actionTable = type.name() + "_remediation_action";
+        String sql = "select a.action_type, count(a.id) from " + actionTable + " a "
+                + "join " + type.name() + "_finding f on f.id=a.finding_id "
+                + "where a.action_type<>'REMEDIATION_DATE' "
+                + "and not exists (select 1 from " + actionTable + " newer "
+                + "where newer.finding_id=a.finding_id and newer.action_type<>'REMEDIATION_DATE' "
+                + "and (newer.created_at>a.created_at or (newer.created_at=a.created_at and newer.id>a.id))) "
+                + dashboardFilterPredicate(true) + " group by a.action_type";
+        return jdbc.query(sql, dashboardParams(admin, userId, application, appTag, riskRating, compliance, environment, asset, publicFacing),
+                (rs, n) -> new Object[]{rs.getString(1), rs.getLong(2)});
     }
 
     public long countCurrentWithoutRemediation(String sectionId, boolean admin, Long userId,
             String application, String appTag, String riskRating, String compliance, String environment,
             String asset, String publicFacing) {
-        String table = registry.tableFor(sectionId);
-        String sql = "select count(f.id) from finding f where f.report_section_id=:sectionId and f.lifecycle_state='OPEN' "
-                + "and exists (select 1 from " + table + " o join import_batch b on b.id=o.import_batch_id "
-                + "where o.finding_id=f.id and b.is_active=true "
-                + dashboardFilterPredicate(true)
-                + ") and not exists (select 1 from finding_remediation_action a where a.finding_id=f.id and a.action_type<>'REMEDIATION_DATE')";
-        Query q = em.createNativeQuery(sql);
-        bindDashboardParams(q, sectionId, admin, userId, application, appTag, riskRating, compliance, environment, asset, publicFacing);
-        return ((Number) q.getSingleResult()).longValue();
+        ReportType type = ReportType.valueOf(sectionId);
+        String actionTable = type.name() + "_remediation_action";
+        String sql = "select count(f.id) from " + type.name() + "_finding f "
+                + "where f.lifecycle_state='OPEN' " + dashboardFilterPredicate(true)
+                + "and not exists (select 1 from " + actionTable + " a where a.finding_id=f.id and a.action_type<>'REMEDIATION_DATE')";
+        Long count = jdbc.queryForObject(sql, dashboardParams(admin, userId, application, appTag, riskRating, compliance, environment, asset, publicFacing), Long.class);
+        return count == null ? 0 : count;
     }
 
-    @SuppressWarnings("unchecked")
-    public Page<FindingObservation> findLatestAsOf(String sectionId, Instant asOf, boolean admin, Long userId, Pageable pageable) {
-        String table = registry.tableFor(sectionId);
-        String where = "where o.finding_id is not null and o.report_section_id=:sectionId and o.observed_at<=:asOf "
-                + "and not exists (select 1 from " + table + " later where later.finding_id=o.finding_id "
-                + "and later.observed_at<=:asOf and (later.observed_at>o.observed_at "
-                + "or (later.observed_at=o.observed_at and later.id>o.id))) "
+    public Page<FindingRowDto> findLatestAsOf(String sectionId, Instant asOf, boolean admin, Long userId, Pageable pageable) {
+        ReportType type = ReportType.valueOf(sectionId);
+        String findingTable = type.name() + "_finding";
+        String batchTable = "import_" + type.name() + "_batch";
+        String changeTable = type.name() + "_finding_change";
+        String presenceTable = type.name() + "_batch_presence";
+        String identityExpr = type == ReportType.appsec_findings_pt ? "f.record_id" : "f.uid";
+
+        String where = "where coalesce(b.completed_at, b.created_at) <= :asOf "
                 + "and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId "
-                + "and ((s.ip_address is not null and lower(s.ip_address)=lower(o.ip_address)) "
-                + "or (s.application_name is not null and lower(s.application_name)=lower(o.application_name))))) ";
-        Query data = em.createNativeQuery("select o.* from " + table + " o " + where + "order by o.observed_at desc, o.id asc",
-                        FindingObservation.class)
-                .setParameter("sectionId", sectionId).setParameter("asOf", Timestamp.from(asOf))
-                .setParameter("admin", admin).setParameter("userId", userId)
-                .setFirstResult((int) pageable.getOffset()).setMaxResults(pageable.getPageSize());
-        Query count = em.createNativeQuery("select count(*) from " + table + " o " + where)
-                .setParameter("sectionId", sectionId).setParameter("asOf", Timestamp.from(asOf))
-                .setParameter("admin", admin).setParameter("userId", userId);
-        return new PageImpl<>(data.getResultList(), pageable, ((Number) count.getSingleResult()).longValue());
+                + "and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) "
+                + "or (s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) ";
+
+        String dataSql = "select f.*, " + identityExpr + " as resolved_identity, p.classification as batch_classification "
+                + "from " + findingTable + " f "
+                + "join " + batchTable + " b on b.id=f.first_seen_batch_id "
+                + "left join " + presenceTable + " p on p.finding_id=f.id and p.batch_id=f.last_seen_batch_id "
+                + where + "order by f.updated_at desc, f.id asc limit :limit offset :offset";
+        String countSql = "select count(*) from " + findingTable + " f join " + batchTable + " b on b.id=f.first_seen_batch_id " + where;
+
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("asOf", Timestamp.from(asOf))
+                .addValue("admin", admin)
+                .addValue("userId", userId)
+                .addValue("limit", pageable.getPageSize())
+                .addValue("offset", pageable.getOffset());
+
+        List<FindingRowDto> content = jdbc.query(dataSql, params, (rs, n) -> mapFindingRow(rs));
+        if (!content.isEmpty()) {
+            List<UUID> findingIds = content.stream().map(FindingRowDto::findingId).toList();
+            Map<UUID, Map<String, String>> earlierValues = new HashMap<>();
+            String changeSql = "select c.finding_id, c.field_name, c.old_value from " + changeTable + " c "
+                    + "join " + batchTable + " cb on cb.id=c.batch_id "
+                    + "where c.finding_id in (:ids) and coalesce(cb.completed_at, cb.created_at) > :asOf "
+                    + "order by coalesce(cb.completed_at, cb.created_at) asc, cb.id asc";
+            jdbc.query(changeSql, new MapSqlParameterSource().addValue("ids", findingIds).addValue("asOf", Timestamp.from(asOf)), rs -> {
+                UUID fid = rs.getObject("finding_id", UUID.class);
+                String field = rs.getString("field_name");
+                String oldVal = textValue(rs.getObject("old_value"));
+                earlierValues.computeIfAbsent(fid, ignored -> new HashMap<>()).putIfAbsent(field, oldVal);
+            });
+            if (!earlierValues.isEmpty()) {
+                content = content.stream().map(row -> applyAsOfOverrides(row, earlierValues.get(row.findingId()))).toList();
+            }
+        }
+        Long total = jdbc.queryForObject(countSql, params, Long.class);
+        return new PageImpl<>(content, pageable, total == null ? 0 : total);
     }
 
-    public boolean existsCurrentContext(String sectionId, String ip, String application, String appTag, boolean admin, Long userId) {
-        String table = registry.tableFor(sectionId);
-        Object result = em.createNativeQuery(
-                        "select count(*) from " + table + " o join import_batch b on b.id=o.import_batch_id "
-                                + "where o.report_section_id=:sectionId and b.is_active=true "
-                                + "and lower(o.ip_address)=lower(cast(:ip as varchar)) "
-                                + "and lower(o.application_name)=lower(cast(:application as varchar)) "
-                                + "and lower(o.app_tag)=lower(cast(:appTag as varchar)) "
-                                + "and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId "
-                                + "and ((s.ip_address is not null and lower(s.ip_address)=lower(o.ip_address)) "
-                                + "or (s.application_name is not null and lower(s.application_name)=lower(o.application_name)))))")
-                .setParameter("sectionId", sectionId).setParameter("ip", ip).setParameter("application", application)
-                .setParameter("appTag", appTag).setParameter("admin", admin).setParameter("userId", userId)
-                .getSingleResult();
-        return ((Number) result).longValue() > 0;
-    }
-
-    @SuppressWarnings("unchecked")
     public Page<Object[]> pivotGroups(String sectionId, boolean admin, Long userId, String ip, String application,
             String appTag, String riskRating, String severity, String compliance, String environment, String query, Pageable pageable) {
-        String table = registry.tableFor(sectionId);
-        String where = "where b.is_active=true and o.report_section_id=:sectionId "
-                + "and (:ip is null or lower(o.ip_address)=lower(cast(:ip as varchar))) "
-                + "and (:application is null or lower(o.application_name)=lower(cast(:application as varchar))) "
-                + "and (:appTag is null or lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else o.app_tag end)=lower(cast(:appTag as varchar))) "
-                + "and (:riskRating is null or lower(o.risk_rating)=lower(cast(:riskRating as varchar))) "
-                + "and (:severity is null or lower(o.severity)=lower(cast(:severity as varchar))) "
-                + "and (:compliance is null or lower(o.compliance_status)=lower(cast(:compliance as varchar))) "
-                + "and (:environment is null or lower(o.environment)=lower(cast(:environment as varchar))) "
-                + "and (:asset is null or lower(o.asset)=lower(cast(:asset as varchar))) "
-                + "and (:publicFacing is null or lower(o.public_facing_application)=lower(cast(:publicFacing as varchar))) "
-                + "and (:query is null or lower(coalesce(o.display_name,'')) like concat('%',lower(cast(:query as varchar)),'%') or lower(f.source_uid) like concat('%',lower(cast(:query as varchar)),'%')) "
+        ReportType type = ReportType.valueOf(sectionId);
+        String findingTable = type.name() + "_finding";
+        String commentTable = type.name() + "_comment";
+        boolean appSec = type == ReportType.appsec_findings_pt;
+        String tagExpr = appSec ? "f.record_id" : "coalesce(f.app_tag,'')";
+        String riskExpr = appSec ? "f.severity" : "f.risk_rating";
+        String identityExpr = appSec ? "f.record_id" : "f.uid";
+
+        String where = "where (:ip is null or lower(f.ip_address)=lower(cast(:ip as varchar))) "
+                + "and (:application is null or lower(f.application_name)=lower(cast(:application as varchar))) "
+                + "and (:appTag is null or lower(" + tagExpr + ")=lower(cast(:appTag as varchar))) "
+                + "and (:riskRating is null or lower(f.risk_rating)=lower(cast(:riskRating as varchar))) "
+                + "and (:severity is null or lower(f.severity)=lower(cast(:severity as varchar))) "
+                + "and (:compliance is null or lower(f.compliance_status)=lower(cast(:compliance as varchar))) "
+                + "and (:environment is null or lower(f.environment)=lower(cast(:environment as varchar))) "
+                + "and (:query is null or lower(coalesce(f.display_name,'')) like concat('%',lower(cast(:query as varchar)),'%') "
+                + "     or lower(coalesce(" + identityExpr + ",'')) like concat('%',lower(cast(:query as varchar)),'%')) "
                 + "and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId and "
-                + "((s.ip_address is not null and lower(s.ip_address)=lower(o.ip_address)) or "
-                + "(s.application_name is not null and lower(s.application_name)=lower(o.application_name))))) ";
+                + "((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or "
+                + "(s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) ";
 
-        String selectSql = "select coalesce(o.ip_address,''),coalesce(o.application_name,''),"
-                + "case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else coalesce(o.app_tag,'') end,"
-                + "count(distinct case when lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then o.severity else o.risk_rating end)='critical' then f.id end),"
-                + "count(distinct case when lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then o.severity else o.risk_rating end)='high' then f.id end),"
-                + "count(distinct case when lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then o.severity else o.risk_rating end)='medium' then f.id end),"
-                + "count(distinct case when lower(case when o.report_section_id='APPSEC_FINDINGS_PT' then o.severity else o.risk_rating end)='low' then f.id end),"
-                + "count(distinct f.id), count(distinct c.id),"
-                + "(select c2.comment_text from finding_comment c2 join " + table + " o2 on o2.finding_id=c2.finding_id "
-                + "join import_batch b2 on b2.id=o2.import_batch_id and b2.is_active=true "
-                + "where c2.deleted=false and c2.report_section_id=o.report_section_id "
-                + "and lower(coalesce(o2.ip_address,''))=lower(coalesce(o.ip_address,'')) "
-                + "and lower(coalesce(o2.application_name,''))=lower(coalesce(o.application_name,'')) "
-                + "and lower(coalesce(o2.app_tag,''))=lower(coalesce(o.app_tag,'')) order by c2.created_at desc, c2.id desc limit 1),"
-                + "(select c3.actor_user_id from finding_comment c3 join " + table + " o3 on o3.finding_id=c3.finding_id "
-                + "join import_batch b3 on b3.id=o3.import_batch_id and b3.is_active=true "
-                + "where c3.deleted=false and c3.report_section_id=o.report_section_id "
-                + "and lower(coalesce(o3.ip_address,''))=lower(coalesce(o.ip_address,'')) "
-                + "and lower(coalesce(o3.application_name,''))=lower(coalesce(o.application_name,'')) "
-                + "and lower(coalesce(o3.app_tag,''))=lower(coalesce(o.app_tag,'')) order by c3.created_at desc, c3.id desc limit 1),"
-                + "(select c4.created_at from finding_comment c4 join " + table + " o4 on o4.finding_id=c4.finding_id "
-                + "join import_batch b4 on b4.id=o4.import_batch_id and b4.is_active=true "
-                + "where c4.deleted=false and c4.report_section_id=o.report_section_id "
-                + "and lower(coalesce(o4.ip_address,''))=lower(coalesce(o.ip_address,'')) "
-                + "and lower(coalesce(o4.application_name,''))=lower(coalesce(o.application_name,'')) "
-                + "and lower(coalesce(o4.app_tag,''))=lower(coalesce(o.app_tag,'')) order by c4.created_at desc, c4.id desc limit 1) "
-                + "from " + table + " o join import_batch b on b.id=o.import_batch_id join finding f on f.id=o.finding_id "
-                + "left join finding_comment c on c.finding_id=f.id and c.report_section_id=o.report_section_id and c.deleted=false "
+        String latestCommentFilter = "where c2.deleted=false "
+                + "and lower(coalesce(f2.ip_address,''))=lower(coalesce(f.ip_address,'')) "
+                + "and lower(coalesce(f2.application_name,''))=lower(coalesce(f.application_name,'')) "
+                + "and lower(coalesce(f2.app_tag,''))=lower(coalesce(f.app_tag,'')) order by c2.created_at desc, c2.id desc limit 1";
+
+        String selectSql = "select coalesce(f.ip_address,''), coalesce(f.application_name,''), " + tagExpr + ", "
+                + "count(distinct case when lower(" + riskExpr + ")='critical' then f.id end), "
+                + "count(distinct case when lower(" + riskExpr + ")='high' then f.id end), "
+                + "count(distinct case when lower(" + riskExpr + ")='medium' then f.id end), "
+                + "count(distinct case when lower(" + riskExpr + ")='low' then f.id end), "
+                + "count(distinct f.id), count(distinct c.id), "
+                + "(select c2.comment_text from " + commentTable + " c2 join " + findingTable + " f2 on f2.id=c2.finding_id " + latestCommentFilter + "), "
+                + "(select c2.actor_user_id from " + commentTable + " c2 join " + findingTable + " f2 on f2.id=c2.finding_id " + latestCommentFilter + "), "
+                + "(select c2.created_at from " + commentTable + " c2 join " + findingTable + " f2 on f2.id=c2.finding_id " + latestCommentFilter + ") "
+                + "from " + findingTable + " f "
+                + "left join " + commentTable + " c on c.finding_id=f.id and c.deleted=false "
                 + where
-                + "group by coalesce(o.ip_address,''),coalesce(o.application_name,''),"
-                + "case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else coalesce(o.app_tag,'') end "
-                + "order by 1,2,3";
+                + "group by coalesce(f.ip_address,''), coalesce(f.application_name,''), " + tagExpr + " "
+                + "order by 1,2,3 limit :limit offset :offset";
 
-        String countSql = "select count(*) from (select coalesce(o.ip_address,''),coalesce(o.application_name,''),"
-                + "case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else coalesce(o.app_tag,'') end "
-                + "from " + table + " o join import_batch b on b.id=o.import_batch_id join finding f on f.id=o.finding_id "
-                + where
-                + "group by coalesce(o.ip_address,''),coalesce(o.application_name,''),"
-                + "case when o.report_section_id='APPSEC_FINDINGS_PT' then f.source_uid else coalesce(o.app_tag,'') end) grouped_rows";
+        String countSql = "select count(*) from (select coalesce(f.ip_address,''), coalesce(f.application_name,''), " + tagExpr + " "
+                + "from " + findingTable + " f " + where
+                + "group by coalesce(f.ip_address,''), coalesce(f.application_name,''), " + tagExpr + ") grouped_rows";
 
-        Query dataQuery = em.createNativeQuery(selectSql)
-                .setFirstResult((int) pageable.getOffset()).setMaxResults(pageable.getPageSize());
-        Query countQuery = em.createNativeQuery(countSql);
-        bindFilterParams(dataQuery, sectionId, admin, userId, ip, application, appTag, riskRating, severity, compliance, environment, query);
-        bindFilterParams(countQuery, sectionId, admin, userId, ip, application, appTag, riskRating, severity, compliance, environment, query);
-        return new PageImpl<>(dataQuery.getResultList(), pageable, ((Number) countQuery.getSingleResult()).longValue());
+        MapSqlParameterSource params = filterParams(admin, userId, ip, application, appTag, riskRating, severity, compliance, environment, query)
+                .addValue("limit", pageable.getPageSize())
+                .addValue("offset", pageable.getOffset());
+
+        List<Object[]> content = jdbc.query(selectSql, params, (rs, n) -> new Object[]{
+                rs.getString(1), rs.getString(2), rs.getString(3),
+                rs.getLong(4), rs.getLong(5), rs.getLong(6), rs.getLong(7),
+                rs.getLong(8), rs.getLong(9),
+                rs.getObject(10), rs.getString(11), rs.getObject(12)
+        });
+        Long total = jdbc.queryForObject(countSql, params, Long.class);
+        return new PageImpl<>(content, pageable, total == null ? 0 : total);
     }
 
-    @SuppressWarnings("unchecked")
     public Page<Object[]> commentIpGroups(String sectionId, boolean admin, Long userId, Pageable pageable) {
-        String table = registry.tableFor(sectionId);
-        String where = "where o.report_section_id=:sectionId and b.is_active=true "
-                + "and o.finding_id is not null and o.ip_address is not null "
+        ReportType type = ReportType.valueOf(sectionId);
+        String findingTable = type.name() + "_finding";
+        String where = "where f.ip_address is not null "
                 + "and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId and "
-                + "((s.ip_address is not null and lower(s.ip_address)=lower(o.ip_address)) or "
-                + "(s.application_name is not null and lower(s.application_name)=lower(o.application_name))))) ";
-        Query data = em.createNativeQuery(
-                        "select o.ip_address, count(distinct o.finding_id) from " + table + " o "
-                                + "join import_batch b on b.id=o.import_batch_id " + where
-                                + "group by o.ip_address order by lower(o.ip_address), o.ip_address")
-                .setParameter("sectionId", sectionId).setParameter("admin", admin).setParameter("userId", userId)
-                .setFirstResult((int) pageable.getOffset()).setMaxResults(pageable.getPageSize());
-        Query count = em.createNativeQuery(
-                        "select count(*) from (select o.ip_address from " + table + " o "
-                                + "join import_batch b on b.id=o.import_batch_id " + where
-                                + "group by o.ip_address) visible_ips")
-                .setParameter("sectionId", sectionId).setParameter("admin", admin).setParameter("userId", userId);
-        return new PageImpl<>(data.getResultList(), pageable, ((Number) count.getSingleResult()).longValue());
+                + "((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or "
+                + "(s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) ";
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("admin", admin)
+                .addValue("userId", userId)
+                .addValue("limit", pageable.getPageSize())
+                .addValue("offset", pageable.getOffset());
+        List<Object[]> rows = jdbc.query(
+                "select f.ip_address, count(distinct f.id) from " + findingTable + " f " + where
+                        + "group by f.ip_address order by lower(f.ip_address), f.ip_address limit :limit offset :offset",
+                params, (rs, n) -> new Object[]{rs.getString(1), rs.getLong(2)});
+        Long total = jdbc.queryForObject(
+                "select count(*) from (select f.ip_address from " + findingTable + " f " + where + "group by f.ip_address) visible_ips",
+                params, Long.class);
+        return new PageImpl<>(rows, pageable, total == null ? 0 : total);
     }
 
-    @SuppressWarnings("unchecked")
     public Page<Object[]> commentApplicationGroups(String sectionId, String ipAddress, boolean admin, Long userId, Pageable pageable) {
-        String table = registry.tableFor(sectionId);
-        String where = "where o.report_section_id=:sectionId and b.is_active=true "
-                + "and o.finding_id is not null and o.ip_address is not null and o.application_name is not null "
-                + "and lower(o.ip_address)=lower(cast(:ipAddress as varchar)) "
+        ReportType type = ReportType.valueOf(sectionId);
+        String findingTable = type.name() + "_finding";
+        String where = "where f.ip_address is not null and f.application_name is not null "
+                + "and lower(f.ip_address)=lower(cast(:ipAddress as varchar)) "
                 + "and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId and "
-                + "((s.ip_address is not null and lower(s.ip_address)=lower(o.ip_address)) or "
-                + "(s.application_name is not null and lower(s.application_name)=lower(o.application_name))))) ";
-        Query data = em.createNativeQuery(
-                        "select o.application_name, count(distinct o.finding_id) from " + table + " o "
-                                + "join import_batch b on b.id=o.import_batch_id " + where
-                                + "group by o.application_name order by lower(o.application_name), o.application_name")
-                .setParameter("sectionId", sectionId).setParameter("ipAddress", ipAddress)
-                .setParameter("admin", admin).setParameter("userId", userId)
-                .setFirstResult((int) pageable.getOffset()).setMaxResults(pageable.getPageSize());
-        Query count = em.createNativeQuery(
-                        "select count(*) from (select o.application_name from " + table + " o "
-                                + "join import_batch b on b.id=o.import_batch_id " + where
-                                + "group by o.application_name) visible_applications")
-                .setParameter("sectionId", sectionId).setParameter("ipAddress", ipAddress)
-                .setParameter("admin", admin).setParameter("userId", userId);
-        return new PageImpl<>(data.getResultList(), pageable, ((Number) count.getSingleResult()).longValue());
+                + "((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or "
+                + "(s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) ";
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("ipAddress", ipAddress)
+                .addValue("admin", admin)
+                .addValue("userId", userId)
+                .addValue("limit", pageable.getPageSize())
+                .addValue("offset", pageable.getOffset());
+        List<Object[]> rows = jdbc.query(
+                "select f.application_name, count(distinct f.id) from " + findingTable + " f " + where
+                        + "group by f.application_name order by lower(f.application_name), f.application_name limit :limit offset :offset",
+                params, (rs, n) -> new Object[]{rs.getString(1), rs.getLong(2)});
+        Long total = jdbc.queryForObject(
+                "select count(*) from (select f.application_name from " + findingTable + " f " + where + "group by f.application_name) visible_applications",
+                params, Long.class);
+        return new PageImpl<>(rows, pageable, total == null ? 0 : total);
     }
 
-    @SuppressWarnings("unchecked")
-    public List<Object[]> summarizeCurrentRemediationByAppTags(String sectionId, boolean admin, Long userId,
-            Collection<String> appTags, String ip, String application, String appTag, String riskRating,
-            String severity, String compliance, String environment, String query) {
-        if (appTags == null || appTags.isEmpty()) return List.of();
-        String table = registry.tableFor(sectionId);
-        String sql = "select coalesce(o.app_tag,''),a.action_type,a.selected_date,count(distinct f.id) "
-                + "from finding_remediation_action a "
-                + "join finding f on f.id=a.finding_id "
-                + "join " + table + " o on o.finding_id=f.id "
-                + "join import_batch b on b.id=o.import_batch_id and b.is_active=true "
-                + "where o.report_section_id=:sectionId and coalesce(o.app_tag,'') in (:appTags) "
-                + "and (:ip is null or lower(o.ip_address)=lower(cast(:ip as varchar))) "
-                + "and (:application is null or lower(o.application_name)=lower(cast(:application as varchar))) "
-                + "and (:appTag is null or lower(o.app_tag)=lower(cast(:appTag as varchar))) "
-                + "and (:riskRating is null or lower(o.risk_rating)=lower(cast(:riskRating as varchar))) "
-                + "and (:severity is null or lower(o.severity)=lower(cast(:severity as varchar))) "
-                + "and (:compliance is null or lower(o.compliance_status)=lower(cast(:compliance as varchar))) "
-                + "and (:environment is null or lower(o.environment)=lower(cast(:environment as varchar))) "
-                + "and (:query is null or lower(coalesce(o.display_name,'')) like concat('%',lower(cast(:query as varchar)),'%') or lower(f.source_uid) like concat('%',lower(cast(:query as varchar)),'%')) "
-                + "and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId "
-                + "and ((s.ip_address is not null and lower(s.ip_address)=lower(o.ip_address)) "
-                + "or (s.application_name is not null and lower(s.application_name)=lower(o.application_name))))) "
-                + "and not exists(select 1 from finding_remediation_action newer where newer.finding_id=a.finding_id "
-                + "and ((a.action_type='REMEDIATION_DATE' and newer.action_type='REMEDIATION_DATE') "
-                + "or (a.action_type<>'REMEDIATION_DATE' and newer.action_type<>'REMEDIATION_DATE')) "
-                + "and (newer.created_at>a.created_at or (newer.created_at=a.created_at and newer.id>a.id))) "
-                + "group by coalesce(o.app_tag,''),a.action_type,a.selected_date "
-                + "order by coalesce(o.app_tag,''),a.action_type,a.selected_date";
-        Query q = em.createNativeQuery(sql).setParameter("appTags", appTags);
-        bindFilterParams(q, sectionId, admin, userId, ip, application, appTag, riskRating, severity, compliance, environment, query);
-        return q.getResultList();
+    private FindingRowDto mapFindingRow(ResultSet rs) throws SQLException {
+        String rawSourceValues = textValue(rs.getObject("source_values"));
+        Map<String, String> sourceMap = parseSourceValues(rawSourceValues);
+        Timestamp updatedAt = rs.getTimestamp("updated_at");
+        Instant observedAt = updatedAt == null ? null : updatedAt.toInstant();
+        String classification = rs.getString("batch_classification");
+        if (classification == null) classification = "CURRENT";
+        return new FindingRowDto(
+                rs.getObject("id", UUID.class),
+                rs.getString("resolved_identity"),
+                rs.getObject("last_seen_batch_id", UUID.class),
+                null,
+                classification,
+                rs.getString("lifecycle_state"),
+                observedAt,
+                rs.getString("finding_type"),
+                rs.getString("port"),
+                rs.getString("risk_score"),
+                rs.getString("risk_rating"),
+                rs.getString("compliance_status"),
+                rs.getString("severity"),
+                textValue(rs.getObject("results")),
+                textValue(rs.getObject("targets")),
+                rs.getString("display_name"),
+                rs.getString("app_tag"),
+                rs.getString("ip_address"),
+                rs.getString("application_name"),
+                rs.getString("environment"),
+                rs.getString("owned_by"),
+                rs.getString("application_id"),
+                rs.getString("owner_email"),
+                rs.getString("cm4"),
+                rs.getString("cm5"),
+                rs.getString("cm6"),
+                rs.getString("plan_application_owner_1"),
+                rs.getString("plan_application_owner_2"),
+                null,
+                null,
+                null,
+                null,
+                null,
+                sourceMap,
+                rs.getString("asset"),
+                rs.getString("public_facing_application")
+        );
     }
 
-    @SuppressWarnings("unchecked")
-    public Page<FindingComment> findCurrentAuthorizedCommentsFiltered(String sectionId, boolean admin, Long userId,
-            String ip, String application, String appTag, Pageable pageable) {
-        String table = registry.tableFor(sectionId);
-        String where = "where c.report_section_id=:sectionId "
-                + "and (:ip is null or lower(c.ip_address)=lower(cast(:ip as varchar))) "
-                + "and (:application is null or lower(c.application_name)=lower(cast(:application as varchar))) "
-                + "and (:appTag is null or lower(c.app_tag)=lower(cast(:appTag as varchar))) "
-                + "and exists (select 1 from " + table + " o join import_batch b on b.id=o.import_batch_id "
-                + "where o.report_section_id=c.report_section_id and b.is_active=true "
-                + "and lower(o.ip_address)=lower(c.ip_address) and lower(o.application_name)=lower(c.application_name) "
-                + "and lower(o.app_tag)=lower(c.app_tag) "
-                + "and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId "
-                + "and ((s.ip_address is not null and lower(s.ip_address)=lower(o.ip_address)) "
-                + "or (s.application_name is not null and lower(s.application_name)=lower(o.application_name)))))) ";
-        Query data = em.createNativeQuery("select c.* from finding_comment c " + where + "order by c.created_at desc",
-                        FindingComment.class)
-                .setParameter("sectionId", sectionId).setParameter("admin", admin).setParameter("userId", userId)
-                .setParameter("ip", ip).setParameter("application", application).setParameter("appTag", appTag)
-                .setFirstResult((int) pageable.getOffset()).setMaxResults(pageable.getPageSize());
-        Query count = em.createNativeQuery("select count(*) from finding_comment c " + where)
-                .setParameter("sectionId", sectionId).setParameter("admin", admin).setParameter("userId", userId)
-                .setParameter("ip", ip).setParameter("application", application).setParameter("appTag", appTag);
-        return new PageImpl<>(data.getResultList(), pageable, ((Number) count.getSingleResult()).longValue());
+    private FindingRowDto applyAsOfOverrides(FindingRowDto row, Map<String, String> overrides) {
+        if (overrides == null || overrides.isEmpty()) return row;
+        Map<String, String> src = overrides.containsKey("source_values")
+                ? parseSourceValues(overrides.get("source_values"))
+                : row.sourceValues();
+        return new FindingRowDto(
+                row.findingId(), row.sourceUid(), row.importBatchId(), row.sourceRowNumber(),
+                row.classification(), row.lifecycleState(), row.observedAt(),
+                overrides.getOrDefault("finding_type", row.type()),
+                overrides.getOrDefault("port", row.port()),
+                overrides.getOrDefault("risk_score", row.riskScore()),
+                overrides.getOrDefault("risk_rating", row.riskRating()),
+                overrides.getOrDefault("compliance_status", row.complianceStatus()),
+                overrides.getOrDefault("severity", row.severity()),
+                overrides.getOrDefault("results", row.results()),
+                overrides.getOrDefault("targets", row.targets()),
+                overrides.getOrDefault("display_name", row.displayName()),
+                overrides.getOrDefault("app_tag", row.appTag()),
+                overrides.getOrDefault("ip_address", row.ipAddress()),
+                overrides.getOrDefault("application_name", row.applicationName()),
+                overrides.getOrDefault("environment", row.environment()),
+                overrides.getOrDefault("owned_by", row.ownedBy()),
+                overrides.getOrDefault("application_id", row.applicationId()),
+                overrides.getOrDefault("owner_email", row.ownerEmail()),
+                overrides.getOrDefault("cm4", row.cm4()),
+                overrides.getOrDefault("cm5", row.cm5()),
+                overrides.getOrDefault("cm6", row.cm6()),
+                overrides.getOrDefault("plan_application_owner_1", row.planApplicationOwner1()),
+                overrides.getOrDefault("plan_application_owner_2", row.planApplicationOwner2()),
+                row.remediationAction(), row.remediationDate(),
+                row.latestCommentText(), row.latestCommentActorDisplayName(), row.latestCommentCreatedAt(),
+                src,
+                overrides.getOrDefault("asset", row.asset()),
+                overrides.getOrDefault("public_facing_application", row.publicFacingApplication())
+        );
     }
 
-    private String dashboardFilterPredicate(boolean withPrefixAnd) {
+    private Map<String, String> parseSourceValues(String raw) {
+        if (raw == null || raw.isBlank()) return Map.of();
+        try {
+            return json.readValue(raw, json.getTypeFactory().constructMapType(Map.class, String.class, String.class));
+        } catch (Exception ignored) {
+            return Map.of();
+        }
+    }
+
+    private static String textValue(Object value) {
+        if (value == null) return null;
+        if (value instanceof Clob clob) {
+            try { return clob.getSubString(1, Math.toIntExact(clob.length())); }
+            catch (SQLException | ArithmeticException e) { throw new IllegalStateException("Could not read text value", e); }
+        }
+        return Objects.toString(value);
+    }
+
+    private static String dashboardFilterPredicate(boolean withPrefixAnd) {
         return (withPrefixAnd ? "and " : "")
-                + "(:application is null or lower(o.application_name)=lower(cast(:application as varchar))) "
-                + "and (:appTag is null or lower(o.app_tag)=lower(cast(:appTag as varchar))) "
-                + "and (:riskRating is null or lower(o.risk_rating)=lower(cast(:riskRating as varchar))) "
-                + "and (:compliance is null or lower(o.compliance_status)=lower(cast(:compliance as varchar))) "
-                + "and (:environment is null or lower(o.environment)=lower(cast(:environment as varchar))) "
-                + "and (:asset is null or lower(o.asset)=lower(cast(:asset as varchar))) "
-                + "and (:publicFacing is null or lower(o.public_facing_application)=lower(cast(:publicFacing as varchar))) "
+                + "(:application is null or lower(f.application_name)=lower(cast(:application as varchar))) "
+                + "and (:appTag is null or lower(f.app_tag)=lower(cast(:appTag as varchar))) "
+                + "and (:riskRating is null or lower(f.risk_rating)=lower(cast(:riskRating as varchar))) "
+                + "and (:compliance is null or lower(f.compliance_status)=lower(cast(:compliance as varchar))) "
+                + "and (:environment is null or lower(f.environment)=lower(cast(:environment as varchar))) "
+                + "and (:asset is null or lower(f.asset)=lower(cast(:asset as varchar))) "
+                + "and (:publicFacing is null or lower(f.public_facing_application)=lower(cast(:publicFacing as varchar))) "
                 + "and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId "
-                + "and ((s.ip_address is not null and lower(s.ip_address)=lower(o.ip_address)) "
-                + "or (s.application_name is not null and lower(s.application_name)=lower(o.application_name))))) ";
+                + "and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) "
+                + "or (s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) ";
     }
 
-    private void bindDashboardParams(Query q, String sectionId, boolean admin, Long userId,
+    private static MapSqlParameterSource dashboardParams(boolean admin, Long userId,
             String application, String appTag, String riskRating, String compliance, String environment,
             String asset, String publicFacing) {
-        q.setParameter("sectionId", sectionId).setParameter("admin", admin).setParameter("userId", userId)
-                .setParameter("application", application).setParameter("appTag", appTag)
-                .setParameter("riskRating", riskRating).setParameter("compliance", compliance)
-                .setParameter("environment", environment).setParameter("asset", asset)
-                .setParameter("publicFacing", publicFacing);
+        return new MapSqlParameterSource()
+                .addValue("admin", admin)
+                .addValue("userId", userId)
+                .addValue("application", application)
+                .addValue("appTag", appTag)
+                .addValue("riskRating", riskRating)
+                .addValue("compliance", compliance)
+                .addValue("environment", environment)
+                .addValue("asset", asset)
+                .addValue("publicFacing", publicFacing);
     }
 
-    private void bindFilterParams(Query q, String sectionId, boolean admin, Long userId,
+    private static MapSqlParameterSource filterParams(boolean admin, Long userId,
             String ip, String application, String appTag, String riskRating, String severity,
             String compliance, String environment, String query) {
-        q.setParameter("sectionId", sectionId).setParameter("admin", admin).setParameter("userId", userId)
-                .setParameter("ip", ip).setParameter("application", application).setParameter("appTag", appTag)
-                .setParameter("riskRating", riskRating).setParameter("severity", severity)
-                .setParameter("compliance", compliance).setParameter("environment", environment)
-                .setParameter("query", query);
+        return new MapSqlParameterSource()
+                .addValue("admin", admin)
+                .addValue("userId", userId)
+                .addValue("ip", ip)
+                .addValue("application", application)
+                .addValue("appTag", appTag)
+                .addValue("riskRating", riskRating)
+                .addValue("severity", severity)
+                .addValue("compliance", compliance)
+                .addValue("environment", environment)
+                .addValue("query", query);
     }
 }

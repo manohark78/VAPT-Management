@@ -1,12 +1,7 @@
 package com.company.vapt.cmdb.service;
 
-import com.company.vapt.cmdb.entity.CmdbDataset;
 import com.company.vapt.cmdb.entity.CmdbRecord;
-import com.company.vapt.cmdb.entity.CmdbRecordFieldProfile;
-import com.company.vapt.cmdb.entity.CmdbRecordLookup;
 import com.company.vapt.cmdb.entity.CmdbVersion;
-import com.company.vapt.cmdb.repository.CmdbDatasetRepository;
-import com.company.vapt.cmdb.repository.CmdbRecordFieldProfileRepository;
 import com.company.vapt.cmdb.repository.CmdbRecordRepository;
 import com.company.vapt.cmdb.repository.CmdbVersionRepository;
 import com.company.vapt.enrichment.service.CmdbLookupProjection;
@@ -21,6 +16,7 @@ import com.company.vapt.common.exception.ValidationException;
 import org.apache.commons.csv.*;
 import org.apache.poi.ss.usermodel.*;
 import org.springframework.data.domain.*;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -28,7 +24,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.json.JsonMapper;
 import java.io.*;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.*;
@@ -37,52 +32,42 @@ import java.util.function.Consumer;
 /** Owns independent CMDB draft, profiling, persistence and version activation workflows. */
 @Service
 public class CmdbManagementService {
-    private static final int SCAN_ROWS=50, PREVIEW_ROWS=25, CHUNK_SIZE=250, MAX_COLUMNS=512;
-    private final CmdbDatasetRepository datasets; private final CmdbVersionRepository versions;
+    private static final int SCAN_ROWS=100, PREVIEW_ROWS=25, CHUNK_SIZE=250, MAX_COLUMNS=512;
+    private final CmdbVersionRepository versions;
     private final CmdbRecordRepository records; private final CmdbRecordPersistenceService recordWriter;
-    private final CmdbRecordFieldProfileRepository fieldProfileRepository;
     private final CmdbFileStorageService storage; private final AuditService audit;
     private final CmdbVersionTransactionService versionTransactions;
-    private final com.company.vapt.enrichment.service.CmdbLookupProjection lookupProjection;
     private final CmdbWorkbookReader workbookReader=new CmdbWorkbookReader();
     private final tools.jackson.databind.ObjectMapper json=JsonMapper.builder().build();
-    public CmdbManagementService(CmdbDatasetRepository datasets,CmdbVersionRepository versions,CmdbRecordRepository records,
-            CmdbRecordPersistenceService recordWriter,CmdbRecordFieldProfileRepository fieldProfileRepository,CmdbFileStorageService storage,AuditService audit,CmdbVersionTransactionService versionTransactions,com.company.vapt.enrichment.service.CmdbLookupProjection lookupProjection){
-        this.datasets=datasets;this.versions=versions;this.records=records;this.recordWriter=recordWriter;this.fieldProfileRepository=fieldProfileRepository;this.storage=storage;this.audit=audit;this.versionTransactions=versionTransactions;
-        this.lookupProjection=lookupProjection;
+    public CmdbManagementService(CmdbVersionRepository versions,CmdbRecordRepository records,
+            CmdbRecordPersistenceService recordWriter,CmdbFileStorageService storage,AuditService audit,CmdbVersionTransactionService versionTransactions){
+        this.versions=versions;this.records=records;this.recordWriter=recordWriter;this.storage=storage;this.audit=audit;this.versionTransactions=versionTransactions;
     }
 
-    private static final List<String> DATASET_ORDER = List.of("JAS", "NETWORK", "GCP", "APP_INVENTORY", "HEADCOUNT");
+    private static final List<String> DATASET_ORDER = List.of("SERVER", "NETWORK", "GCP", "APPLICATION_INVENTORY", "OWNER_EMAIL_MAPPING");
 
     public List<Map<String,Object>> listDatasets(){
-        Map<String, CmdbDataset> datasetMap = datasets.findAll().stream()
-                .collect(java.util.stream.Collectors.toMap(CmdbDataset::getDatasetKey, d -> d));
-        List<CmdbDataset> ordered = new ArrayList<>();
-        for (String key : DATASET_ORDER) {
-            if (datasetMap.containsKey(key)) {
-                ordered.add(datasetMap.get(key));
-            }
-        }
-        for (CmdbDataset d : datasetMap.values()) {
-            if (!DATASET_ORDER.contains(d.getDatasetKey())) {
-                ordered.add(d);
-            }
-        }
-        return ordered.stream().map(d->{
-            Map<String,Object> m=new LinkedHashMap<>();m.put("id",d.getDatasetKey());m.put("name",d.getDisplayName());
-            m.put("activeVersion",d.getActiveVersionId()==null?null:versionDto(versions.findById(d.getActiveVersionId()).orElse(null)));
-            m.put("fields",type(d.getDatasetKey()).fields());m.put("requiredFields",type(d.getDatasetKey()).fields().stream().filter(f->type(d.getDatasetKey()).required(f)).toList());return m;
+        return DATASET_ORDER.stream().map(key -> {
+            CmdbDatasetType dataset = type(key);
+            CmdbVersion active = versions.findFirstByDatasetKeyAndStageAndStatusOrderByCreatedAtDesc(key, "ACTIVE", "READY").orElse(null);
+            Map<String,Object> m=new LinkedHashMap<>();m.put("id",key);m.put("name",dataset.displayName());
+            m.put("activeVersion",versionDto(active));m.put("fields",dataset.fields());
+            m.put("requiredFields",dataset.fields().stream().filter(dataset::required).toList());return m;
         }).toList();
     }
 
     @Transactional
     public Map<String,Object> beginUpload(String datasetKey,MultipartFile file,String actor){
-        CmdbDatasetType type=type(datasetKey); if(!datasets.existsById(type.name())) throw new ResourceNotFoundException("CmdbDataset",type.name());
+        CmdbDatasetType type=type(datasetKey);
         StoredCmdbFile stored=storage.store(type.name(),file);
+        if (versions.existsByHashLock(stored.checksum())) {
+            storage.delete(stored.storagePath());
+            throw new ValidationException("This file content has already been imported for the selected dataset");
+        }
         if(TransactionSynchronizationManager.isSynchronizationActive())TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
             @Override public void afterCompletion(int status){if(status!=STATUS_COMMITTED)storage.delete(stored.storagePath());}
         });
-        CmdbVersion version=new CmdbVersion(UUID.randomUUID(),type.name(),stored.filename(),stored.storagePath(),stored.checksum(),actor);
+        CmdbVersion version=new CmdbVersion(UUID.randomUUID(),type.name(),stored.filename(),stored.storagePath(),stored.checksum(),stored.sizeBytes(),actor);
         try {
             versions.saveAndFlush(version);
             Inspection inspection=inspect(version, type, stored.extension());
@@ -95,6 +80,13 @@ public class CmdbManagementService {
             version.setCounts(0,0,0);versions.saveAndFlush(version);
             audit.recordInWorkflowTransaction(actor,"ADMIN","CMDB_IMPORT_FAILED","CMDB_VERSION",version.getId().toString(),"dataset="+type.name()+"; phase=INSPECTION");
             Map<String,Object> result=versionDto(version);result.put("candidates",List.of());result.put("ambiguous",false);return result;
+        } catch(DataIntegrityViolationException duplicateOrConstraintFailure) {
+            storage.delete(stored.storagePath());
+            String cause = Objects.toString(org.springframework.core.NestedExceptionUtils.getMostSpecificCause(duplicateOrConstraintFailure).getMessage(), "")
+                    .toLowerCase(Locale.ROOT);
+            if (cause.contains("uq_cmdb_hash_lock") || cause.contains("hash_lock"))
+                throw new ValidationException("This file content has already been imported for the selected dataset");
+            throw duplicateOrConstraintFailure;
         } catch(RuntimeException e){ storage.delete(stored.storagePath()); throw e; }
     }
 
@@ -117,11 +109,11 @@ public class CmdbManagementService {
         CmdbVersion version=requireDraft(id); CmdbDatasetType type=type(version.getDatasetKey()); Map<String,Object> candidate=candidate(version,sheet,headerRow);
         List<String> headers=strings(candidate.get("headers")); validateMapping(type,headers,mapping);
         versionTransactions.markProcessing(id,actor);
-        List<CmdbRecord> chunk=new ArrayList<>(CHUNK_SIZE); List<CmdbRecordFieldProfile> profileChunk=new ArrayList<>(CHUNK_SIZE* Math.max(1,mapping.size())); List<CmdbRecordLookup> lookupChunk=new ArrayList<>(CHUNK_SIZE*5); long[] counts={0,0,0}; Map<String,ColumnProfile> profiles=new LinkedHashMap<>();
+        List<CmdbRecord> chunk=new ArrayList<>(CHUNK_SIZE); long[] counts={0,0,0}; Map<String,ColumnProfile> profiles=new LinkedHashMap<>();
         for(String field:mapping.keySet()) profiles.put(field,new ColumnProfile());
         try {
             readRows(version,sheet,headerRow,(rowNo,values)->{
-                if(rowNo<=headerRow || blank(values)) return;
+                if(rowNo<=headerRow || blank(values) || com.company.vapt.workbook.WorkbookReader.isFooterRow(values)) return;
                 counts[0]++;
                 Map<String,String> source=new LinkedHashMap<>(),fields=new LinkedHashMap<>();
                 if(values.size()>headers.size()&&values.subList(headers.size(),values.size()).stream().anyMatch(v->v!=null&&!v.isBlank())){counts[2]++;return;}
@@ -129,15 +121,14 @@ public class CmdbManagementService {
                 mapping.forEach((field,index)->fields.put(field,at(values,index)));
                 String key=fields.get(type.keyField());
                 if(key==null||key.isBlank()||key.length()>1000){counts[2]++;return;}
-                mapping.forEach((field,index)->{String value=fields.get(field);profiles.get(field).accept(value);boolean blank=value==null||value.isBlank();profileChunk.add(new CmdbRecordFieldProfile(version.getId(),rowNo+1,field,blank?null:hash(value),blank));});
+                mapping.forEach((field,index)->profiles.get(field).accept(fields.get(field)));
                 Map<String,Object> payload=Map.of("fields",fields,"source",source);
                 CmdbRecord record=new CmdbRecord(version.getId(),rowNo+1,key,write(payload));
-                chunk.add(record);lookupChunk.addAll(lookupProjection.fromRecord(record,type.name()));counts[1]++;
-                if(chunk.size()>=CHUNK_SIZE){recordWriter.saveChunk(version.getId(),List.copyOf(chunk),List.copyOf(profileChunk),List.copyOf(lookupChunk));chunk.clear();profileChunk.clear();lookupChunk.clear();}
+                chunk.add(record);counts[1]++;
+                if(chunk.size()>=CHUNK_SIZE){recordWriter.saveChunk(version.getId(),List.copyOf(chunk));chunk.clear();}
             });
-            if(!chunk.isEmpty()) recordWriter.saveChunk(version.getId(),List.copyOf(chunk),List.copyOf(profileChunk),List.copyOf(lookupChunk));
-            Map<String,Long> distinctByField=new HashMap<>();for(Object[] stat:fieldProfileRepository.countDistinctValues(version.getId()))distinctByField.put((String)stat[0],((Number)stat[1]).longValue());
-            Map<String,Object> profile=new LinkedHashMap<>();profiles.forEach((field,p)->{Map<String,Object> fieldData=p.toMap();long distinct=distinctByField.getOrDefault(field,0L);fieldData.put("distinctValues",distinct);fieldData.put("duplicateValues",Math.max(0,p.nonEmpty-distinct));profile.put(field,fieldData);});
+            if(!chunk.isEmpty()) recordWriter.saveChunk(version.getId(),List.copyOf(chunk));
+            Map<String,Object> profile=new LinkedHashMap<>();profiles.forEach((field,p)->{Map<String,Object> fieldData=p.toMap();long distinct=p.distinctValues();fieldData.put("distinctValues",distinct);fieldData.put("duplicateValues",Math.max(0,p.nonEmpty-distinct));profile.put(field,fieldData);});
             long distinct=records.countDistinctKeys(version.getId()); profile.put("candidateKey",Map.of("field",type.keyField(),"distinctValues",distinct,"duplicateValues",Math.max(0,counts[1]-distinct),"unique",counts[1]==distinct));
             Map<String,Object> diag=new LinkedHashMap<>();diag.put("profile",profile);diag.put("rejectedRows",counts[2]);
             if(counts[2]>0 || counts[1]==0) {
@@ -153,18 +144,14 @@ public class CmdbManagementService {
 
     @Transactional
     public Map<String,Object> activate(String datasetKey,UUID versionId,String actor){
-        CmdbDatasetType type=type(datasetKey); CmdbDataset dataset=datasets.lockByKey(type.name()).orElseThrow(()->new ResourceNotFoundException("CmdbDataset",type.name()));
+        CmdbDatasetType type=type(datasetKey);
         CmdbVersion next=versions.findByIdAndDatasetKey(versionId,type.name()).orElseThrow(()->new ResourceNotFoundException("CmdbVersion",versionId.toString()));
-        if(!"READY".equals(next.getStatus()))throw new ValidationException("Only successfully processed versions can be activated");
-        if(dataset.getActiveVersionId()!=null){CmdbVersion old=versions.findById(dataset.getActiveVersionId()).orElseThrow();old.deactivate();versions.saveAndFlush(old);}
-        next.activate(); dataset.setActiveVersionId(next.getId()); versions.save(next);datasets.save(dataset);
-        audit.recordInWorkflowTransaction(actor,"ADMIN","CMDB_VERSION_ACTIVATED","CMDB_VERSION",versionId.toString(),"dataset="+type.name());
-        return versionDto(next);
+        return versionDto(versionTransactions.activate(next.getId(),actor));
     }
 
     @Transactional(readOnly=true)
     public Page<Map<String,Object>> history(String datasetKey,int page,int size){CmdbDatasetType type=type(datasetKey);return versions.findByDatasetKeyOrderByCreatedAtDesc(type.name(),PageRequest.of(Math.max(0,page),Math.max(1,Math.min(100,size)))).map(this::versionDto);}
-    public Map<String,Object> active(String datasetKey){CmdbDatasetType type=type(datasetKey);CmdbDataset d=datasets.findById(type.name()).orElseThrow(()->new ResourceNotFoundException("CmdbDataset",type.name()));return d.getActiveVersionId()==null?null:versionDto(versions.findById(d.getActiveVersionId()).orElse(null));}
+    public Map<String,Object> active(String datasetKey){CmdbDatasetType type=type(datasetKey);return versionDto(versions.findFirstByDatasetKeyAndStageAndStatusOrderByCreatedAtDesc(type.name(),"ACTIVE","READY").orElse(null));}
     public Map<String,Object> status(UUID id){return versionDto(versions.findById(id).orElseThrow(()->new ResourceNotFoundException("CmdbVersion",id.toString())));}
 
     private Inspection inspect(CmdbVersion v,CmdbDatasetType type,String ext){
@@ -181,9 +168,9 @@ public class CmdbManagementService {
             String normalized=normalize(headers.get(i));
             for(String field:type.fields()){
                 boolean match = normalized.equals(normalize(field))
-                        || (field.equals("Host") && (normalized.equals("hostname") || normalized.equals("host")))
+                        || (field.equals("Hostname") && (normalized.equals("hostname") || normalized.equals("host")))
                         || (field.equals("Name") && (normalized.equals("fqdn") || normalized.equals("networkdnsrecord") || normalized.equals("dnsname")))
-                        || (field.equals("Associate's Email") && (normalized.equals("associatedsemail") || normalized.equals("email")));
+                        || (field.equals("Email") && (normalized.equals("associatedsemail") || normalized.equals("email")));
                 if(match && !map.containsKey(field)){
                     map.put(field,i);
                     break;
@@ -205,12 +192,12 @@ public class CmdbManagementService {
     private CmdbDatasetType type(String key){try{return CmdbDatasetType.valueOf(key.trim().toUpperCase(Locale.ROOT));}catch(Exception e){throw new ValidationException("Unknown CMDB dataset");}}
     private String extension(String filename){return filename.substring(filename.lastIndexOf('.')).toLowerCase(Locale.ROOT);}
     private List<String> strings(Object obj){if(obj instanceof List<?> l)return l.stream().map(Objects::toString).toList();return List.of();}
-    private String at(List<String> values,int index){return index>=0&&index<values.size()&&values.get(index)!=null?values.get(index):"";}
+    private String at(List<String> values,int index){return index>=0&&index<values.size()?com.company.vapt.workbook.WorkbookReader.cellValue(values.get(index)):null;}
     private boolean blank(List<String> values){return values.stream().allMatch(v->v==null||v.isBlank());}
     private String normalize(String value){return value==null?"":value.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]","");}
-    private String hash(String value){try{return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}catch(java.security.NoSuchAlgorithmException e){throw new IllegalStateException("SHA-256 unavailable",e);}}
     private Map<String,Object> mappingDetails(Map<String,Integer> mapping,List<String> headers){Map<String,Object> details=new LinkedHashMap<>();mapping.forEach((field,index)->details.put(field,Map.of("sourceColumnIndex",index,"sourceHeader",headers.get(index))));return details;}
     private interface RowConsumer{void accept(int rowNumber,List<String> cells);}
     private record Inspection(List<Map<String,Object>> worksheets,List<Map<String,Object>> candidates){}
-    private static class ColumnProfile {long nulls,nonEmpty,integer,decimal,date,other;void accept(String v){if(v==null||v.isBlank()){nulls++;return;}nonEmpty++;String x=v.trim();if(x.matches("[-+]?\\d+"))integer++;else if(x.matches("[-+]?(\\d+\\.\\d*|\\d*\\.\\d+)"))decimal++;else if(x.matches("\\d{1,4}[-/]\\d{1,2}[-/]\\d{1,4}"))date++;else other++;}Map<String,Object> toMap(){int categories=(integer>0?1:0)+(decimal>0?1:0)+(date>0?1:0)+(other>0?1:0);Map<String,Object> result=new LinkedHashMap<>();result.put("nullOrBlank",nulls);result.put("nonEmpty",nonEmpty);result.put("integerLike",integer);result.put("decimalLike",decimal);result.put("dateLike",date);result.put("other",other);result.put("typeConsistency",categories>1?"MIXED":"CONSISTENT");return result;}}
+    private static class ColumnProfile {long nulls,nonEmpty,integer,decimal,date,other;final Set<String> distinct=new HashSet<>();void accept(String v){if(v==null||v.isBlank()){nulls++;return;}nonEmpty++;distinct.add(v);String x=v.trim();if(x.matches("[-+]?\\d+"))integer++;else if(x.matches("[-+]?(\\d+\\.\\d*|\\d*\\.\\d+)"))decimal++;else if(x.matches("\\d{1,4}[-/]\\d{1,2}[-/]\\d{1,4}"))date++;else other++;}long distinctValues(){return distinct.size();}Map<String,Object> toMap(){int categories=(integer>0?1:0)+(decimal>0?1:0)+(date>0?1:0)+(other>0?1:0);Map<String,Object> result=new LinkedHashMap<>();result.put("nullOrBlank",nulls);result.put("nonEmpty",nonEmpty);result.put("integerLike",integer);result.put("decimalLike",decimal);result.put("dateLike",date);result.put("other",other);result.put("typeConsistency",categories>1?"MIXED":"CONSISTENT");return result;}}
 }
+

@@ -5,16 +5,16 @@ import java.util.List;
 import java.util.UUID;
 
 public record CmdbVersionSnapshot(
-        UUID jasVersionId,
+        UUID serverVersionId,
         UUID networkVersionId,
         UUID gcpVersionId,
-        UUID headcountVersionId,
-        UUID appInventoryVersionId,
+        UUID ownerEmailMappingVersionId,
+        UUID applicationInventoryVersionId,
         List<String> missingDatasets
 ) {
-    public CmdbVersionSnapshot(UUID jasVersionId, UUID headcountVersionId,
-                               UUID appInventoryVersionId, List<String> missingDatasets) {
-        this(jasVersionId, null, null, headcountVersionId, appInventoryVersionId, missingDatasets);
+    public CmdbVersionSnapshot(UUID serverVersionId, UUID ownerEmailMappingVersionId,
+                               UUID applicationInventoryVersionId, List<String> missingDatasets) {
+        this(serverVersionId, null, null, ownerEmailMappingVersionId, applicationInventoryVersionId, missingDatasets);
     }
 
     public boolean complete() { return missingDatasets.isEmpty(); }
@@ -24,29 +24,30 @@ public record CmdbVersionSnapshot(
     }
 
     public List<String> missingFor(String reportSectionId) {
-        if ("APPSEC_FINDINGS_PT".equals(reportSectionId)) {
-            return missingDatasets.contains("HEADCOUNT") ? List.of("HEADCOUNT") : List.of();
+        if ("appsec_findings_pt".equals(reportSectionId)) {
+            return missingDatasets.contains("OWNER_EMAIL_MAPPING") ? List.of("OWNER_EMAIL_MAPPING") : List.of();
         }
-        if ("INTERNAL_VA_BRINQA".equals(reportSectionId)) {
+        if ("internal_va".equals(reportSectionId)) {
             List<String> required = new ArrayList<>();
-            if (missingDatasets.contains("HEADCOUNT")) required.add("HEADCOUNT");
-            if (missingDatasets.contains("APP_INVENTORY")) required.add("APP_INVENTORY");
-            if (missingDatasets.contains("JAS")) required.add("JAS");
+            if (missingDatasets.contains("OWNER_EMAIL_MAPPING")) required.add("OWNER_EMAIL_MAPPING");
+            if (missingDatasets.contains("APPLICATION_INVENTORY")) required.add("APPLICATION_INVENTORY");
+            if (missingDatasets.contains("SERVER")) required.add("SERVER");
             if (missingDatasets.contains("NETWORK")) required.add("NETWORK");
             if (missingDatasets.contains("GCP")) required.add("GCP");
             return required;
         }
-        if ("VERIZON_26_NETWORK_PT".equals(reportSectionId)) {
+        if ("verizon_network_pt".equals(reportSectionId)) {
             List<String> required = new ArrayList<>();
-            if (missingDatasets.contains("HEADCOUNT")) required.add("HEADCOUNT");
-            if (missingDatasets.contains("APP_INVENTORY")) required.add("APP_INVENTORY");
+            if (missingDatasets.contains("OWNER_EMAIL_MAPPING")) required.add("OWNER_EMAIL_MAPPING");
+            if (missingDatasets.contains("APPLICATION_INVENTORY")) required.add("APPLICATION_INVENTORY");
             if (missingDatasets.contains("NETWORK")) required.add("NETWORK");
             return required;
         }
         List<String> required = new ArrayList<>();
-        if (missingDatasets.contains("HEADCOUNT")) required.add("HEADCOUNT");
-        if (missingDatasets.contains("APP_INVENTORY")) required.add("APP_INVENTORY");
+        if (missingDatasets.contains("OWNER_EMAIL_MAPPING")) required.add("OWNER_EMAIL_MAPPING");
+        if (missingDatasets.contains("APPLICATION_INVENTORY")) required.add("APPLICATION_INVENTORY");
         if (missingDatasets.contains("GCP")) required.add("GCP");
         return required;
     }
 }
+

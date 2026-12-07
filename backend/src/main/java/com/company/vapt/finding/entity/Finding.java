@@ -7,18 +7,27 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
-import jakarta.persistence.Table;
-import jakarta.persistence.Index;
-import jakarta.persistence.Version;
 import org.hibernate.annotations.BatchSize;
+import org.hibernate.annotations.Immutable;
+import org.hibernate.annotations.Subselect;
+import org.hibernate.annotations.Synchronize;
 
 import java.time.Instant;
 import java.util.UUID;
 
-/** Internal finding identity; source UID lookup is deliberately non-unique pending profiling. */
+/** Read-only polymorphic view of the six current-state finding tables. Writes use ReportFindingRepository. */
 @Entity
 @BatchSize(size = 100)
-@Table(name = "finding", indexes = @Index(name = "idx_finding_section_uid", columnList = "report_section_id, source_uid"))
+@Immutable
+@Subselect("""
+        select id,'internal_va' as report_section_id,coalesce(uid,record_id) as source_uid,lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag from internal_va_finding
+        union all select id,'gcp_va',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag from gcp_va_finding
+        union all select id,'wiz_va',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag from wiz_va_finding
+        union all select id,'verizon_network_pt',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag from verizon_network_pt_finding
+        union all select id,'verizon_gcp_pt',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag from verizon_gcp_pt_finding
+        union all select id,'appsec_findings_pt',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag from appsec_findings_pt_finding
+        """)
+@Synchronize({"internal_va_finding","gcp_va_finding","wiz_va_finding","verizon_network_pt_finding","verizon_gcp_pt_finding","appsec_findings_pt_finding"})
 public class Finding {
     @Id
     @Column(nullable = false, updatable = false)
@@ -49,9 +58,9 @@ public class Finding {
     @Column(name = "closed_reason", length = 500)
     private String closedReason;
 
-    @Version
-    @Column(name = "lifecycle_version", nullable = false)
-    private Long lifecycleVersion;
+    @Column(name = "ip_address") private String ipAddress;
+    @Column(name = "application_name") private String applicationName;
+    @Column(name = "app_tag") private String appTag;
 
     protected Finding() { }
 
@@ -73,6 +82,19 @@ public class Finding {
     public Instant getClosedAt() { return closedAt; }
     public String getClosedByUserId() { return closedByUserId; }
     public String getClosedReason() { return closedReason; }
+    public String getIpAddress() { return ipAddress; }
+    public String getApplicationName() { return applicationName; }
+    public String getAppTag() { return appTag; }
+    public void restoreLifecycle(String state, Instant updated, Instant closedAt, String closedBy, String reason) {
+        this.lifecycleState = state;
+        this.updatedAt = updated;
+        this.closedAt = closedAt;
+        this.closedByUserId = closedBy;
+        this.closedReason = reason;
+    }
+    public void restoreContext(String ip, String application, String tag) {
+        this.ipAddress=ip; this.applicationName=application; this.appTag=tag;
+    }
     public void close(String actor, String reason, Instant now) {
         this.lifecycleState = "CLOSED"; this.closedByUserId = actor; this.closedReason = reason;
         this.closedAt = now; this.updatedAt = now;
@@ -82,3 +104,4 @@ public class Finding {
         this.closedAt = null; this.updatedAt = now;
     }
 }
+

@@ -8,3 +8,4 @@ public record DashboardDto(String reportSectionId, Instant asOf, long openFindin
         Map<String,Long> appTags, Map<String,Long> environments, Map<String,Long> riskScores,
         Map<String,Long> severities, Map<String,Long> remediation, Map<String,Long> assets,
         Map<String,Long> publicFacingApplications) { }
+

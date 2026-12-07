@@ -1,0 +1,114 @@
+package com.company.vapt.ingestion;
+
+import com.company.vapt.ingestion.domain.ImportStatus;
+import com.company.vapt.ingestion.domain.StageStatus;
+import com.company.vapt.ingestion.entity.ImportBatch;
+import com.company.vapt.ingestion.entity.ImportBatchStage;
+import com.company.vapt.ingestion.entity.SourceFile;
+import com.company.vapt.ingestion.repository.ImportBatchRepository;
+import com.company.vapt.ingestion.repository.ImportBatchStageRepository;
+import com.company.vapt.report.domain.ReconciliationType;
+import com.company.vapt.report.entity.ReportSection;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.time.Instant;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@JdbcTest
+@ActiveProfiles("test")
+@Import({ImportBatchRepository.class, ImportBatchStageRepository.class})
+class PerReportImportBatchRepositoryTest {
+    @Autowired ImportBatchRepository batches;
+    @Autowired ImportBatchStageRepository stages;
+
+    @Test
+    void persistsBatchAndTimelineOnlyInItsReportFamily() {
+        UUID id = UUID.randomUUID();
+        String hash = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
+        ReportSection section = new ReportSection("internal_va", "Internal VA", null, ReconciliationType.UID_BASED, true);
+        SourceFile file = new SourceFile(id, "scan.csv", "stored/scan.csv", 12L, "text/csv", "csv", hash, "test-user");
+        ImportBatch initial = new ImportBatch(id, section, file);
+        initial.setDiagnostics("{\"detectedContentType\":\"text/csv\"}");
+        ImportBatch batch = batches.save(initial);
+        batch.setStatus(ImportStatus.VALIDATING);
+        batches.save(batch);
+
+        assertThat(batches.findByReportTypeAndActiveTrue("internal_va")).isEmpty();
+        assertThat(batches.findByReportTypeOrderByCreatedAtDesc("internal_va", org.springframework.data.domain.PageRequest.of(0, 10)))
+                .hasSize(1).first().satisfies(found -> {
+                    assertThat(found.getStatus()).isEqualTo(ImportStatus.VALIDATING);
+                    assertThat(found.getSourceFile().getId()).isEqualTo(id);
+                    assertThat(found.getSourceFile().getContentType()).isEqualTo("text/csv");
+                });
+        assertThat(batches.findByReportTypeOrderByCreatedAtDesc("gcp_va", org.springframework.data.domain.PageRequest.of(0, 10))).isEmpty();
+
+        Instant now = Instant.now();
+        ImportBatchStage saved = stages.save(new ImportBatchStage(batch, "PARSE", StageStatus.COMPLETED, 7L, now, now, "ok"));
+        assertThat(saved.getId()).isNotNull();
+        assertThat(stages.findByBatchIdOrderByIdAsc(id)).singleElement()
+                .satisfies(stage -> assertThat(stage.getStage()).isEqualTo("PARSE"));
+    }
+
+    @Test
+    void uniqueHashLockBlocksDuplicatesAndIsReleasedAfterFailure() {
+        String hash = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
+        ReportSection section = new ReportSection("gcp_va", "GCP VA", null, ReconciliationType.UID_BASED, true);
+        ImportBatch first = new ImportBatch(UUID.randomUUID(), section,
+                new SourceFile(UUID.randomUUID(), "one.csv", "stored/one.csv", 10, "text/csv", "csv", hash, "test"));
+        batches.save(first);
+        ImportBatch duplicate = new ImportBatch(UUID.randomUUID(), section,
+                new SourceFile(UUID.randomUUID(), "renamed.csv", "stored/two.csv", 10, "text/csv", "csv", hash, "test"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> batches.save(duplicate))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+
+        first.markFailed("failed", "test");
+        batches.save(first);
+        ImportBatch retry = batches.save(duplicate);
+        assertThat(retry).isNotNull();
+
+        ImportBatch cancelledRetry = new ImportBatch(UUID.randomUUID(), section,
+                new SourceFile(UUID.randomUUID(), "again.csv", "stored/three.csv", 10, "text/csv", "csv", hash, "test"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> batches.save(cancelledRetry))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        retry.markCancelled("test cancellation");
+        batches.save(retry);
+        assertThat(batches.save(cancelledRetry)).isNotNull();
+    }
+
+    @Test
+    void concurrentUploadAttemptsHaveOnlyOneHashLockWinner() throws Exception {
+        String hash = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
+        ReportSection section = new ReportSection("wiz_va", "Wiz VA", null, ReconciliationType.UID_BASED, true);
+        ImportBatch one = batch(section, hash, "first.csv");
+        ImportBatch two = batch(section, hash, "renamed.csv");
+        CountDownLatch start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> trySave(one, start));
+            var second = pool.submit(() -> trySave(two, start));
+            start.countDown();
+            int winners = (first.get(10, TimeUnit.SECONDS) ? 1 : 0) + (second.get(10, TimeUnit.SECONDS) ? 1 : 0);
+            assertThat(winners).isEqualTo(1);
+        }
+    }
+
+    private boolean trySave(ImportBatch batch, CountDownLatch start) throws InterruptedException {
+        start.await();
+        try { batches.save(batch); return true; }
+        catch (org.springframework.dao.DataIntegrityViolationException duplicate) { return false; }
+    }
+
+    private ImportBatch batch(ReportSection section, String hash, String filename) {
+        return new ImportBatch(UUID.randomUUID(), section,
+                new SourceFile(UUID.randomUUID(), filename, "stored/" + UUID.randomUUID() + ".dat", 10,
+                        "text/csv", "csv", hash, "test"));
+    }
+}

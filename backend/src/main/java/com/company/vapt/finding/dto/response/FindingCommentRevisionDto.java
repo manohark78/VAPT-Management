@@ -9,3 +9,4 @@ public record FindingCommentRevisionDto(UUID id, int revisionNumber, String even
         return new FindingCommentRevisionDto(r.getId(), r.getRevisionNumber(), r.getEventType(), r.getText(), r.getActorUserId(), actorDisplayName, r.getCreatedAt());
     }
 }
+

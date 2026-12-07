@@ -6,3 +6,4 @@ public class AuditPersistenceException extends RuntimeException {
         super("Required audit event could not be persisted");
     }
 }
+

@@ -10,7 +10,7 @@ import com.company.vapt.finding.entity.FindingReconciliationRun;
 import com.company.vapt.finding.repository.FindingEventRepository;
 import com.company.vapt.finding.repository.FindingReconciliationRunRepository;
 import com.company.vapt.finding.repository.FindingRemediationActionRepository;
-import com.company.vapt.finding.repository.FindingRepository;
+import com.company.vapt.finding.repository.ReportFindingRepository;
 import com.company.vapt.ingestion.domain.ImportStatus;
 import com.company.vapt.ingestion.entity.ImportBatch;
 import com.company.vapt.ingestion.entity.ReportImportRecord;
@@ -46,8 +46,7 @@ public class FindingReconciliationWorker {
     private final ImportBatchRepository batches;
     private final ReportSectionRepository sections;
     private final ReportImportRecordRepository reportRecords;
-    private final FindingRepository findings;
-    private final SectionObservationRepository sectionObservations;
+    private final ReportFindingRepository currentFindings;
     private final FindingEventRepository events;
     private final AuditService audit;
     private final PerformanceTimer performanceTimer;
@@ -60,7 +59,7 @@ public class FindingReconciliationWorker {
 
     public FindingReconciliationWorker(FindingReconciliationRunRepository runs, ImportBatchRepository batches,
             ReportSectionRepository sections, ReportImportRecordRepository reportRecords,
-            FindingRepository findings, SectionObservationRepository sectionObservations, FindingEventRepository events,
+            ReportFindingRepository currentFindings, FindingEventRepository events,
             AuditService audit, PerformanceTimer performanceTimer, EntityManager entityManager,
             EnrichmentRunRepository enrichmentRuns, ReportRecordEnrichmentRepository enrichments,
             FindingRemediationActionRepository remediationActions,
@@ -69,8 +68,7 @@ public class FindingReconciliationWorker {
         this.batches = batches;
         this.sections = sections;
         this.reportRecords = reportRecords;
-        this.findings = findings;
-        this.sectionObservations = sectionObservations;
+        this.currentFindings = currentFindings;
         this.events = events;
         this.audit = audit;
         this.performanceTimer = performanceTimer;
@@ -90,7 +88,8 @@ public class FindingReconciliationWorker {
         if (!"RUNNING".equals(run.getStatus()) || batch.getStatus() != com.company.vapt.ingestion.domain.ImportStatus.RECONCILING) {
             throw new IllegalStateException("Reconciliation run is not ready");
         }
-        sections.findByIdWithPessimisticLock(sectionId).orElseThrow();
+        sections.findById(sectionId).orElseThrow();
+        batches.lockReportBatches(sectionId);
         long started = System.nanoTime();
         long processed = 0;
         long baselineRows = 0;
@@ -99,7 +98,7 @@ public class FindingReconciliationWorker {
         long unmatchedRows = 0;
         long closedRows = 0, reopenedRows = 0, returnedRows = 0, missingRows = 0;
         int lastRow = run.getLastSourceRowNumber();
-        boolean baseline = !batches.existsByReportSectionIdAndStatus(sectionId,
+        boolean baseline = !batches.existsByReportTypeAndStatus(sectionId,
                 com.company.vapt.ingestion.domain.ImportStatus.COMMITTED);
         UUID enrichmentRunId = enrichmentRuns.findFirstByImportBatchIdAndStatusOrderByStartedAtDesc(batchId, "COMPLETED")
                 .map(enrichmentRun -> enrichmentRun.getId()).orElse(null);
@@ -111,9 +110,9 @@ public class FindingReconciliationWorker {
             if (!sourceChunk.isEmpty()) {
             lastRow = sourceChunk.getLast().getSourceRowNumber();
             Instant observedAt = Instant.now();
-            List<UUID> sourceIds = sourceChunk.stream().map(ReportImportRecord::getId).toList();
             Map<UUID, ReportRecordEnrichment> enrichmentBySource = enrichmentRunId == null ? Map.of()
-                    : enrichments.findByEnrichmentRunIdAndSourceRecordIdIn(enrichmentRunId, sourceIds).stream()
+                    : enrichments.findByEnrichmentRunIdAndSourceRowNumberIn(enrichmentRunId,
+                            sourceChunk.stream().map(ReportImportRecord::getSourceRowNumber).toList()).stream()
                         .collect(java.util.stream.Collectors.toMap(e -> e.getSourceRecord().getId(), e -> e, (a, b) -> a));
 
             Set<String> identities = new HashSet<>();
@@ -132,7 +131,7 @@ public class FindingReconciliationWorker {
 
             Map<String, List<Finding>> candidatesByIdentity = new HashMap<>();
             if (!validIdentities.isEmpty()) {
-                for (Finding finding : findings.findByReportSectionIdAndSourceUidIn(sectionId, validIdentities)) {
+                for (Finding finding : currentFindings.findByIdentityIn(com.company.vapt.report.domain.ReportType.valueOf(sectionId), validIdentities)) {
                     candidatesByIdentity.computeIfAbsent(finding.getSourceUid(), ignored -> new ArrayList<>())
                             .add(finding);
                 }
@@ -141,25 +140,22 @@ public class FindingReconciliationWorker {
             for (String identity : validIdentities) {
                 if (candidatesByIdentity.getOrDefault(identity, List.of()).isEmpty()) {
                     newByIdentity.put(identity, new Finding(UUID.randomUUID(),
-                            entityManager.getReference(ReportSection.class, sectionId), identity, observedAt));
+                            new ReportSection(sectionId, sectionId, null,
+                                    com.company.vapt.report.domain.ReportType.valueOf(sectionId).getReconciliationType(), true), identity, observedAt));
                 }
             }
-            if (!newByIdentity.isEmpty()) {
-                findings.saveAllAndFlush(newByIdentity.values());
-                newByIdentity.forEach((identity, finding) ->
-                        candidatesByIdentity.computeIfAbsent(identity, ignored -> new ArrayList<>()).add(finding));
-            }
+            newByIdentity.forEach((identity, finding) ->
+                    candidatesByIdentity.computeIfAbsent(identity, ignored -> new ArrayList<>()).add(finding));
 
-            ImportBatch batchRef = entityManager.getReference(ImportBatch.class, batchId);
-            ReportSection sectionRef = entityManager.getReference(ReportSection.class, sectionId);
+            ImportBatch batchRef = batch;
             Set<UUID> knownFindingIds = candidatesByIdentity.values().stream().flatMap(List::stream)
                     .map(Finding::getId).collect(java.util.stream.Collectors.toSet());
             Set<UUID> priorActionIds = knownFindingIds.isEmpty() ? Set.of()
                     : remediationActions.findByFindingIdIn(knownFindingIds).stream()
                         .filter(action -> !"REMEDIATION_DATE".equals(action.getActionType()))
                         .map(action -> action.getFinding().getId()).collect(java.util.stream.Collectors.toSet());
-            List<FindingObservation> observationChunk = new ArrayList<>(sourceChunk.size());
             List<FindingEvent> eventChunk = new ArrayList<>(sourceChunk.size());
+            Map<String,String> rowOutcomes = new LinkedHashMap<>();
             for (ReportImportRecord source : sourceChunk) {
                 processed++;
                 String identity = source.getSourceIdentity();
@@ -169,16 +165,19 @@ public class FindingReconciliationWorker {
                 if (identity == null || identity.isBlank()) {
                     classification = "UNMATCHED_IDENTITY";
                     issue = "MISSING_UID";
+                    rowOutcomes.put(Integer.toString(source.getSourceRowNumber()), issue);
                     unmatchedRows++;
                 } else if (countByIdentity.getOrDefault(identity, 0L) > 1L) {
                     classification = "UNMATCHED_IDENTITY";
                     issue = "DUPLICATE_UID";
+                    rowOutcomes.put(Integer.toString(source.getSourceRowNumber()), issue);
                     unmatchedRows++;
                 } else {
                     List<Finding> candidates = candidatesByIdentity.getOrDefault(identity, List.of());
                     if (candidates.size() > 1) {
                         classification = "UNMATCHED_IDENTITY";
                         issue = "DUPLICATE_CANONICAL_IDENTITY";
+                        rowOutcomes.put(Integer.toString(source.getSourceRowNumber()), issue);
                         unmatchedRows++;
                     } else {
                         selected = candidates.getFirst();
@@ -196,24 +195,24 @@ public class FindingReconciliationWorker {
                         } else { classification = "CARRIED"; existingRows++; }
                     }
                 }
-                FindingObservation observation=new FindingObservation(UUID.randomUUID(), selected, batchRef, sectionRef,
-                        source, classification, issue, observedAt, snapshot(source, enrichmentBySource.get(source.getId()), selected),
-                        enrichmentRunId);
-                if("REOPENED".equals(classification)) observation.setPreviousStateClassification("EXISTING_CLOSED");
-                observationChunk.add(observation);
+                FindingObservation.SnapshotValues snapshot = selected == null ? null
+                        : snapshot(source, enrichmentBySource.get(source.getId()), selected);
+                if (selected != null) currentFindings.applyBatch(com.company.vapt.report.domain.ReportType.valueOf(sectionId),
+                        batchId, selected, snapshot, classification, enrichmentRunId);
                 if (selected != null) eventChunk.add(new FindingEvent(UUID.randomUUID(), selected, batchRef,
                         source, classification, observedAt, run.getActorUserId(), null));
             }
-            sectionObservations.saveAll(sectionId, observationChunk);
+            if (!rowOutcomes.isEmpty()) batches.mergeDiagnostics(batchId, Map.of("rowOutcomes", rowOutcomes));
             events.saveAll(eventChunk);
             entityManager.flush();
             entityManager.clear();
             FindingReconciliationRun progress = runs.findById(runId).orElseThrow();
             progress.recordChunk(lastRow, "SOURCE", processed, baselineRows, newRows, existingRows,
                     unmatchedRows, closedRows, reopenedRows, returnedRows, 0);
-            log.info("operation=observation.persistence event=chunk_completed status=SUCCESS batchId={} runId={} reportType={} targetTables={} rowsProcessed={} rowsPersisted={} durationMs={} checkpointPhase=SOURCE lastSourceRow={}",
-                    batchId, runId, sectionId, String.join(",", sectionObservations.writeTargets(sectionId)),
-                    sourceChunk.size(), observationChunk.size(), elapsedMillis(started), lastRow);
+            runs.save(progress);
+            log.info("operation=finding.persistence event=chunk_completed status=SUCCESS batchId={} runId={} reportType={} findingTable={} presenceTable={} changeTable={} rowsProcessed={} durationMs={} checkpointPhase=SOURCE lastSourceRow={}",
+                    batchId, runId, sectionId, sectionId+"_finding", sectionId+"_batch_presence", sectionId+"_finding_change",
+                    sourceChunk.size(), elapsedMillis(started), lastRow);
             log.info("operation=finding.reconciliation event=checkpoint status=COMMITTED batchId={} runId={} reportType={} phase=SOURCE lastSourceRow={} chunkRows={} baseline={} added={} carried={} reopened={} unmatched={}",
                     batchId, runId, sectionId, lastRow, processed, baselineRows, newRows, existingRows,
                     reopenedRows, unmatchedRows);
@@ -221,41 +220,37 @@ public class FindingReconciliationWorker {
             }
             if (!batch.isCompleteSnapshot()) {
                 run.recordChunk(lastRow, "COMPLETE", 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                runs.save(run);
             } else {
                 run.recordChunk(lastRow, "MISSING", 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                runs.save(run);
             }
         }
 
         if ("MISSING".equals(run.getReconciliationPhase())) {
-                List<Finding> missing = sectionObservations.findOpenMissingFromBatch(sectionId, batchId,
+                com.company.vapt.report.domain.ReportType reportType = com.company.vapt.report.domain.ReportType.valueOf(sectionId);
+                List<Finding> missing = currentFindings.findOpenMissingFromBatch(reportType, batchId,
                         run.getLastMissingFindingId(), chunkSize);
                 if (!missing.isEmpty()) {
-                List<FindingObservation> missingObservations = new ArrayList<>(missing.size());
                 List<FindingEvent> missingEvents = new ArrayList<>(missing.size());
-                Map<UUID,FindingObservation> priorByFinding=sectionObservations.findLatestForFindings(
-                        sectionId, missing.stream().map(Finding::getId).toList()).stream()
-                        .collect(java.util.stream.Collectors.toMap(o->o.getFinding().getId(),o->o));
                 Instant at = Instant.now();
                 for (Finding finding : missing) {
-                    ImportBatch batchRef = entityManager.getReference(ImportBatch.class, batchId);
-                    ReportSection sectionRef = entityManager.getReference(ReportSection.class, sectionId);
-                    missingObservations.add(new FindingObservation(UUID.randomUUID(), finding, batchRef, sectionRef,
-                            null, "MISSING_FROM_COMPLETE_SNAPSHOT", null, at,
-                            priorByFinding.containsKey(finding.getId())?priorByFinding.get(finding.getId()).snapshotValues():null,
-                            priorByFinding.containsKey(finding.getId())?priorByFinding.get(finding.getId()).getEnrichmentRunId():null));
+                    ImportBatch batchRef = batch;
+                    currentFindings.recordPresence(reportType, finding.getId(), batchId, "MISSING_FROM_COMPLETE_SNAPSHOT");
                     missingEvents.add(new FindingEvent(UUID.randomUUID(), finding, batchRef, null,
                             "MISSING_FROM_COMPLETE_SNAPSHOT", at, run.getActorUserId(),
                             "Complete snapshot indicates absence; closure requires administrator review"));
                 }
-                sectionObservations.saveAll(sectionId, missingObservations); events.saveAll(missingEvents);
+                events.saveAll(missingEvents);
                 missingRows += missing.size();
                 entityManager.flush(); entityManager.clear();
                 FindingReconciliationRun progress = runs.findById(runId).orElseThrow();
                 progress.advanceMissingCursor(missing.getLast().getId());
                 progress.recordChunk(progress.getLastSourceRowNumber(), "MISSING", 0, 0, 0, 0, 0, 0, 0, 0, missingRows);
+                runs.save(progress);
                 log.info("operation=observation.persistence event=chunk_completed status=SUCCESS batchId={} runId={} reportType={} targetTables={} rowsProcessed={} rowsPersisted={} durationMs={} checkpointPhase=MISSING lastFindingId={}",
-                        batchId, runId, sectionId, String.join(",", sectionObservations.writeTargets(sectionId)),
-                        missing.size(), missingObservations.size(), elapsedMillis(started), missing.getLast().getId());
+                        batchId, runId, sectionId, reportType.name()+"_batch_presence",
+                        missing.size(), missing.size(), elapsedMillis(started), missing.getLast().getId());
                 log.info("operation=finding.reconciliation event=checkpoint status=COMMITTED batchId={} runId={} reportType={} phase=MISSING lastFindingId={} chunkRows={} missing={}",
                         batchId, runId, sectionId, missing.getLast().getId(), missing.size(), missingRows);
                 return result(progress, false);
@@ -264,6 +259,7 @@ public class FindingReconciliationWorker {
 
         FindingReconciliationRun completed = runs.findById(runId).orElseThrow();
         completed.completeFromProgress(Instant.now());
+        runs.save(completed);
         audit.recordInWorkflowTransaction(completed.getActorUserId(), "ADMIN",
                 "FINDING_RECONCILIATION_COMPLETED", "FINDING_RECONCILIATION_RUN", runId.toString(),
                 "section=" + sectionId + ";batchId=" + batchId + ";processed=" + completed.getProcessedRows()
@@ -293,30 +289,28 @@ public class FindingReconciliationWorker {
                     json.getTypeFactory().constructMapType(Map.class, String.class, String.class));
             Map<String, Object> enriched = enrichment == null ? Map.of() : json.readValue(enrichment.getEnrichedValuesJson(),
                     json.getTypeFactory().constructMapType(Map.class, String.class, Object.class));
-            Map<String, Object> jas = enriched.get("jas") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
-            Map<String, Object> headcount = enriched.get("headcount") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+            Map<String, Object> server = enriched.get("server") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+            Map<String, Object> ownerEmailMapping = enriched.get("ownerEmailMapping") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
             Map<String, Object> inventory = enriched.get("applicationInventory") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
             String rating = fields.get("Risk Rating");
             // No approved source date is defined for SLA calculations yet. Persist no fabricated due date.
             Instant dueAt = null;
             String asset = string(enriched.get("asset"));
-            String publicFacing = string(jas.get("Public Facing Application"));
+            String publicFacing = string(server.get("Public Facing Application"));
             if (publicFacing == null) {
                 publicFacing = string(enriched.get("publicFacingApplication"));
             }
-            String email = string(headcount.get("Associate's Email"));
-            if (email == null) email = string(headcount.get("Associated's Email"));
-            if (email == null) email = string(headcount.get("Email"));
-            String ownedBy = string(jas.get("OwnedBy"));
+            String email = string(ownerEmailMapping.get("Email"));
+            String ownedBy = string(server.get("OwnedBy"));
             if (ownedBy == null) ownedBy = fields.get("Primary Owner");
 
             return new SnapshotValues(source.getSourceValues(), rating, fields.get("Risk Score"),
                     fields.get("Compliance Status"), fields.get("Severity"), fields.get("Type"), fields.get("Port"),
                     fields.get("Results"), fields.get("Targets"), fields.get("Display Name"), fields.get("AppTag"),
-                    string(jas.get("IP Address")), string(jas.get("Tu_AppName")), string(jas.get("Environment")),
-                    ownedBy, string(jas.get("Application ID")), null, dueAt,
-                    email, string(headcount.get("CM4")), string(headcount.get("CM5")),
-                    string(headcount.get("CM6")), string(inventory.get("Plan Application Owner 1")),
+                    string(server.get("IP Address")), string(server.get("Tu_AppName")), string(server.get("Environment")),
+                    ownedBy, string(server.get("Application ID")), null, dueAt,
+                    email, string(ownerEmailMapping.get("CM4")), string(ownerEmailMapping.get("CM5")),
+                    string(ownerEmailMapping.get("CM6")), string(inventory.get("Plan Application Owner 1")),
                     string(inventory.get("Plan Application Owner 2")),
                     asset, publicFacing);
         } catch (Exception e) { throw new IllegalStateException("Validated finding snapshot could not be mapped", e); }
@@ -328,3 +322,4 @@ public class FindingReconciliationWorker {
             long unmatchedIdentity, long existingClosed, long reopened, long returnedUnresolved,
             long missingFromCompleteSnapshot, boolean complete) { }
 }
+

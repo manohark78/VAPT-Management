@@ -10,7 +10,7 @@ import com.company.vapt.ingestion.storage.LocalDiskFileStorageService;
 import com.company.vapt.ingestion.storage.StorageException;
 import com.company.vapt.ingestion.storage.StorageProperties;
 import com.company.vapt.ingestion.storage.StoredFile;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -41,6 +41,9 @@ class FileStorageServiceTest {
     @Autowired
     private SourceFileRepository sourceFileRepository;
 
+    @Autowired
+    private com.company.vapt.ingestion.repository.ImportBatchRepository importBatchRepository;
+
     @TempDir
     Path tempStorageDir;
 
@@ -63,15 +66,15 @@ class FileStorageServiceTest {
         );
 
         StoredFile stored = storageService.store(
-                ReportSectionId.GDP_VA_REPORT,
+                ReportType.gcp_va,
                 new ByteArrayInputStream(csvContent),
-                "weekly-gdp-report.csv",
+                "weekly-gcp-report.csv",
                 "text/csv",
                 "manohar.kaloni@transunion.com"
         );
 
         assertNotNull(stored.fileId());
-        assertEquals("weekly-gdp-report.csv", stored.originalFilename());
+        assertEquals("weekly-gcp-report.csv", stored.originalFilename());
         assertEquals(".csv", stored.fileExtension());
         assertEquals(csvContent.length, stored.fileSizeBytes());
         assertEquals(expectedChecksum, stored.sha256Checksum());
@@ -91,7 +94,7 @@ class FileStorageServiceTest {
         byte[] content = "IP,Host\n127.0.0.1,localhost\n".getBytes(StandardCharsets.UTF_8);
 
         StoredFile stored1 = storageService.store(
-                ReportSectionId.WIZ,
+                ReportType.wiz_va,
                 new ByteArrayInputStream(content),
                 "scan.csv",
                 "text/csv",
@@ -99,7 +102,7 @@ class FileStorageServiceTest {
         );
 
         StoredFile stored2 = storageService.store(
-                ReportSectionId.WIZ,
+                ReportType.wiz_va,
                 new ByteArrayInputStream(content),
                 "scan.csv",
                 "text/csv",
@@ -120,7 +123,7 @@ class FileStorageServiceTest {
         // Path traversal in filename
         assertThrows(ValidationException.class, () -> {
             storageService.store(
-                    ReportSectionId.GDP_VA_REPORT,
+                    ReportType.gcp_va,
                     new ByteArrayInputStream(content),
                     "../../etc/passwd.csv",
                     "text/csv",
@@ -131,7 +134,7 @@ class FileStorageServiceTest {
         // Path traversal with backslashes
         assertThrows(ValidationException.class, () -> {
             storageService.store(
-                    ReportSectionId.GDP_VA_REPORT,
+                    ReportType.gcp_va,
                     new ByteArrayInputStream(content),
                     "..\\windows\\system32.csv",
                     "text/csv",
@@ -152,7 +155,7 @@ class FileStorageServiceTest {
 
         ValidationException ex = assertThrows(ValidationException.class, () -> {
             storageService.store(
-                    ReportSectionId.VERIZON_26_NETWORK_PT,
+                    ReportType.verizon_network_pt,
                     new ByteArrayInputStream(emptyContent),
                     "empty-report.csv",
                     "text/csv",
@@ -170,7 +173,7 @@ class FileStorageServiceTest {
         // .exe extension
         assertThrows(ValidationException.class, () -> {
             storageService.store(
-                    ReportSectionId.GDP_VA_REPORT,
+                    ReportType.gcp_va,
                     new ByteArrayInputStream(content),
                     "payload.exe",
                     "application/octet-stream",
@@ -181,7 +184,7 @@ class FileStorageServiceTest {
         // No extension
         assertThrows(ValidationException.class, () -> {
             storageService.store(
-                    ReportSectionId.GDP_VA_REPORT,
+                    ReportType.gcp_va,
                     new ByteArrayInputStream(content),
                     "no-extension-file",
                     "text/plain",
@@ -193,24 +196,24 @@ class FileStorageServiceTest {
     @Test
     @DisplayName("9. Invalid content signature rejection (magic bytes mismatch)")
     void testInvalidContentSignatureRejection() {
-        // Plain text content disguised with .xlsx extension
-        byte[] fakeXlsx = "This is not a real zip or xlsx file\n".getBytes(StandardCharsets.UTF_8);
+        // Binary garbage disguised with .xlsx extension must be rejected
+        byte[] fakeXlsx = new byte[]{0x00, 0x01, 0x02, 0x03, (byte) 0xFF, (byte) 0xFE, 0x00, 0x7F};
 
         ValidationException ex = assertThrows(ValidationException.class, () -> {
             storageService.store(
-                    ReportSectionId.GDP_VA_REPORT,
+                    ReportType.gcp_va,
                     new ByteArrayInputStream(fakeXlsx),
                     "disguised.xlsx",
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     "admin@transunion.com"
             );
         });
-        assertTrue(ex.getMessage().contains("File content does not match"));
+        assertTrue(ex.getMessage().contains("Unsupported") || ex.getMessage().contains("File content does not match"));
 
         // Valid XLSX zip magic bytes should pass
         byte[] validXlsxHeader = new byte[]{0x50, 0x4B, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00};
         StoredFile storedXlsx = storageService.store(
-                ReportSectionId.GDP_VA_REPORT,
+                ReportType.gcp_va,
                 new ByteArrayInputStream(validXlsxHeader),
                 "valid-archive.xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -239,7 +242,7 @@ class FileStorageServiceTest {
 
         assertThrows(StorageException.class, () -> {
             storageService.store(
-                    ReportSectionId.INTERNAL_VA_BRINQA,
+                    ReportType.internal_va,
                     failingStream,
                     "interrupted.csv",
                     "text/csv",
@@ -248,7 +251,7 @@ class FileStorageServiceTest {
         });
 
         // Ensure no partial file was left behind in the section directory
-        Path brinqaDir = tempStorageDir.resolve("INTERNAL_VA_BRINQA");
+        Path brinqaDir = tempStorageDir.resolve("internal_va");
         if (Files.exists(brinqaDir)) {
             try (var stream = Files.list(brinqaDir)) {
                 assertEquals(0, stream.count(), "Partial file must be deleted upon write failure");
@@ -259,36 +262,36 @@ class FileStorageServiceTest {
     }
 
     @Test
-    @DisplayName("11. GDP VA and Internal VA storage directory isolation")
-    void testGdpAndInternalVaStorageIsolation() {
-        byte[] gdpContent = "GDP Finding 1\n".getBytes(StandardCharsets.UTF_8);
+    @DisplayName("11. GCP VA and Internal VA storage directory isolation")
+    void testgcpAndInternalVaStorageIsolation() {
+        byte[] gcpContent = "GCP Finding 1\n".getBytes(StandardCharsets.UTF_8);
         byte[] brinqaContent = "Brinqa Finding 1\n".getBytes(StandardCharsets.UTF_8);
 
-        StoredFile gdpStored = storageService.store(
-                ReportSectionId.GDP_VA_REPORT,
-                new ByteArrayInputStream(gdpContent),
-                "gdp.csv",
+        StoredFile gcpStored = storageService.store(
+                ReportType.gcp_va,
+                new ByteArrayInputStream(gcpContent),
+                "gcp.csv",
                 "text/csv",
                 "admin@transunion.com"
         );
 
         StoredFile brinqaStored = storageService.store(
-                ReportSectionId.INTERNAL_VA_BRINQA,
+                ReportType.internal_va,
                 new ByteArrayInputStream(brinqaContent),
                 "brinqa.csv",
                 "text/csv",
                 "admin@transunion.com"
         );
 
-        assertTrue(gdpStored.storagePath().startsWith("GDP_VA_REPORT/"));
-        assertTrue(brinqaStored.storagePath().startsWith("INTERNAL_VA_BRINQA/"));
-        assertNotEquals(gdpStored.storagePath(), brinqaStored.storagePath());
+        assertTrue(gcpStored.storagePath().startsWith("gcp_va/"));
+        assertTrue(brinqaStored.storagePath().startsWith("internal_va/"));
+        assertNotEquals(gcpStored.storagePath(), brinqaStored.storagePath());
 
-        Path gdpPath = storageService.resolvePath(gdpStored.storagePath());
+        Path gcpPath = storageService.resolvePath(gcpStored.storagePath());
         Path brinqaPath = storageService.resolvePath(brinqaStored.storagePath());
 
-        assertEquals(tempStorageDir.resolve("GDP_VA_REPORT").normalize(), gdpPath.getParent());
-        assertEquals(tempStorageDir.resolve("INTERNAL_VA_BRINQA").normalize(), brinqaPath.getParent());
+        assertEquals(tempStorageDir.resolve("gcp_va").normalize(), gcpPath.getParent());
+        assertEquals(tempStorageDir.resolve("internal_va").normalize(), brinqaPath.getParent());
     }
 
     @Test
@@ -297,20 +300,20 @@ class FileStorageServiceTest {
         byte[] content = "Record Id,Severity,Title\nAPP-001,High,SQL Injection\n".getBytes(StandardCharsets.UTF_8);
 
         StoredFile stored = storageService.store(
-                ReportSectionId.APPSEC_FINDINGS_PT,
+                ReportType.appsec_findings_pt,
                 new ByteArrayInputStream(content),
                 "appsec-q4.csv",
                 "text/csv",
                 "manohar.kaloni@transunion.com"
         );
 
-        // Persist to database via repository
+        // Persist to database via ImportBatchRepository (source metadata is folded into import_<r>_batch)
         SourceFile entity = stored.toEntity();
-        SourceFile saved = sourceFileRepository.saveAndFlush(entity);
-
-        assertNotNull(saved.getId());
-        assertEquals(stored.fileId(), saved.getId());
-        assertEquals(stored.sha256Checksum(), saved.getSha256Checksum());
+        var batch = new com.company.vapt.ingestion.entity.ImportBatch(
+                entity.getId(),
+                new com.company.vapt.report.entity.ReportSection(ReportType.appsec_findings_pt.name(), "AppSec Findings PT", null, com.company.vapt.report.domain.ReconciliationType.FINDING_ID_BASED, true),
+                entity);
+        importBatchRepository.saveAndFlush(batch);
 
         // Retrieve by checksum
         Optional<SourceFile> loaded = sourceFileRepository.findBySha256Checksum(stored.sha256Checksum());

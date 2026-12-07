@@ -9,12 +9,9 @@ spring:
     hibernate:
       ddl-auto: validate
   flyway:
-    clean-disabled: false
-    target: 23
+    clean-disabled: true
 
 vapt:
-  observations:
-    storage-mode: section
   security:
     admin-initial-password: test-admin-secret-pass
   storage:

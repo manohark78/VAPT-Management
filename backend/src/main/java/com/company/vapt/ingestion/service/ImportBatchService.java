@@ -20,7 +20,7 @@ import com.company.vapt.ingestion.repository.*;
 import com.company.vapt.ingestion.storage.StoredFile;
 import com.company.vapt.user.domain.AppUser;
 import com.company.vapt.user.repository.AppUserRepository;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
 import com.company.vapt.report.domain.ReportSectionRegistry;
 import com.company.vapt.report.entity.ReportSection;
 import org.slf4j.Logger;
@@ -81,7 +81,7 @@ public class ImportBatchService {
      * Initializes a new import batch in RECEIVED status.
      */
     @Transactional
-    public ImportBatch createBatch(ReportSectionId sectionId, SourceFile sourceFile) {
+    public ImportBatch createBatch(ReportType sectionId, SourceFile sourceFile) {
         if (sectionId == null) {
             throw new ValidationException("Report section ID must not be null");
         }
@@ -89,11 +89,30 @@ public class ImportBatchService {
             throw new ValidationException("Source file must not be null");
         }
 
+        Optional<SourceFile> existingContent = sourceFileRepository.findBySha256Checksum(sourceFile.getSha256Checksum());
+        if (existingContent.isPresent()) {
+            throw new ValidationException("A report upload with identical content has already been received");
+        }
+
         ReportSection section = reportSectionRepository.findById(sectionId.name())
                 .orElseThrow(() -> new ResourceNotFoundException("ReportSection", sectionId.name()));
 
-        ImportBatch batch = new ImportBatch(UUID.randomUUID(), section, sourceFile);
-        ImportBatch saved = importBatchRepository.save(batch);
+        // The approved schema folds source_file into the batch row; reuse its former id for API continuity.
+        ImportBatch batch = new ImportBatch(sourceFile.getId(), section, sourceFile);
+        String mediaType = sourceFile.getContentType();
+        if (mediaType != null && !mediaType.isBlank()) {
+            batch.setDiagnostics("{\"detectedContentType\":\"" + mediaType.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}");
+        }
+        ImportBatch saved;
+        try {
+            saved = importBatchRepository.save(batch);
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            String cause = ex.getMostSpecificCause() == null ? "" : ex.getMostSpecificCause().getMessage();
+            if (cause != null && cause.toLowerCase(Locale.ROOT).contains("hash_lock")) {
+                throw new ValidationException("A report upload with identical content has already been received");
+            }
+            throw ex;
+        }
 
         recordBatchAudit(saved, "IMPORT_BATCH_CREATED",
                 "section=" + sectionId.name() + ";batchId=" + saved.getId() + ";status=RECEIVED");
@@ -108,12 +127,12 @@ public class ImportBatchService {
      * including a transaction commit failure when the proxied call returns.
      */
     @Transactional
-    public ImportBatch createBatch(ReportSectionId sectionId, StoredFile storedFile) {
+    public ImportBatch createBatch(ReportType sectionId, StoredFile storedFile) {
         return createBatch(sectionId, storedFile, false);
     }
 
     @Transactional
-    public ImportBatch createBatch(ReportSectionId sectionId, StoredFile storedFile, boolean completeSnapshot) {
+    public ImportBatch createBatch(ReportType sectionId, StoredFile storedFile, boolean completeSnapshot) {
         if (storedFile == null) {
             throw new ValidationException("Stored file must not be null");
         }
@@ -163,6 +182,7 @@ public class ImportBatchService {
         }
         ImportBatch batch = getBatch(batchId);
         batch.setTotalRows(totalRows);
+        batch.setRowsDone((long) acceptedRows + rejectedRows);
         batch.setAcceptedRows(acceptedRows);
         batch.setRejectedRows(rejectedRows);
         return importBatchRepository.save(batch);
@@ -304,6 +324,17 @@ public class ImportBatchService {
         return saved;
     }
 
+    @Transactional
+    public ImportBatch cancelBatch(UUID batchId, String reason) {
+        ImportBatch batch = getBatch(batchId);
+        stateMachine.validateTransition(batch.getStatus(), ImportStatus.CANCELLED);
+        batch.markCancelled(reason == null || reason.isBlank() ? "Import cancelled" : reason);
+        ImportBatch saved = importBatchRepository.save(batch);
+        recordBatchAudit(saved, "IMPORT_CANCELLED", "section=" + saved.getReportSection().getId()
+                + ";batchId=" + batchId + ";status=CANCELLED");
+        return saved;
+    }
+
     /**
      * Atomically commits an import batch and activates it as the authoritative snapshot for its report section.
      * Uses pessimistic write locking on the ReportSection row to prevent concurrent commit conflicts,
@@ -318,8 +349,9 @@ public class ImportBatchService {
         stateMachine.validateTransition(batch.getStatus(), ImportStatus.COMMITTED);
 
         // 2. Concurrency Control: Acquire pessimistic write lock on the section row
-        ReportSection section = reportSectionRepository.findByIdWithPessimisticLock(sectionId)
+        ReportSection section = reportSectionRepository.findById(sectionId)
                 .orElseThrow(() -> new ResourceNotFoundException("ReportSection", sectionId));
+        importBatchRepository.lockReportBatches(sectionId);
 
         // 3. Atomically deactivate previous active batch for this section
         int deactivated = importBatchRepository.deactivateActiveBatchForSection(section.getId());
@@ -355,17 +387,17 @@ public class ImportBatchService {
     }
 
     @Transactional(readOnly = true)
-    public Optional<ImportBatch> getActiveBatch(ReportSectionId sectionId) {
+    public Optional<ImportBatch> getActiveBatch(ReportType sectionId) {
         if (sectionId == null) {
             throw new ValidationException("Report section ID must not be null");
         }
-        return importBatchRepository.findByReportSectionIdAndActiveTrue(sectionId.name());
+        return importBatchRepository.findByReportTypeAndActiveTrue(sectionId.name());
     }
 
     @Transactional(readOnly = true)
-    public List<ImportBatch> getCommittedVersions(ReportSectionId sectionId) {
+    public List<ImportBatch> getCommittedVersions(ReportType sectionId) {
         if (sectionId == null) throw new ValidationException("Report section ID must not be null");
-        return importBatchRepository.findByReportSectionIdAndStatusOrderByCreatedAtAsc(
+        return importBatchRepository.findByReportTypeAndStatusOrderByCreatedAtAsc(
                 sectionId.name(), ImportStatus.COMMITTED);
     }
 
@@ -416,3 +448,4 @@ public class ImportBatchService {
 
     private record AuditActor(String id, String type) { }
 }
+

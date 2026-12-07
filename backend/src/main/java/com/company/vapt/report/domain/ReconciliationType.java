@@ -18,3 +18,4 @@ public enum ReconciliationType {
      */
     FINDING_ID_BASED
 }
+

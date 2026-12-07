@@ -8,3 +8,4 @@ public class ResourceNotFoundException extends VaptException {
         super("RESOURCE_NOT_FOUND", String.format("%s not found with identifier: %s", resource, identifier), HttpStatus.NOT_FOUND);
     }
 }
+

@@ -1,24 +1,16 @@
 package com.company.vapt.cmdb.entity;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
-import org.hibernate.Length;
-
 import java.util.UUID;
 
-/** Search projection for one nonblank field value in an immutable CMDB version. */
-@Entity
-@Table(name = "cmdb_record_lookup")
+/** In-process search projection for one nonblank field value in an immutable CMDB version. */
 public class CmdbRecordLookup {
-    @Id private UUID id;
-    @Column(name = "version_id", nullable = false) private UUID versionId;
-    @Column(name = "record_id", nullable = false) private UUID recordId;
-    @Column(name = "source_row_number", nullable = false) private int sourceRowNumber;
-    @Column(name = "field_name", nullable = false, length = 120) private String fieldName;
-    @Column(name = "value_hash", nullable = false, length = 64) private String valueHash;
-    @Column(name = "normalized_value", nullable = false, length = Length.LONG32) private String normalizedValue;
+    private UUID id;
+    private UUID versionId;
+    private UUID recordId;
+    private int sourceRowNumber;
+    private String fieldName;
+    private String valueHash;
+    private String normalizedValue;
 
     protected CmdbRecordLookup() { }
 
@@ -33,6 +25,7 @@ public class CmdbRecordLookup {
         this.normalizedValue = normalizedValue;
     }
 
+    public UUID getId() { return id; }
     public UUID getVersionId() { return versionId; }
     public UUID getRecordId() { return recordId; }
     public int getSourceRowNumber() { return sourceRowNumber; }
@@ -40,3 +33,4 @@ public class CmdbRecordLookup {
     public String getValueHash() { return valueHash; }
     public String getNormalizedValue() { return normalizedValue; }
 }
+

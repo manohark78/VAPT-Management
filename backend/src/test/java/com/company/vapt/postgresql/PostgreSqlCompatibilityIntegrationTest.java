@@ -1,7 +1,7 @@
 package com.company.vapt.postgresql;
 
 import com.company.vapt.cmdb.service.CmdbManagementService;
-import com.company.vapt.finding.repository.FindingObservationRepository;
+import com.company.vapt.finding.repository.SectionObservationRepository;
 import com.company.vapt.finding.repository.FindingRemediationActionRepository;
 import com.company.vapt.finding.service.FindingWorkflowService;
 import com.company.vapt.finding.service.FindingWorkspaceService;
@@ -42,7 +42,7 @@ class PostgreSqlCompatibilityIntegrationTest {
 
     @Autowired MockMvc mvc;
     @Autowired CmdbManagementService cmdb;
-    @Autowired FindingObservationRepository observations;
+    @Autowired SectionObservationRepository observations;
     @Autowired FindingRemediationActionRepository remediations;
     @Autowired FindingWorkspaceService workspace;
     @Autowired FindingWorkflowService workflow;
@@ -57,49 +57,49 @@ class PostgreSqlCompatibilityIntegrationTest {
     @Test
     @WithMockUser(username = "admin@transunion.com", roles = "ADMIN")
     void migrationsRepositoriesFiltersCommentsRemediationAndBatchActivationWorkOnPostgreSql() throws Exception {
-        importCmdb("HEADCOUNT", "Preferred Name,Associate's Email,CM4,CM5,CM6\nAlice,alice@example.test,Org4,Org5,Org6\n");
-        importCmdb("JAS", "Host,IP Address,Name,Tu_AppName,Environment,OwnedBy,Application ID,Public Facing Application\npg01,10.99.0.1,pg01.example.test,PgApp,Prod,Alice,APP-PG,Yes\n");
+        importCmdb("OWNER_EMAIL_MAPPING", "Preferred Name,Associate's Email,CM4,CM5,CM6\nAlice,alice@example.test,Org4,Org5,Org6\n");
+        importCmdb("SERVER", "Host,IP Address,Name,Tu_AppName,Environment,OwnedBy,Application ID,Public Facing Application\npg01,10.99.0.1,pg01.example.test,PgApp,Prod,Alice,APP-PG,Yes\n");
         importCmdb("NETWORK", "Host,IP Address,Name,Tu_AppName,Environment,OwnedBy,Application ID\nnet01,10.99.0.2,net01.example.test,NetApp,Prod,Alice,APP-PG\n");
         importCmdb("GCP", "Host,IP Address,Name,Tu_AppName,Environment,OwnedBy,Application ID\ngcp01,10.99.0.3,gcp01.example.test,GcpApp,Prod,Alice,APP-PG\n");
-        importCmdb("APP_INVENTORY", "ApplicationId,Plan Application Owner 1,Plan Application Owner 2\nAPP-PG,Owner One,Owner Two\n");
+        importCmdb("APPLICATION_INVENTORY", "ApplicationId,Plan Application Owner 1,Plan Application Owner 2\nAPP-PG,Owner One,Owner Two\n");
 
         String longDetails = "PostgreSQL large-text round-trip marker ".repeat(1200);
         MockMultipartFile report = new MockMultipartFile("file", "internal-pg.csv", "text/csv",
                 ("Display name,Type,Risk Score,Risk Rating,Compliance Status,Date Created (UTC),First found (UTC),Last found (UTC),Reintroduced date,UID,Results,Targets\n"
                         + "CVE-2026-0001: Postgres TLS check,Vulnerability,9.0,Critical,Out of SLA,2026-11-01T00:00:00Z,2026-11-01T00:00:00Z,2026-11-29T00:00:00Z,,PG-UID-1,\"" + longDetails + "\",pg01\n")
                         .getBytes(StandardCharsets.UTF_8));
-        mvc.perform(multipart("/api/reports/sections/INTERNAL_VA_BRINQA/imports").file(report).with(csrf()))
+        mvc.perform(multipart("/api/reports/internal_va/imports").file(report).with(csrf()))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.status").value("COMMITTED"));
 
         // Exercise native SQL queries with null and non-null parameters on PostgreSQL
-        var pageAll = observations.findCurrentPage("INTERNAL_VA_BRINQA", true, 1L,
+        var pageAll = observations.findCurrentPage("internal_va", true, 1L,
                 null, null, null, null, null, null, null, null, "observedAt", "desc", PageRequest.of(0, 25));
         assertFalse(pageAll.isEmpty());
-        assertEquals(longDetails, pageAll.getContent().get(0).getResults(), "large TEXT value must round-trip without truncation");
-        assertNotNull(pageAll.getContent().get(0).getId(), "UUID observation key must round-trip");
-        assertNotNull(pageAll.getContent().get(0).getObservedAt(), "Instant timestamp must round-trip");
+        assertEquals(longDetails, pageAll.getContent().get(0).results(), "large TEXT value must round-trip without truncation");
+        assertNotNull(pageAll.getContent().get(0).findingId(), "UUID finding key must round-trip");
+        assertNotNull(pageAll.getContent().get(0).observedAt(), "Instant timestamp must round-trip");
 
-        var pivotAll = observations.pivotGroups("INTERNAL_VA_BRINQA", true, 1L,
+        var pivotAll = observations.pivotGroups("internal_va", true, 1L,
                 null, null, null, null, null, null, null, null, PageRequest.of(0, 25));
         assertFalse(pivotAll.isEmpty());
 
-        var ips = observations.commentIpGroups("INTERNAL_VA_BRINQA", true, 1L, PageRequest.of(0, 25));
+        var ips = observations.commentIpGroups("internal_va", true, 1L, PageRequest.of(0, 25));
         assertFalse(ips.isEmpty());
 
-        UUID findingId = pageAll.getContent().get(0).getFinding().getId();
-        var summary = remediations.summarizeCurrentByAppTags("INTERNAL_VA_BRINQA", true, 1L,
-                List.of(pageAll.getContent().get(0).getAppTag()),
+        UUID findingId = pageAll.getContent().get(0).findingId();
+        var summary = remediations.summarizeCurrentByAppTags("internal_va", true, 1L,
+                List.of(pageAll.getContent().get(0).appTag()),
                 null, null, null, null, null, null, null, null);
         assertNotNull(summary);
 
         // Comment create, edit, revision history, and soft delete
         var observation = pageAll.getContent().get(0);
-        assertNotNull(observation.getAppTag(), "report row must have its derived AppTag for the Comments API");
+        assertNotNull(observation.appTag(), "report row must have its derived AppTag for the Comments API");
         String commentBody = JsonMapper.builder().build().writeValueAsString(Map.of(
-                "ipAddress", observation.getIpAddress(), "applicationName", observation.getApplicationName(),
-                "appTag", observation.getAppTag(), "findingId", findingId, "text", "Initial PG comment"));
-        mvc.perform(post("/api/reports/sections/INTERNAL_VA_BRINQA/comments").with(csrf())
+                "ipAddress", observation.ipAddress(), "applicationName", observation.applicationName(),
+                "appTag", observation.appTag(), "findingId", findingId, "text", "Initial PG comment"));
+        mvc.perform(post("/api/reports/internal_va/comments").with(csrf())
                         .contentType("application/json").content(commentBody))
                 .andExpect(status().isCreated());
         mvc.perform(post("/api/findings/" + findingId + "/remediation").with(csrf())

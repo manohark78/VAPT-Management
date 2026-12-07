@@ -13,7 +13,7 @@ import com.company.vapt.common.logging.CorrelationIdFilter;
 import com.company.vapt.enrichment.service.ReportToCmdbEnrichmentService;
 import com.company.vapt.enrichment.entity.EnrichmentRun;
 import com.company.vapt.enrichment.entity.ReportRecordEnrichment;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
 import com.company.vapt.report.domain.ReportSectionRegistry;
 import org.slf4j.MDC;
 import org.springframework.data.domain.Page;
@@ -34,7 +34,7 @@ import java.util.Set;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/api/admin")
+@RequestMapping("/api")
 @PreAuthorize("hasRole('ADMIN')")
 public class EnrichmentController {
     private static final int MAX_PAGE_SIZE = 100;
@@ -53,36 +53,36 @@ public class EnrichmentController {
         this.batches = batches; this.sections = sections;
     }
 
-    @PostMapping("/reports/sections/{sectionId}/imports/{batchId}/enrichments")
+    @PostMapping("/reports/{reportType}/imports/{batchId}/enrichments")
     public ResponseEntity<ApiResponse<Map<String, Object>>> enrichCommittedImport(
-            @PathVariable String sectionId, @PathVariable UUID batchId,
+            @PathVariable("reportType") String sectionId, @PathVariable UUID batchId,
             @RequestParam(defaultValue = "false") boolean rerun, Authentication authentication) {
-        ReportSectionId section = sections.resolve(sectionId);
+        ReportType section = sections.resolve(sectionId);
         EnrichmentRun run = enrichmentService.enrichCommittedImport(batchId, section.name(),
                 authentication.getName(), rerun);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(runDto(run), correlationId()));
     }
 
-    @GetMapping("/reports/sections/{sectionId}/imports/{batchId}/enrichments")
+    @GetMapping("/reports/{reportType}/imports/{batchId}/enrichments")
     public ResponseEntity<ApiResponse<PageResponse<Map<String, Object>>>> history(
-            @PathVariable String sectionId, @PathVariable UUID batchId,
+            @PathVariable("reportType") String sectionId, @PathVariable UUID batchId,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-        ReportSectionId section = sections.resolve(sectionId);
-        if (!batches.existsByIdAndReportSectionId(batchId, section.name()))
+        ReportType section = sections.resolve(sectionId);
+        if (!batches.existsByIdAndReportType(batchId, section.name()))
             throw new ResourceNotFoundException("ImportBatch", batchId.toString());
         Page<EnrichmentRun> found = runs.findByImportBatchIdOrderByStartedAtDesc(batchId,
                 PageRequest.of(Math.max(0, page), Math.max(1, Math.min(MAX_PAGE_SIZE, size)), Sort.by("startedAt").descending()));
         return ResponseEntity.ok(ApiResponse.ok(PageResponse.from(found.map(this::runDto)), correlationId()));
     }
 
-    @GetMapping("/enrichments/{runId}")
+    @GetMapping("/admin/enrichments/{runId}")
     public ResponseEntity<ApiResponse<Map<String, Object>>> status(@PathVariable UUID runId) {
         EnrichmentRun run = runs.findById(runId)
                 .orElseThrow(() -> new ResourceNotFoundException("EnrichmentRun", runId.toString()));
         return ResponseEntity.ok(ApiResponse.ok(runDto(run), correlationId()));
     }
 
-    @GetMapping("/enrichments/{runId}/results")
+    @GetMapping("/admin/enrichments/{runId}/results")
     public ResponseEntity<ApiResponse<PageResponse<Map<String, Object>>>> results(
             @PathVariable UUID runId, @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size, @RequestParam(required = false) String status) {
@@ -102,10 +102,10 @@ public class EnrichmentController {
     private Map<String, Object> runDto(EnrichmentRun run) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", run.getId()); out.put("importBatchId", run.getImportBatch().getId());
-        out.put("reportSectionId", run.getReportSectionId()); out.put("status", run.getStatus());
-        out.put("mappingMethod", run.getMappingMethod()); out.put("jasVersionId", run.getJasVersionId());
+        out.put("reportSectionId", run.getReportType()); out.put("status", run.getStatus());
+        out.put("mappingMethod", run.getMappingMethod()); out.put("serverVersionId", run.getServerVersionId());
         out.put("networkVersionId", run.getNetworkVersionId()); out.put("gcpVersionId", run.getGcpVersionId());
-        out.put("headcountVersionId", run.getHeadcountVersionId()); out.put("appInventoryVersionId", run.getAppInventoryVersionId());
+        out.put("ownerEmailMappingVersionId", run.getOwnerEmailMappingVersionId()); out.put("applicationInventoryVersionId", run.getApplicationInventoryVersionId());
         out.put("startedAt", run.getStartedAt()); out.put("completedAt", run.getCompletedAt());
         out.put("processedRows", run.getProcessedRows()); out.put("matchedRows", run.getMatchedRows());
         out.put("unmatchedRows", run.getUnmatchedRows()); out.put("ambiguousRows", run.getAmbiguousRows());
@@ -139,3 +139,4 @@ public class EnrichmentController {
         return id == null ? "unknown" : id;
     }
 }
+

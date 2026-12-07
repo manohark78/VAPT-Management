@@ -10,9 +10,11 @@ public enum ImportStatus {
     ENRICHING,
     RECONCILING,
     COMMITTED,
-    FAILED;
+    FAILED,
+    CANCELLED;
 
     public boolean isTerminal() {
-        return this == COMMITTED || this == FAILED;
+        return this == COMMITTED || this == FAILED || this == CANCELLED;
     }
 }
+

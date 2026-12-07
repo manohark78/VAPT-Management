@@ -28,3 +28,4 @@ public class UserActivationToken {
     public Instant getUsedAt(){return usedAt;}
     public void consume(Instant at){this.usedAt=at;}
 }
+

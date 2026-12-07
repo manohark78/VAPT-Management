@@ -2,38 +2,43 @@ package com.company.vapt.finding.repository;
 
 import com.company.vapt.finding.entity.Finding;
 import com.company.vapt.finding.entity.FindingComment;
-import com.company.vapt.finding.entity.FindingObservation;
-import com.company.vapt.ingestion.entity.ImportBatch;
+import com.company.vapt.report.domain.ReportType;
 import com.company.vapt.report.entity.ReportSection;
-import com.company.vapt.user.domain.UserScope;
-
+import jakarta.persistence.EntityManager;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
-import java.util.UUID;
-import java.util.Collection;
-import java.util.List;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
-public interface FindingCommentRepository extends JpaRepository<FindingComment, UUID> {
-    Page<FindingComment> findByFindingIdOrderByCreatedAtDesc(UUID findingId, Pageable pageable);
-    Page<FindingComment> findByFindingIdAndDeletedFalseOrderByCreatedAtDesc(UUID findingId, Pageable pageable);
+import java.sql.Timestamp;
+import java.util.*;
 
-    @Query("select c from FindingComment c where c.reportSection.id=:sectionId and c.finding.id in :findingIds and c.deleted=false and not exists (select newer.id from FindingComment newer where newer.reportSection.id=c.reportSection.id and newer.finding=c.finding and newer.deleted=false and (newer.createdAt>c.createdAt or (newer.createdAt=c.createdAt and newer.id>c.id)))")
-    List<FindingComment> findLatestActiveByFindingIds(@Param("sectionId") String sectionId,
-            @Param("findingIds") Collection<UUID> findingIds);
+/** Report-isolated JDBC persistence for comments. */
+@Repository
+public class FindingCommentRepository {
+    private final JdbcTemplate jdbc;
+    private final EntityManager em;
+    public FindingCommentRepository(JdbcTemplate jdbc, EntityManager em) { this.jdbc=jdbc; this.em=em; }
 
-    Page<FindingComment> findByReportSectionIdAndIpAddressIgnoreCaseAndApplicationNameIgnoreCaseAndAppTagIgnoreCaseOrderByCreatedAtDesc(
-            String sectionId, String ipAddress, String applicationName, String appTag, Pageable pageable);
-
-    @Query("select c from FindingComment c where c.reportSection.id=:sectionId and exists (select o.id from FindingObservation o join o.importBatch b where o.reportSection.id=c.reportSection.id and b.active=true and lower(o.ipAddress)=lower(c.ipAddress) and lower(o.applicationName)=lower(c.applicationName) and lower(o.appTag)=lower(c.appTag) and (:admin=true or exists (select s.id from com.company.vapt.user.domain.UserScope s where s.user.id=:userId and ((s.ipAddress is not null and lower(s.ipAddress)=lower(o.ipAddress)) or (s.applicationName is not null and lower(s.applicationName)=lower(o.applicationName))))))")
-    Page<FindingComment> findCurrentAuthorized(@Param("sectionId") String sectionId,@Param("admin") boolean admin,
-            @Param("userId") Long userId,Pageable pageable);
-
-    @Query(value="select c from FindingComment c where c.reportSection.id=:sectionId and (:ip is null or lower(c.ipAddress)=lower(:ip)) and (:application is null or lower(c.applicationName)=lower(:application)) and (:appTag is null or lower(c.appTag)=lower(:appTag)) and exists (select o.id from FindingObservation o join o.importBatch b where o.reportSection.id=c.reportSection.id and b.active=true and lower(o.ipAddress)=lower(c.ipAddress) and lower(o.applicationName)=lower(c.applicationName) and lower(o.appTag)=lower(c.appTag) and (:admin=true or exists (select s.id from com.company.vapt.user.domain.UserScope s where s.user.id=:userId and ((s.ipAddress is not null and lower(s.ipAddress)=lower(o.ipAddress)) or (s.applicationName is not null and lower(s.applicationName)=lower(o.applicationName))))))",
-        countQuery="select count(c) from FindingComment c where c.reportSection.id=:sectionId and (:ip is null or lower(c.ipAddress)=lower(:ip)) and (:application is null or lower(c.applicationName)=lower(:application)) and (:appTag is null or lower(c.appTag)=lower(:appTag)) and exists (select o.id from FindingObservation o join o.importBatch b where o.reportSection.id=c.reportSection.id and b.active=true and lower(o.ipAddress)=lower(c.ipAddress) and lower(o.applicationName)=lower(c.applicationName) and lower(o.appTag)=lower(c.appTag) and (:admin=true or exists (select s.id from com.company.vapt.user.domain.UserScope s where s.user.id=:userId and ((s.ipAddress is not null and lower(s.ipAddress)=lower(o.ipAddress)) or (s.applicationName is not null and lower(s.applicationName)=lower(o.applicationName))))))")
-    Page<FindingComment> findCurrentAuthorizedFiltered(@Param("sectionId") String sectionId,@Param("admin") boolean admin,
-            @Param("userId") Long userId,@Param("ip") String ip,@Param("application") String application,
-            @Param("appTag") String appTag,Pageable pageable);
+    public FindingComment save(FindingComment c) {
+        ReportType t=ReportType.valueOf(c.getReportSection().getId()); String table=table(t);
+        int updated=jdbc.update("update "+table+" set finding_id=?,ip_address=?,application_name=?,app_tag=?,comment_text=?,actor_user_id=?,created_at=?,updated_at=?,deleted=? where id=?",
+                c.getFinding()==null?null:c.getFinding().getId(),c.getIpAddress(),c.getApplicationName(),c.getAppTag(),c.getCommentText(),c.getActorUserId(),Timestamp.from(c.getCreatedAt()),c.getUpdatedAt()==null?null:Timestamp.from(c.getUpdatedAt()),c.isDeleted(),c.getId());
+        if(updated==0) jdbc.update("insert into "+table+" (id,finding_id,ip_address,application_name,app_tag,comment_text,actor_user_id,created_at,updated_at,deleted) values (?,?,?,?,?,?,?,?,?,?)",
+                c.getId(),c.getFinding()==null?null:c.getFinding().getId(),c.getIpAddress(),c.getApplicationName(),c.getAppTag(),c.getCommentText(),c.getActorUserId(),Timestamp.from(c.getCreatedAt()),c.getUpdatedAt()==null?null:Timestamp.from(c.getUpdatedAt()),c.isDeleted());
+        return c;
+    }
+    public Optional<FindingComment> findById(UUID id) { for(ReportType t:ReportType.values()){var r=jdbc.query("select * from "+table(t)+" where id=?",(rs,n)->map(rs,t),id);if(!r.isEmpty())return Optional.of(r.getFirst());}return Optional.empty(); }
+    public Page<FindingComment> findByFindingIdOrderByCreatedAtDesc(UUID id,Pageable p){return findingPage(id,false,p);}
+    public Page<FindingComment> findByFindingIdAndDeletedFalseOrderByCreatedAtDesc(UUID id,Pageable p){return findingPage(id,true,p);}
+    private Page<FindingComment> findingPage(UUID id,boolean active,Pageable p){List<FindingComment> all=new ArrayList<>();for(ReportType t:ReportType.values())all.addAll(jdbc.query("select * from "+table(t)+" where finding_id=? "+(active?"and deleted=false ":"")+"order by created_at desc limit ? offset ?",(rs,n)->map(rs,t),id,p.getPageSize(),p.getOffset()));long count=0;for(ReportType t:ReportType.values())count+=jdbc.queryForObject("select count(*) from "+table(t)+" where finding_id=? "+(active?"and deleted=false":""),Long.class,id);return new PageImpl<>(all,p,count);}
+    public List<FindingComment> findLatestActiveByFindingIds(String section,Collection<UUID> ids){if(ids.isEmpty())return List.of();ReportType t=ReportType.valueOf(section);String marks=String.join(",",Collections.nCopies(ids.size(),"?"));return jdbc.query("select c.* from "+table(t)+" c where c.deleted=false and c.finding_id in ("+marks+") and not exists(select 1 from "+table(t)+" n where n.deleted=false and n.finding_id=c.finding_id and (n.created_at>c.created_at or (n.created_at=c.created_at and n.id>c.id)))",(rs,n)->map(rs,t),ids.toArray());}
+    public Page<FindingComment> findByReportTypeAndIpAddressIgnoreCaseAndApplicationNameIgnoreCaseAndAppTagIgnoreCaseOrderByCreatedAtDesc(String section,String ip,String app,String tag,Pageable p){ReportType t=ReportType.valueOf(section);return page(t,"select * from "+table(t)+" where lower(ip_address)=lower(?) and lower(application_name)=lower(?) and lower(app_tag)=lower(?) order by created_at desc",new Object[]{ip,app,tag},p);}
+    public Page<FindingComment> findCurrentAuthorized(String section,boolean admin,Long userId,Pageable p){return authorized(section,admin,userId,null,null,null,p);}
+    public Page<FindingComment> findCurrentAuthorizedFiltered(String section,boolean admin,Long userId,String ip,String app,String tag,Pageable p){return authorized(section,admin,userId,ip,app,tag,p);}
+    private Page<FindingComment> authorized(String section,boolean admin,Long userId,String ip,String app,String tag,Pageable p){ReportType t=ReportType.valueOf(section);String sql="select c.* from "+table(t)+" c where c.deleted=false and exists(select 1 from "+t.name()+"_finding f where f.id=c.finding_id and (? is null or lower(c.ip_address)=lower(?)) and (? is null or lower(c.application_name)=lower(?)) and (? is null or lower(c.app_tag)=lower(?)) and (?=true or exists(select 1 from user_scope s where s.user_id=? and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or (s.application_name is not null and lower(s.application_name)=lower(f.application_name)))))) order by c.created_at desc";Object[] args={ip,ip,app,app,tag,tag,admin,userId};return page(t,sql,args,p);}
+    private Page<FindingComment> page(ReportType t,String sql,Object[] args,Pageable p){List<Object> all=new ArrayList<>(Arrays.asList(args));all.add(p.getPageSize());all.add(p.getOffset());List<FindingComment> content=jdbc.query(sql+" limit ? offset ?",(rs,n)->map(rs,t),all.toArray());String countSql="select count(*) from ("+sql.replaceFirst("order by c\\.created_at desc$","").replace("select c.*","select c.id")+") q";long count=jdbc.queryForObject(countSql,Long.class,args);return new PageImpl<>(content,p,count);}
+    private FindingComment map(java.sql.ResultSet rs,ReportType t)throws java.sql.SQLException{UUID fid=rs.getObject("finding_id",UUID.class);Finding f=fid==null?null:em.find(Finding.class,fid);ReportSection s=new ReportSection(t.name(),t.getDisplayName(),t.getDescription(),t.getReconciliationType(),true);var c=new FindingComment(rs.getObject("id",UUID.class),s,f,rs.getString("ip_address"),rs.getString("application_name"),rs.getString("app_tag"),rs.getString("comment_text"),rs.getString("actor_user_id"),rs.getTimestamp("created_at").toInstant());if(rs.getTimestamp("updated_at")!=null)c.updateText(c.getCommentText(),rs.getTimestamp("updated_at").toInstant());if(rs.getBoolean("deleted"))c.softDelete(rs.getTimestamp("updated_at")==null?c.getCreatedAt():rs.getTimestamp("updated_at").toInstant());return c;}
+    private static String table(ReportType t){return t.name()+"_comment";}
 }

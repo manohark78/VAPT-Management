@@ -1,40 +1,86 @@
 package com.company.vapt.cmdb.repository;
 
+import com.company.vapt.cmdb.entity.CmdbRecord;
 import com.company.vapt.cmdb.entity.CmdbRecordLookup;
+import com.company.vapt.enrichment.service.CmdbLookupProjection;
+import org.springframework.stereotype.Repository;
 
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
-
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
-public interface CmdbRecordLookupRepository extends JpaRepository<CmdbRecordLookup, UUID> {
-    @Query("select l.valueHash, count(l) from CmdbRecordLookup l " +
-            "where l.versionId = :versionId and l.fieldName = :fieldName and l.valueHash in :hashes " +
-            "group by l.valueHash")
-    List<Object[]> countByHashes(@Param("versionId") UUID versionId,
-                                 @Param("fieldName") String fieldName,
-                                 @Param("hashes") Collection<String> hashes);
+/** Bounded in-process search projection over immutable rows in the approved inventory tables. */
+@Repository
+public class CmdbRecordLookupRepository {
+    private static final int CACHE_VERSIONS = 8;
+    private final CmdbRecordRepository records;
+    private final CmdbLookupProjection projection;
+    private final Map<UUID, VersionIndex> versions = new LinkedHashMap<>(16, .75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<UUID, VersionIndex> eldest) {
+            return size() > CACHE_VERSIONS;
+        }
+    };
 
-    @Query(value = "select id as id, record_id as recordId, value_hash as valueHash, " +
-            "source_row_number as sourceRowNumber, cast(normalized_value as varchar) as normalizedValue " +
-            "from (select l.id, l.record_id, l.value_hash, l.source_row_number, l.normalized_value, " +
-            "row_number() over (partition by l.value_hash order by l.source_row_number) as rn " +
-            "from cmdb_record_lookup l where l.version_id = :versionId and l.field_name = :fieldName " +
-            "and l.value_hash in (:hashes)) candidates where rn <= :candidateLimit",
-            nativeQuery = true)
-    List<Object[]> candidateSamples(@Param("versionId") UUID versionId,
-                                    @Param("fieldName") String fieldName,
-                                    @Param("hashes") Collection<String> hashes,
-                                    @Param("candidateLimit") int candidateLimit);
+    public CmdbRecordLookupRepository(CmdbRecordRepository records, CmdbLookupProjection projection) {
+        this.records = records; this.projection = projection;
+    }
 
-    @Query("select count(l) from CmdbRecordLookup l where l.versionId = :versionId")
-    long countByVersionId(@Param("versionId") UUID versionId);
+    public synchronized void indexVersion(UUID versionId) {
+        if (versions.containsKey(versionId)) return;
+        Map<String, Map<String, List<CmdbRecordLookup>>> index = new LinkedHashMap<>();
+        String dataset = records.datasetKey(versionId);
+        for (CmdbRecord record : records.findByVersionIdOrderBySourceRowNumber(versionId)) {
+            for (CmdbRecordLookup lookup : projection.fromRecord(record, dataset)) {
+                index.computeIfAbsent(lookup.getFieldName(), ignored -> new LinkedHashMap<>())
+                        .computeIfAbsent(lookup.getValueHash(), ignored -> new ArrayList<>()).add(lookup);
+            }
+        }
+        versions.put(versionId, new VersionIndex(index));
+    }
 
-    @Query("delete from CmdbRecordLookup l where l.versionId = :versionId")
-    @org.springframework.data.jpa.repository.Modifying
-    int deleteByVersionId(@Param("versionId") UUID versionId);
+    public List<Object[]> countByHashes(UUID versionId, String fieldName, Collection<String> hashes) {
+        if (hashes == null || hashes.isEmpty()) return List.of();
+        VersionIndex index = index(versionId);
+        Map<String, List<CmdbRecordLookup>> fields = index.fields().getOrDefault(fieldName, Map.of());
+        List<Object[]> results = new ArrayList<>();
+        for (String hash : hashes) {
+            List<CmdbRecordLookup> found = fields.get(hash);
+            if (found != null) results.add(new Object[]{hash, (long) found.size()});
+        }
+        return results;
+    }
 
+    public List<Object[]> candidateSamples(UUID versionId, String fieldName, Collection<String> hashes, int candidateLimit) {
+        if (hashes == null || hashes.isEmpty() || candidateLimit <= 0) return List.of();
+        VersionIndex index = index(versionId);
+        Map<String, List<CmdbRecordLookup>> fields = index.fields().getOrDefault(fieldName, Map.of());
+        List<Object[]> results = new ArrayList<>();
+        for (String hash : hashes) {
+            List<CmdbRecordLookup> rows = fields.getOrDefault(hash, List.of());
+            for (int i = 0; i < Math.min(candidateLimit, rows.size()); i++) {
+                CmdbRecordLookup row = rows.get(i);
+                results.add(new Object[]{row.getId(), row.getRecordId(), row.getValueHash(),
+                        row.getSourceRowNumber(), row.getNormalizedValue()});
+            }
+        }
+        return results;
+    }
+
+    public synchronized long countByVersionId(UUID versionId) {
+        return index(versionId).fields().values().stream().flatMap(field -> field.values().stream()).mapToLong(List::size).sum();
+    }
+
+    public synchronized void evict(UUID versionId) { versions.remove(versionId); }
+
+    private synchronized VersionIndex index(UUID versionId) {
+        VersionIndex existing = versions.get(versionId);
+        if (existing != null) return existing;
+        indexVersion(versionId);
+        return versions.get(versionId);
+    }
+
+    private record VersionIndex(Map<String, Map<String, List<CmdbRecordLookup>>> fields) { }
 }

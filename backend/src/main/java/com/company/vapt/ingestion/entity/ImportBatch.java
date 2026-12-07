@@ -2,8 +2,6 @@ package com.company.vapt.ingestion.entity;
 
 import com.company.vapt.ingestion.domain.ImportStatus;
 import com.company.vapt.report.entity.ReportSection;
-import jakarta.persistence.*;
-import org.hibernate.Length;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -11,65 +9,40 @@ import java.util.UUID;
  * JPA entity representing an import batch lifecycle record.
  * Supports optimistic locking, explicit state tracking, and DB-level active snapshot uniqueness.
  */
-@Entity
-@Table(name = "import_batch", indexes = {
-        @Index(name = "idx_import_batch_section_created", columnList = "report_section_id, created_at DESC"),
-        @Index(name = "idx_import_batch_status", columnList = "status"),
-        @Index(name = "idx_import_batch_active", columnList = "report_section_id, is_active")
-})
 public class ImportBatch {
 
-    @Id
-    @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "report_section_id", nullable = false)
     private ReportSection reportSection;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "source_file_id", nullable = false)
     private SourceFile sourceFile;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "status", length = 50, nullable = false)
     private ImportStatus status;
 
-    @Version
-    @Column(name = "version_number", nullable = false)
     private Long versionNumber;
 
-    @Column(name = "is_active", nullable = false)
     private boolean active;
 
-    @Column(name = "complete_snapshot", nullable = false)
     private boolean completeSnapshot;
 
-    @Column(name = "active_section_id", length = 50)
     private String activeSectionId;
 
-    @Column(name = "total_rows")
     private int totalRows;
+    private long rowsDone;
 
-    @Column(name = "accepted_rows")
     private int acceptedRows;
 
-    @Column(name = "rejected_rows")
     private int rejectedRows;
 
-    @Column(name = "error_message", length = 2000)
     private String errorMessage;
 
-    @Column(name = "error_details", length = Length.LONG32)
     private String errorDetails;
+    private String diagnostics;
 
-    @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
-    @Column(name = "started_at")
     private Instant startedAt;
 
-    @Column(name = "completed_at")
     private Instant completedAt;
 
     protected ImportBatch() {
@@ -87,6 +60,30 @@ public class ImportBatch {
         this.acceptedRows = 0;
         this.rejectedRows = 0;
         this.createdAt = Instant.now();
+    }
+
+    public static ImportBatch restore(UUID id, ReportSection reportSection, SourceFile sourceFile,
+                                      ImportStatus status, Long versionNumber, boolean active,
+                                      boolean completeSnapshot, int totalRows, long rowsDone, int acceptedRows, int rejectedRows,
+                                      String errorMessage, String errorDetails, String diagnostics, Instant createdAt,
+                                      Instant startedAt, Instant completedAt) {
+        ImportBatch batch = new ImportBatch(id, reportSection, sourceFile);
+        batch.status = status;
+        batch.versionNumber = versionNumber;
+        batch.active = active;
+        batch.activeSectionId = active ? reportSection.getId() : null;
+        batch.completeSnapshot = completeSnapshot;
+        batch.totalRows = totalRows;
+        batch.rowsDone = rowsDone;
+        batch.acceptedRows = acceptedRows;
+        batch.rejectedRows = rejectedRows;
+        batch.errorMessage = errorMessage;
+        batch.errorDetails = errorDetails;
+        batch.diagnostics = diagnostics;
+        batch.createdAt = createdAt;
+        batch.startedAt = startedAt;
+        batch.completedAt = completedAt;
+        return batch;
     }
 
     public void markCommittedAndActive() {
@@ -109,6 +106,14 @@ public class ImportBatch {
         this.activeSectionId = null;
         this.errorMessage = message;
         this.errorDetails = details;
+        this.completedAt = Instant.now();
+    }
+
+    public void markCancelled(String message) {
+        this.status = ImportStatus.CANCELLED;
+        this.active = false;
+        this.activeSectionId = null;
+        this.errorMessage = message;
         this.completedAt = Instant.now();
     }
 
@@ -135,6 +140,7 @@ public class ImportBatch {
     public Long getVersionNumber() {
         return versionNumber;
     }
+    public void setVersionNumber(Long versionNumber) { this.versionNumber = versionNumber; }
 
     public boolean isActive() {
         return active;
@@ -150,6 +156,8 @@ public class ImportBatch {
     public int getTotalRows() {
         return totalRows;
     }
+    public long getRowsDone() { return rowsDone; }
+    public void setRowsDone(long rowsDone) { this.rowsDone = rowsDone; }
 
     public void setTotalRows(int totalRows) {
         this.totalRows = totalRows;
@@ -182,6 +190,8 @@ public class ImportBatch {
     public String getErrorDetails() {
         return errorDetails;
     }
+    public String getDiagnostics() { return diagnostics; }
+    public void setDiagnostics(String diagnostics) { this.diagnostics = diagnostics; }
 
     public void setErrorDetails(String errorDetails) {
         this.errorDetails = errorDetails;
@@ -207,3 +217,4 @@ public class ImportBatch {
         this.completedAt = completedAt;
     }
 }
+

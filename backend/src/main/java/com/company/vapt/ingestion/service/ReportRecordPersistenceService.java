@@ -2,11 +2,11 @@ package com.company.vapt.ingestion.service;
 
 import com.company.vapt.ingestion.repository.ImportBatchRepository;
 import com.company.vapt.ingestion.repository.ReportImportRecordRepository;
-
 import com.company.vapt.ingestion.entity.ImportBatch;
-import com.company.vapt.ingestion.entity.ReportImportRecord;
+import com.company.vapt.report.domain.ReportType;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,23 +19,33 @@ import java.util.UUID;
 @Service
 public class ReportRecordPersistenceService {
 
-    private final ReportImportRecordRepository recordRepository;
     private final ImportBatchRepository batchRepository;
+    private final JdbcTemplate jdbc;
+    private final ReportImportRecordRepository recordRepository;
     private final ObjectMapper objectMapper = JsonMapper.builder().build();
 
-    public ReportRecordPersistenceService(ReportImportRecordRepository recordRepository,
-                                          ImportBatchRepository batchRepository) {
-        this.recordRepository = recordRepository;
+    public ReportRecordPersistenceService(ImportBatchRepository batchRepository, JdbcTemplate jdbc,
+                                          ReportImportRecordRepository recordRepository) {
         this.batchRepository = batchRepository;
+        this.jdbc = jdbc;
+        this.recordRepository = recordRepository;
     }
 
     @Transactional
     public void saveChunk(UUID batchId, List<SourceRow> rows) {
         ImportBatch batch = batchRepository.getReferenceById(batchId);
-        List<ReportImportRecord> records = rows.stream()
-                .map(row -> new ReportImportRecord(batch, row.rowNumber(), row.identity(), json(row.fields())))
-                .toList();
-        recordRepository.saveAllAndFlush(records);
+        ReportType type = ReportType.valueOf(batch.getReportSection().getId());
+        String table = type.name() + "_stage";
+        String identityColumn = type.getStageIdentityColumn();
+        String insert = "insert into " + table + " (id,batch_id,source_row_number," + identityColumn
+                + ",targets,display_name,risk_rating,primary_owner,title,source_values) values (?,?,?,?,?,?,?,?,?,?)";
+        for (SourceRow row : rows) {
+            Map<String,String> fields = row.fields();
+            jdbc.update(insert, com.company.vapt.ingestion.entity.ReportImportRecord.sourceId(batchId,row.rowNumber()),
+                    batchId, row.rowNumber(), blankToNull(row.identity()), value(fields,"Targets"),
+                    value(fields,"Display Name"), value(fields,"Risk Rating"), value(fields,"Primary Owner"),
+                    value(fields,"Title"), json(fields));
+        }
     }
 
     @Transactional(readOnly = true)
@@ -48,6 +58,19 @@ public class ReportRecordPersistenceService {
         recordRepository.deleteAllForBatch(batchId);
     }
 
+    @Transactional
+    public int scrubDuplicateRows(UUID batchId) {
+        return recordRepository.scrubDuplicateSourceValues(batchId);
+    }
+
+    private static String value(Map<String,String> fields,String name) {
+        return blankToNull(fields.get(name));
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
     private String json(Map<String, String> fields) {
         try {
             return objectMapper.writeValueAsString(fields);
@@ -58,3 +81,4 @@ public class ReportRecordPersistenceService {
 
     public record SourceRow(int rowNumber, String identity, Map<String, String> fields) { }
 }
+

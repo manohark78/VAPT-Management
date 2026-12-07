@@ -118,31 +118,31 @@ public class ReportToCmdbEnrichmentService {
         String previousReportType = MDC.get("reportType");
         MDC.put("runId", run.getId().toString());
         MDC.put("batchId", run.getImportBatch().getId().toString());
-        MDC.put("reportType", run.getReportSectionId());
-        String stage = "JAS_MATCH";
+        MDC.put("reportType", run.getReportType());
+        String stage = "SERVER_MATCH";
         Map<String, Long> durations = new LinkedHashMap<>();
         long[] stageStarted = { System.nanoTime() };
         long overallStarted = System.nanoTime();
-        log.info("operation=report.enrichment event=started status=RUNNING runId={} batchId={} reportType={} jasVersionId={} networkVersionId={} gcpVersionId={} headcountVersionId={} appInventoryVersionId={} chunkSize={}",
-                run.getId(), run.getImportBatch().getId(), run.getReportSectionId(), run.getJasVersionId(),
-                run.getNetworkVersionId(), run.getGcpVersionId(), run.getHeadcountVersionId(),
-                run.getAppInventoryVersionId(), chunkSize);
+        log.info("operation=report.enrichment event=started status=RUNNING runId={} batchId={} reportType={} serverVersionId={} networkVersionId={} gcpVersionId={} ownerEmailMappingVersionId={} applicationInventoryVersionId={} chunkSize={}",
+                run.getId(), run.getImportBatch().getId(), run.getReportType(), run.getServerVersionId(),
+                run.getNetworkVersionId(), run.getGcpVersionId(), run.getOwnerEmailMappingVersionId(),
+                run.getApplicationInventoryVersionId(), chunkSize);
         String failedStage = null;
         Map<String, LookupSummary> lookupSummaries = new LinkedHashMap<>();
         try {
-            if (run.getJasVersionId() != null)
-                indexService.ensureIndexed(run.getJasVersionId());
+            if (run.getServerVersionId() != null)
+                indexService.ensureIndexed(run.getServerVersionId());
             if (run.getNetworkVersionId() != null)
                 indexService.ensureIndexed(run.getNetworkVersionId());
             if (run.getGcpVersionId() != null)
                 indexService.ensureIndexed(run.getGcpVersionId());
-            if (run.getHeadcountVersionId() != null)
-                indexService.ensureIndexed(run.getHeadcountVersionId());
-            if (run.getAppInventoryVersionId() != null)
-                indexService.ensureIndexed(run.getAppInventoryVersionId());
+            if (run.getOwnerEmailMappingVersionId() != null)
+                indexService.ensureIndexed(run.getOwnerEmailMappingVersionId());
+            if (run.getApplicationInventoryVersionId() != null)
+                indexService.ensureIndexed(run.getApplicationInventoryVersionId());
 
             int lastRow = 0;
-            String sectionId = run.getReportSectionId();
+            String sectionId = run.getReportType();
             while (true) {
                 List<ReportImportRecord> sourceChunk = reportRecords
                         .findByImportBatchIdAndSourceRowNumberGreaterThanOrderBySourceRowNumberAsc(
@@ -155,102 +155,102 @@ public class ReportToCmdbEnrichmentService {
                 Set<CmdbLookupResolver.TargetInput> targetInputs = contexts.stream()
                         .map(context -> new CmdbLookupResolver.TargetInput(context.target, context.targetType))
                         .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
-                Map<CmdbLookupResolver.TargetInput, CmdbLookupResolver.TargetMatch> jasTargets = Map.of();
+                Map<CmdbLookupResolver.TargetInput, CmdbLookupResolver.TargetMatch> serverTargets = Map.of();
                 Map<CmdbLookupResolver.TargetInput, CmdbLookupResolver.TargetMatch> networkTargets = Map.of();
                 Map<CmdbLookupResolver.TargetInput, CmdbLookupResolver.TargetMatch> gcpTargets = Map.of();
-                if ("INTERNAL_VA_BRINQA".equals(sectionId)) {
+                if ("internal_va".equals(sectionId)) {
                     long lookupStarted = System.nanoTime();
-                    jasTargets = lookupResolver.resolveTargets(run.getJasVersionId(), targetInputs);
-                    recordLookup(lookupSummaries, "JAS", targetInputs.size(), lookupStarted);
+                    serverTargets = lookupResolver.resolveTargets(run.getServerVersionId(), targetInputs);
+                    recordLookup(lookupSummaries, "SERVER", targetInputs.size(), lookupStarted);
                     lookupStarted = System.nanoTime();
                     networkTargets = lookupResolver.resolveTargets(run.getNetworkVersionId(), targetInputs);
                     recordLookup(lookupSummaries, "NETWORK", targetInputs.size(), lookupStarted);
                     lookupStarted = System.nanoTime();
                     gcpTargets = lookupResolver.resolveTargets(run.getGcpVersionId(), targetInputs);
                     recordLookup(lookupSummaries, "GCP", targetInputs.size(), lookupStarted);
-                } else if (!"APPSEC_FINDINGS_PT".equals(sectionId)) {
-                    UUID targetVersionId = "VERIZON_26_NETWORK_PT".equals(sectionId) ? run.getNetworkVersionId()
+                } else if (!"appsec_findings_pt".equals(sectionId)) {
+                    UUID targetVersionId = "verizon_network_pt".equals(sectionId) ? run.getNetworkVersionId()
                             : run.getGcpVersionId();
                     long lookupStarted = System.nanoTime();
-                    jasTargets = lookupResolver.resolveTargets(targetVersionId, targetInputs);
-                    recordLookup(lookupSummaries, "VERIZON_26_NETWORK_PT".equals(sectionId) ? "NETWORK" : "GCP",
+                    serverTargets = lookupResolver.resolveTargets(targetVersionId, targetInputs);
+                    recordLookup(lookupSummaries, "verizon_network_pt".equals(sectionId) ? "NETWORK" : "GCP",
                             targetInputs.size(), lookupStarted);
                 }
 
-                stage = "JAS_MATCH";
+                stage = "SERVER_MATCH";
                 List<Work> work = new ArrayList<>(contexts.size());
-                if ("APPSEC_FINDINGS_PT".equals(sectionId)) {
+                if ("appsec_findings_pt".equals(sectionId)) {
                     for (SourceContext context : contexts) {
                         work.add(new Work(context));
                     }
-                } else if ("INTERNAL_VA_BRINQA".equals(sectionId)) {
+                } else if ("internal_va".equals(sectionId)) {
                     for (SourceContext context : contexts) {
-                        work.add(resolveInternalVa(context, jasTargets, networkTargets, gcpTargets));
+                        work.add(resolveInternalVa(context, serverTargets, networkTargets, gcpTargets));
                     }
-                    Map<UUID, CmdbRecord> invData = loadRecords(work, "jas");
+                    Map<UUID, CmdbRecord> invData = loadRecords(work, "server");
                     for (Work item : work)
-                        if (item.jasMatch.uniqueCandidate() != null) {
-                            item.jas = decodeRecord(invData.get(item.jasMatch.uniqueCandidate().recordId()));
+                        if (item.serverMatch.uniqueCandidate() != null) {
+                            item.server = decodeRecord(invData.get(item.serverMatch.uniqueCandidate().recordId()));
                         }
                 } else {
                     for (SourceContext context : contexts) {
-                        work.add(resolveSingleInventory(context, jasTargets));
+                        work.add(resolveSingleInventory(context, serverTargets));
                     }
-                    Map<UUID, CmdbRecord> invData = loadRecords(work, "jas");
+                    Map<UUID, CmdbRecord> invData = loadRecords(work, "server");
                     for (Work item : work)
-                        if (item.jasMatch.uniqueCandidate() != null) {
-                            item.jas = decodeRecord(invData.get(item.jasMatch.uniqueCandidate().recordId()));
+                        if (item.serverMatch.uniqueCandidate() != null) {
+                            item.server = decodeRecord(invData.get(item.serverMatch.uniqueCandidate().recordId()));
                         }
                 }
                 accumulate(durations, stage, stageStarted);
 
-                stage = "HEADCOUNT_RESOLUTION";
+                stage = "OWNER_EMAIL_MAPPING_RESOLUTION";
                 Set<String> ownerValues = new HashSet<>();
                 for (Work item : work) {
-                    String owner = "APPSEC_FINDINGS_PT".equals(sectionId)
+                    String owner = "appsec_findings_pt".equals(sectionId)
                             ? item.context.sourceValues.get("Primary Owner")
-                            : field(item.jas, "OwnedBy");
+                            : field(item.server, "OwnedBy");
                     item.ownerReference = normalizer.normalize("Preferred Name", owner);
                     if (item.ownerReference != null)
                         ownerValues.add(item.ownerReference);
                 }
-                long headcountLookupStarted = System.nanoTime();
-                Map<String, CmdbLookupResolver.MatchSet> owners = run.getHeadcountVersionId() != null
-                        ? lookupResolver.resolve(run.getHeadcountVersionId(), "Preferred Name", ownerValues) : Map.of();
-                if (run.getHeadcountVersionId() != null)
-                    recordLookup(lookupSummaries, "HEADCOUNT", ownerValues.size(), headcountLookupStarted);
+                long ownerEmailMappingLookupStarted = System.nanoTime();
+                Map<String, CmdbLookupResolver.MatchSet> owners = run.getOwnerEmailMappingVersionId() != null
+                        ? lookupResolver.resolve(run.getOwnerEmailMappingVersionId(), "Preferred Name", ownerValues) : Map.of();
+                if (run.getOwnerEmailMappingVersionId() != null)
+                    recordLookup(lookupSummaries, "OWNER_EMAIL_MAPPING", ownerValues.size(), ownerEmailMappingLookupStarted);
                 for (Work item : work) {
                     item.ownerMatch = item.ownerReference == null
                             ? CmdbLookupResolver.MatchSet.unmatched()
                             : owners.getOrDefault(item.ownerReference, CmdbLookupResolver.MatchSet.unmatched());
-                    if ("APPSEC_FINDINGS_PT".equals(sectionId)) {
-                        item.jasMatch = item.ownerMatch;
+                    if ("appsec_findings_pt".equals(sectionId)) {
+                        item.serverMatch = item.ownerMatch;
                         if ("MATCHED".equals(item.ownerMatch.status()))
-                            item.matchMethod = "HEADCOUNT_OWNER_MATCH";
+                            item.matchMethod = "OWNER_EMAIL_MAPPING_OWNER_MATCH";
                         else
                             item.reason = "NO_OWNER_MATCH";
                     }
                 }
-                Map<UUID, CmdbRecord> headcountData = loadRecords(work, "owner");
+                Map<UUID, CmdbRecord> ownerEmailMappingData = loadRecords(work, "owner");
                 for (Work item : work)
                     if (item.ownerMatch.uniqueCandidate() != null) {
-                        item.headcount = decodeRecord(headcountData.get(item.ownerMatch.uniqueCandidate().recordId()));
+                        item.ownerEmailMapping = decodeRecord(ownerEmailMappingData.get(item.ownerMatch.uniqueCandidate().recordId()));
                     }
-                accumulate(durations, "HEADCOUNT_RESOLUTION", stageStarted);
+                accumulate(durations, "OWNER_EMAIL_MAPPING_RESOLUTION", stageStarted);
 
                 stage = "APPLICATION_RESOLUTION";
-                if (!"APPSEC_FINDINGS_PT".equals(sectionId) && run.getAppInventoryVersionId() != null) {
+                if (!"appsec_findings_pt".equals(sectionId) && run.getApplicationInventoryVersionId() != null) {
                     Set<String> appIds = new HashSet<>();
                     for (Work item : work) {
-                        String appId = field(item.jas, "Application ID");
+                        String appId = field(item.server, "Application ID");
                         item.applicationReference = normalizer.normalize("ApplicationId", appId);
                         if (item.applicationReference != null)
                             appIds.add(item.applicationReference);
                     }
                     long applicationLookupStarted = System.nanoTime();
                     Map<String, CmdbLookupResolver.MatchSet> applications = lookupResolver.resolve(
-                            run.getAppInventoryVersionId(), "ApplicationId", appIds);
-                    recordLookup(lookupSummaries, "APP_INVENTORY", appIds.size(), applicationLookupStarted);
+                            run.getApplicationInventoryVersionId(), "ApplicationId", appIds);
+                    recordLookup(lookupSummaries, "APPLICATION_INVENTORY", appIds.size(), applicationLookupStarted);
                     for (Work item : work)
                         item.applicationMatch = item.applicationReference == null
                                 ? CmdbLookupResolver.MatchSet.unmatched()
@@ -266,25 +266,25 @@ public class ReportToCmdbEnrichmentService {
                 accumulate(durations, "APPLICATION_RESOLUTION", stageStarted);
 
                 List<ReportRecordEnrichment> output = work.stream().map(item -> toEntity(run, item)).toList();
-                long matched = work.stream().filter(w -> "MATCHED".equals(w.jasMatch.status())).count();
-                long ambiguous = work.stream().filter(w -> "AMBIGUOUS".equals(w.jasMatch.status())).count();
+                long matched = work.stream().filter(w -> "MATCHED".equals(w.serverMatch.status())).count();
+                long ambiguous = work.stream().filter(w -> "AMBIGUOUS".equals(w.serverMatch.status())).count();
                 long unmatched = work.size() - matched - ambiguous;
                 resultPersistence.saveChunk(run.getId(), output, matched, unmatched, ambiguous);
-                countRows(run.getReportSectionId(), matched, unmatched, ambiguous);
+                countRows(run.getReportType(), matched, unmatched, ambiguous);
                 log.info("operation=report.enrichment event=chunk_completed status=SUCCESS runId={} batchId={} reportType={} rowsProcessed={} matched={} unmatched={} ambiguous={} lastSourceRow={}",
-                        run.getId(), run.getImportBatch().getId(), run.getReportSectionId(), work.size(), matched,
+                        run.getId(), run.getImportBatch().getId(), run.getReportType(), work.size(), matched,
                         unmatched, ambiguous, lastRow);
                 stageStarted[0] = System.nanoTime();
             }
             finalizer.complete(run.getId(), durations);
-            countRun(run.getReportSectionId(), "SUCCESS");
+            countRun(run.getReportType(), "SUCCESS");
             EnrichmentRun completedRun = runs.findById(run.getId()).orElse(run);
             lookupSummaries.forEach((dataset, summary) -> log.info(
                     "operation=cmdb.lookup event=summary status=SUCCESS runId={} batchId={} reportType={} dataset={} versionId={} lookupCalls={} inputKeysSubmitted={} durationMs={}",
-                    run.getId(), run.getImportBatch().getId(), run.getReportSectionId(), dataset,
+                    run.getId(), run.getImportBatch().getId(), run.getReportType(), dataset,
                     versionFor(run, dataset), summary.calls, summary.inputKeys, summary.durationNanos / 1_000_000L));
             log.info("operation=report.enrichment event=completed status=SUCCESS runId={} batchId={} reportType={} processed={} matched={} unmatched={} ambiguous={} durationMs={}",
-                    run.getId(), run.getImportBatch().getId(), run.getReportSectionId(), completedRun.getProcessedRows(),
+                    run.getId(), run.getImportBatch().getId(), run.getReportType(), completedRun.getProcessedRows(),
                     completedRun.getMatchedRows(), completedRun.getUnmatchedRows(), completedRun.getAmbiguousRows(),
                     Math.max(0, (System.nanoTime() - overallStarted) / 1_000_000L));
             performanceTimer.recordDuration("import.cmdb_enrichment", "TOTAL", "SUCCESS",
@@ -293,7 +293,7 @@ public class ReportToCmdbEnrichmentService {
             failedStage = stage;
             lookupSummaries.forEach((dataset, summary) -> log.warn(
                     "operation=cmdb.lookup event=summary status=PARTIAL runId={} batchId={} reportType={} dataset={} versionId={} lookupCalls={} inputKeysSubmitted={} durationMs={}",
-                    run.getId(), run.getImportBatch().getId(), run.getReportSectionId(), dataset,
+                    run.getId(), run.getImportBatch().getId(), run.getReportType(), dataset,
                     versionFor(run, dataset), summary.calls, summary.inputKeys, summary.durationNanos / 1_000_000L));
             long elapsedMs = Math.max(0, (System.nanoTime() - stageStarted[0]) / 1_000_000);
             durations.merge(stage, elapsedMs, Long::sum);
@@ -310,7 +310,7 @@ public class ReportToCmdbEnrichmentService {
                 log.error("Enrichment failure audit could not be persisted: runId={} correlationId={}",
                         run.getId(), run.getCorrelationId());
             }
-            countRun(run.getReportSectionId(), "FAILURE");
+            countRun(run.getReportType(), "FAILURE");
             performanceTimer.recordDuration("import.cmdb_enrichment", "TOTAL", "FAILURE",
                     Duration.ofNanos(Math.max(0, System.nanoTime() - overallStarted)));
             Throwable root = failure;
@@ -320,7 +320,7 @@ public class ReportToCmdbEnrichmentService {
                     .map(StackTraceElement::toString).collect(java.util.stream.Collectors.joining(" <- "));
             log.error(
                     "Report enrichment failed: runId={} section={} stage={} diagnostic={} failureType={} rootType={} correlationId={}",
-                    run.getId(), run.getReportSectionId(), stage, code, failure.getClass().getSimpleName(),
+                    run.getId(), run.getReportType(), stage, code, failure.getClass().getSimpleName(),
                     root.getClass().getSimpleName(), run.getCorrelationId());
             log.error("Enrichment failure frames: {}", failureFrames);
             throw new ImportProcessingException("ENRICHING", code, safeMessage, failure);
@@ -349,11 +349,11 @@ public class ReportToCmdbEnrichmentService {
 
     private UUID versionFor(EnrichmentRun run, String dataset) {
         return switch (dataset) {
-            case "JAS" -> run.getJasVersionId();
+            case "SERVER" -> run.getServerVersionId();
             case "NETWORK" -> run.getNetworkVersionId();
             case "GCP" -> run.getGcpVersionId();
-            case "HEADCOUNT" -> run.getHeadcountVersionId();
-            case "APP_INVENTORY" -> run.getAppInventoryVersionId();
+            case "OWNER_EMAIL_MAPPING" -> run.getOwnerEmailMappingVersionId();
+            case "APPLICATION_INVENTORY" -> run.getApplicationInventoryVersionId();
             default -> null;
         };
     }
@@ -365,49 +365,49 @@ public class ReportToCmdbEnrichmentService {
     }
 
     private Work resolveInternalVa(SourceContext context,
-            Map<CmdbLookupResolver.TargetInput, CmdbLookupResolver.TargetMatch> jasTargets,
+            Map<CmdbLookupResolver.TargetInput, CmdbLookupResolver.TargetMatch> serverTargets,
             Map<CmdbLookupResolver.TargetInput, CmdbLookupResolver.TargetMatch> networkTargets,
             Map<CmdbLookupResolver.TargetInput, CmdbLookupResolver.TargetMatch> gcpTargets) {
         Work work = new Work(context);
         if (context.target == null || context.target.isBlank()) {
-            work.jasMatch = CmdbLookupResolver.MatchSet.unmatched();
+            work.serverMatch = CmdbLookupResolver.MatchSet.unmatched();
             work.reason = "MISSING_TARGET";
             work.asset = UNIDENTIFIED;
             return work;
         }
         CmdbLookupResolver.TargetInput target = new CmdbLookupResolver.TargetInput(context.target, context.targetType);
-        CmdbLookupResolver.TargetMatch jasResolved = jasTargets.get(target);
+        CmdbLookupResolver.TargetMatch serverResolved = serverTargets.get(target);
         CmdbLookupResolver.TargetMatch networkResolved = networkTargets.get(target);
         CmdbLookupResolver.TargetMatch gcpResolved = gcpTargets.get(target);
-        CmdbLookupResolver.MatchSet jasMatch = jasResolved == null ? CmdbLookupResolver.MatchSet.unmatched() : jasResolved.match();
+        CmdbLookupResolver.MatchSet serverMatch = serverResolved == null ? CmdbLookupResolver.MatchSet.unmatched() : serverResolved.match();
         CmdbLookupResolver.MatchSet netMatch = networkResolved == null ? CmdbLookupResolver.MatchSet.unmatched() : networkResolved.match();
         CmdbLookupResolver.MatchSet gcpMatch = gcpResolved == null ? CmdbLookupResolver.MatchSet.unmatched() : gcpResolved.match();
 
-        boolean jasHit = jasMatch.uniqueCandidate() != null;
+        boolean serverHit = serverMatch.uniqueCandidate() != null;
         boolean netHit = netMatch.uniqueCandidate() != null;
         boolean gcpHit = gcpMatch.uniqueCandidate() != null;
-        int count = (jasHit ? 1 : 0) + (netHit ? 1 : 0) + (gcpHit ? 1 : 0);
+        int count = (serverHit ? 1 : 0) + (netHit ? 1 : 0) + (gcpHit ? 1 : 0);
 
         if (count == 1) {
-            if (jasHit) {
-                work.jasMatch = jasMatch;
+            if (serverHit) {
+                work.serverMatch = serverMatch;
                 work.asset = "Server";
-                work.matchMethod = jasResolved != null && jasResolved.matchMethod() != null ? jasResolved.matchMethod() : "JAS_SERVER_MATCH";
+                work.matchMethod = serverResolved != null && serverResolved.matchMethod() != null ? serverResolved.matchMethod() : "SERVER_SERVER_MATCH";
             } else if (netHit) {
-                work.jasMatch = netMatch;
+                work.serverMatch = netMatch;
                 work.asset = "Network";
                 work.matchMethod = networkResolved != null && networkResolved.matchMethod() != null ? networkResolved.matchMethod() : "NETWORK_MATCH";
             } else {
-                work.jasMatch = gcpMatch;
+                work.serverMatch = gcpMatch;
                 work.asset = "GCP/Cloud";
                 work.matchMethod = gcpResolved != null && gcpResolved.matchMethod() != null ? gcpResolved.matchMethod() : "GCP_CLOUD_MATCH";
             }
         } else if (count > 1) {
-            work.jasMatch = CmdbLookupResolver.MatchSet.ambiguous(count, List.of());
+            work.serverMatch = CmdbLookupResolver.MatchSet.ambiguous(count, List.of());
             work.asset = UNIDENTIFIED;
             work.reason = "MULTIPLE_ASSET_MATCHES";
         } else {
-            work.jasMatch = CmdbLookupResolver.MatchSet.unmatched();
+            work.serverMatch = CmdbLookupResolver.MatchSet.unmatched();
             work.asset = UNIDENTIFIED;
             work.reason = "NO_ASSET_MATCH";
         }
@@ -419,16 +419,16 @@ public class ReportToCmdbEnrichmentService {
         Work work = new Work(context);
         work.asset = null;
         if (context.target == null || context.target.isBlank()) {
-            work.jasMatch = CmdbLookupResolver.MatchSet.unmatched();
+            work.serverMatch = CmdbLookupResolver.MatchSet.unmatched();
             work.reason = "MISSING_TARGET";
             return work;
         }
         CmdbLookupResolver.TargetMatch resolved = targetMatches.get(
                 new CmdbLookupResolver.TargetInput(context.target, context.targetType));
-        work.jasMatch = resolved == null ? CmdbLookupResolver.MatchSet.unmatched() : resolved.match();
-        if (work.jasMatch.uniqueCandidate() != null) {
+        work.serverMatch = resolved == null ? CmdbLookupResolver.MatchSet.unmatched() : resolved.match();
+        if (work.serverMatch.uniqueCandidate() != null) {
             work.matchMethod = resolved.matchMethod() != null ? resolved.matchMethod() : "INVENTORY_MATCH";
-        } else if ("AMBIGUOUS".equals(work.jasMatch.status())) {
+        } else if ("AMBIGUOUS".equals(work.serverMatch.status())) {
             work.reason = "MULTIPLE_ASSET_MATCHES";
         } else {
             work.reason = "NO_ASSET_MATCH";
@@ -440,7 +440,7 @@ public class ReportToCmdbEnrichmentService {
         Set<UUID> ids = new HashSet<>();
         for (Work item : work) {
             CmdbLookupResolver.MatchSet match = switch (which) {
-                case "jas" -> item.jasMatch;
+                case "server" -> item.serverMatch;
                 case "owner" -> item.ownerMatch;
                 default -> item.applicationMatch;
             };
@@ -461,37 +461,37 @@ public class ReportToCmdbEnrichmentService {
     }
 
     private ReportRecordEnrichment toEntity(EnrichmentRun run, Work item) {
-        Map<String, Object> jas = item.jas;
-        String appName = field(jas, "Tu_AppName");
-        String applicationNameStatus = "MATCHED".equals(item.jasMatch.status())
+        Map<String, Object> server = item.server;
+        String appName = field(server, "Tu_AppName");
+        String applicationNameStatus = "MATCHED".equals(item.serverMatch.status())
                 ? (appName == null || appName.isBlank() ? "MISSING_APPLICATION_NAME" : "AVAILABLE")
                 : null;
-        String display = "APPSEC_FINDINGS_PT".equals(run.getReportSectionId())
+        String display = "appsec_findings_pt".equals(run.getReportType())
                 ? fallback(item.context.sourceValues.get("Primary Owner"), UNIDENTIFIED)
-                : ("MATCHED".equals(item.jasMatch.status()) ? fallback(appName, UNIDENTIFIED) : UNIDENTIFIED);
+                : ("MATCHED".equals(item.serverMatch.status()) ? fallback(appName, UNIDENTIFIED) : UNIDENTIFIED);
 
         Map<String, Object> enriched = new LinkedHashMap<>();
-        Map<String, Object> inventoryValues = jasValues(jas, appName);
-        enriched.put("jas", inventoryValues);
+        Map<String, Object> inventoryValues = serverValues(server, appName);
+        enriched.put("server", inventoryValues);
         enriched.put("inventory", inventoryValues);
-        enriched.put("headcount", headcountValues(item.headcount));
-        enriched.put("applicationInventory", appInventoryValues(item.applicationInventory));
+        enriched.put("ownerEmailMapping", ownerEmailMappingValues(item.ownerEmailMapping));
+        enriched.put("applicationInventory", applicationInventoryValues(item.applicationInventory));
         enriched.put("asset", item.asset);
         enriched.put("publicFacingApplication", inventoryValues.get("Public Facing Application"));
         enriched.put("applicationDisplay", display);
         enriched.put("applicationNameStatus", applicationNameStatus);
         enriched.put("targetType",
-                "APPSEC_FINDINGS_PT".equals(run.getReportSectionId()) ? "OWNER" : item.context.targetType);
-        enriched.put("targetMatchStatus", item.jasMatch.status());
+                "appsec_findings_pt".equals(run.getReportType()) ? "OWNER" : item.context.targetType);
+        enriched.put("targetMatchStatus", item.serverMatch.status());
         enriched.put("matchReason", item.reason);
         enriched.put("matchMethod", item.matchMethod);
-        enriched.put("ownerResolutionStatus", resolutionStatus(item.ownerMatch, item.jasMatch, item.ownerReference));
+        enriched.put("ownerResolutionStatus", resolutionStatus(item.ownerMatch, item.serverMatch, item.ownerReference));
         enriched.put("applicationResolutionStatus",
-                resolutionStatus(item.applicationMatch, item.jasMatch, item.applicationReference));
+                resolutionStatus(item.applicationMatch, item.serverMatch, item.applicationReference));
 
         Map<String, Object> candidates = new LinkedHashMap<>();
-        candidates.put("jasCandidateCount", item.jasMatch.candidateCount());
-        candidates.put("jasCandidateSourceRows", sourceRows(item.jasMatch.candidates()));
+        candidates.put("serverCandidateCount", item.serverMatch.candidateCount());
+        candidates.put("serverCandidateSourceRows", sourceRows(item.serverMatch.candidates()));
         candidates.put("ownerCandidateCount", item.ownerMatch == null ? 0 : item.ownerMatch.candidateCount());
         candidates.put("ownerCandidateSourceRows",
                 item.ownerMatch == null ? List.of() : sourceRows(item.ownerMatch.candidates()));
@@ -500,24 +500,24 @@ public class ReportToCmdbEnrichmentService {
         candidates.put("applicationCandidateSourceRows",
                 item.applicationMatch == null ? List.of() : sourceRows(item.applicationMatch.candidates()));
         try {
-            String originalTarget = "APPSEC_FINDINGS_PT".equals(run.getReportSectionId())
+            String originalTarget = "appsec_findings_pt".equals(run.getReportType())
                     ? item.context.sourceValues.get("Primary Owner")
                     : item.context.target;
-            String targetType = "APPSEC_FINDINGS_PT".equals(run.getReportSectionId()) ? "OWNER"
+            String targetType = "appsec_findings_pt".equals(run.getReportType()) ? "OWNER"
                     : item.context.targetType;
             return new ReportRecordEnrichment(run, item.context.record, 0, originalTarget,
-                    targetType, item.jasMatch.status(), item.reason, item.matchMethod, display,
-                    applicationNameStatus, resolutionStatus(item.ownerMatch, item.jasMatch, item.ownerReference),
-                    resolutionStatus(item.applicationMatch, item.jasMatch, item.applicationReference),
+                    targetType, item.serverMatch.status(), item.reason, item.matchMethod, display,
+                    applicationNameStatus, resolutionStatus(item.ownerMatch, item.serverMatch, item.ownerReference),
+                    resolutionStatus(item.applicationMatch, item.serverMatch, item.applicationReference),
                     json.writeValueAsString(enriched), json.writeValueAsString(candidates));
         } catch (Exception e) {
             throw new IllegalStateException("Could not serialize an enrichment result", e);
         }
     }
 
-    private String resolutionStatus(CmdbLookupResolver.MatchSet resolution, CmdbLookupResolver.MatchSet jasMatch,
+    private String resolutionStatus(CmdbLookupResolver.MatchSet resolution, CmdbLookupResolver.MatchSet serverMatch,
             String reference) {
-        if (!"MATCHED".equals(jasMatch.status()))
+        if (!"MATCHED".equals(serverMatch.status()))
             return "NOT_ATTEMPTED";
         if (reference == null || reference.isBlank())
             return "MISSING_REFERENCE";
@@ -583,15 +583,10 @@ public class ReportToCmdbEnrichmentService {
         return value.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
-    private Map<String, Object> headcountValues(Map<String, Object> data) {
+    private Map<String, Object> ownerEmailMappingValues(Map<String, Object> data) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("Preferred Name", fallback(field(data, "Preferred Name"), UNIDENTIFIED));
-        String email = fallback(field(data, "Associate's Email"), UNIDENTIFIED);
-        if (UNIDENTIFIED.equals(email))
-            email = fallback(field(data, "Associated's Email"), UNIDENTIFIED);
-        if (UNIDENTIFIED.equals(email))
-            email = fallback(field(data, "Email"), UNIDENTIFIED);
-        map.put("Associate's Email", email);
+        String email = fallback(field(data, "Email"), UNIDENTIFIED);
         map.put("Email", email);
         map.put("CM4", fallback(field(data, "CM4"), UNIDENTIFIED));
         map.put("CM5", fallback(field(data, "CM5"), UNIDENTIFIED));
@@ -599,7 +594,7 @@ public class ReportToCmdbEnrichmentService {
         return map;
     }
 
-    private Map<String, Object> appInventoryValues(Map<String, Object> data) {
+    private Map<String, Object> applicationInventoryValues(Map<String, Object> data) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("ApplicationId", fallback(field(data, "ApplicationId"), UNIDENTIFIED));
         map.put("Plan Application Owner 1", fallback(field(data, "Plan Application Owner 1"), UNIDENTIFIED));
@@ -607,10 +602,10 @@ public class ReportToCmdbEnrichmentService {
         return map;
     }
 
-    private Map<String, Object> jasValues(Map<String, Object> data, String appName) {
+    private Map<String, Object> serverValues(Map<String, Object> data, String appName) {
         Map<String, Object> selected = new LinkedHashMap<>();
         selected.put("Name", fallback(field(data, "Name"), fallback(sourceField(data, "Name"), UNIDENTIFIED)));
-        selected.put("Host", fallback(field(data, "Host"), UNIDENTIFIED));
+        selected.put("Hostname", fallback(field(data, "Hostname"), UNIDENTIFIED));
         selected.put("IP Address", fallback(field(data, "IP Address"), UNIDENTIFIED));
         selected.put("FQDN", fallback(field(data, "FQDN"), fallback(field(data, "Name"), UNIDENTIFIED)));
         selected.put("Tu_AppName", fallback(appName, UNIDENTIFIED));
@@ -650,8 +645,8 @@ public class ReportToCmdbEnrichmentService {
     }
 
     private String lowCardinalitySection(String section) {
-        return Set.of("GDP_VA_REPORT", "INTERNAL_VA_BRINQA", "WIZ", "VERIZON_26_NETWORK_PT", "PT_VERIZON_GCP",
-                "APPSEC_FINDINGS_PT").contains(section)
+        return Set.of("gcp_va", "internal_va", "wiz_va", "verizon_network_pt", "verizon_gcp_pt",
+                "appsec_findings_pt").contains(section)
                         ? section
                         : "OTHER";
     }
@@ -662,11 +657,11 @@ public class ReportToCmdbEnrichmentService {
 
     private static final class Work {
         private final SourceContext context;
-        private CmdbLookupResolver.MatchSet jasMatch = CmdbLookupResolver.MatchSet.unmatched();
+        private CmdbLookupResolver.MatchSet serverMatch = CmdbLookupResolver.MatchSet.unmatched();
         private CmdbLookupResolver.MatchSet ownerMatch = CmdbLookupResolver.MatchSet.unmatched();
         private CmdbLookupResolver.MatchSet applicationMatch = CmdbLookupResolver.MatchSet.unmatched();
-        private Map<String, Object> jas;
-        private Map<String, Object> headcount;
+        private Map<String, Object> server;
+        private Map<String, Object> ownerEmailMapping;
         private Map<String, Object> applicationInventory;
         private String ownerReference;
         private String applicationReference;
@@ -679,3 +674,4 @@ public class ReportToCmdbEnrichmentService {
         }
     }
 }
+

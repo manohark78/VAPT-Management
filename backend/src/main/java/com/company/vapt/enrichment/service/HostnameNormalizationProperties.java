@@ -14,3 +14,4 @@ public class HostnameNormalizationProperties {
     public List<String> getSuffixes() { return suffixes; }
     public void setSuffixes(List<String> suffixes) { this.suffixes = suffixes == null ? new ArrayList<>() : suffixes; }
 }
+

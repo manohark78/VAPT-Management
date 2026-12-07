@@ -1,6 +1,6 @@
 package com.company.vapt.ingestion.dto.response;
 
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
 
 import com.company.vapt.ingestion.entity.ImportBatch;
 
@@ -53,3 +53,4 @@ public record ImportBatchDto(
         );
     }
 }
+

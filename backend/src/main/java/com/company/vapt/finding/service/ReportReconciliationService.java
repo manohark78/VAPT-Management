@@ -5,7 +5,7 @@ import com.company.vapt.finding.repository.FourSnapshotComparisonRepository;
 import com.company.vapt.finding.repository.FourSnapshotComparisonRepository.Counts;
 import com.company.vapt.ingestion.entity.ImportBatch;
 import com.company.vapt.ingestion.service.ImportBatchService;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
 import com.company.vapt.report.domain.ReportSectionRegistry;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -35,7 +35,7 @@ public class ReportReconciliationService {
             Map.entry("application_name", "Application Name"), Map.entry("environment", "Environment"),
             Map.entry("owned_by", "Owner"), Map.entry("application_id", "Application ID"),
             Map.entry("remediation_date", "Remediation Date"), Map.entry("sla_due_at", "SLA Due At"),
-            Map.entry("headcount_email", "Headcount Email"), Map.entry("cm4", "CM4"),
+            Map.entry("owner_email", "Owner Email"), Map.entry("cm4", "CM4"),
             Map.entry("cm5", "CM5"), Map.entry("cm6", "CM6"),
             Map.entry("plan_application_owner_1", "Plan Application Owner 1"),
             Map.entry("plan_application_owner_2", "Plan Application Owner 2"),
@@ -60,7 +60,7 @@ public class ReportReconciliationService {
     public Reconciliation reconcile(String sectionKey, List<UUID> selectedIds, Authentication auth, int page, int requestedSize) {
         java.time.Instant startedAt = java.time.Instant.now();
         long startedNanos = System.nanoTime();
-        ReportSectionId section = sections.resolve(sectionKey);
+        ReportType section = sections.resolve(sectionKey);
         FindingWorkspaceService.UserContext user = workspace.context(auth);
         List<ImportBatch> committed = batches.getCommittedVersions(section).stream()
                 .filter(batch -> batch.getCompletedAt() != null)
@@ -110,7 +110,7 @@ public class ReportReconciliationService {
         CountsDto dto = new CountsDto(counts.newFindings(), counts.carriedFindings(),
                 complete ? counts.resolvedFindings() : null, complete ? counts.pendingReview() : null,
                 counts.returnedFindings(), counts.reopenedFindings(),
-                "APPSEC_FINDINGS_PT".equals(section.name()) ? "Record Id" : "UID");
+                "appsec_findings_pt".equals(section.name()) ? "Record Id" : "UID");
         java.util.List<UUID> selectedSnapshotIds = List.copyOf(ordered);
         log.info("operation=snapshot.comparison event=completed status=SUCCESS reportType={} scope={} actorId={} snapshotIds={} completeSnapshot={} page={} pageSize={} totalIdentities={} pageRows={} added={} carried={} resolved={} pendingReview={} returned={} reopened={} startedAt={} completedAt={} durationMs={}",
                 section.name(), user.admin() ? "ADMIN_ALL" : "USER_SCOPED", user.userId(), selectedSnapshotIds,
@@ -170,3 +170,4 @@ public class ReportReconciliationService {
     public record Reconciliation(List<Version> versions, List<TrendPoint> trend, CountsDto comparison,
             List<ComparisonEntry> entries, long totalIdentities, int page, int totalPages, int requiredSnapshots) { }
 }
+

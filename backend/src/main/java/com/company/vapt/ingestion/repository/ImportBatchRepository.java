@@ -2,55 +2,210 @@ package com.company.vapt.ingestion.repository;
 
 import com.company.vapt.ingestion.domain.ImportStatus;
 import com.company.vapt.ingestion.entity.ImportBatch;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.ingestion.entity.SourceFile;
+import com.company.vapt.report.domain.ReconciliationType;
+import com.company.vapt.report.domain.ReportType;
 import com.company.vapt.report.entity.ReportSection;
-
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.EntityGraph;
-import org.springframework.data.jpa.repository.Modifying;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
-import jakarta.persistence.LockModeType;
-import org.springframework.data.jpa.repository.Lock;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.List;
+import java.util.Map;
+import tools.jackson.databind.json.JsonMapper;
 
+/** Report-scoped import batch persistence. Table identifiers are selected only from ReportType. */
 @Repository
-public interface ImportBatchRepository extends JpaRepository<ImportBatch, UUID> {
+public class ImportBatchRepository {
+    private final JdbcTemplate jdbc;
+    private final tools.jackson.databind.ObjectMapper json = JsonMapper.builder().build();
 
-    @EntityGraph(attributePaths = {"sourceFile", "reportSection"})
-    Optional<ImportBatch> findByReportSectionIdAndActiveTrue(String reportSectionId);
+    public ImportBatchRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
-    @EntityGraph(attributePaths = {"sourceFile", "reportSection"})
-    Page<ImportBatch> findByReportSectionIdOrderByCreatedAtDesc(String reportSectionId, Pageable pageable);
+    public ImportBatch save(ImportBatch batch) {
+        ReportType type = ReportType.valueOf(batch.getReportSection().getId());
+        String table = table(type);
+        SourceFile file = batch.getSourceFile();
+        batch.setVersionNumber(batch.getVersionNumber() == null ? 0L : batch.getVersionNumber() + 1L);
+        String sql = "update " + table + " set file_name=?, stored_path=?, file_hash=?, hash_lock=?, file_size=?, status=?, stage=?, heartbeat_at=?, rows_done=?, total_rows=?, accepted_rows=?, rejected_rows=?, complete_snapshot=?, is_active=?, active_lock=?, version_number=?, error_message=?, error_details=?, diagnostics=?, uploaded_by=?, created_at=?, started_at=?, completed_at=? where id=?";
+        Object[] args = values(batch, file);
+        int n = jdbc.update(sql, args);
+        if (n == 0) {
+            jdbc.update("insert into " + table + " (file_name,stored_path,file_hash,hash_lock,file_size,status,stage,heartbeat_at,rows_done,total_rows,accepted_rows,rejected_rows,complete_snapshot,is_active,active_lock,version_number,error_message,error_details,diagnostics,uploaded_by,created_at,started_at,completed_at,id) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", args);
+        }
+        return batch;
+    }
 
-    @EntityGraph(attributePaths = {"sourceFile", "reportSection"})
-    Page<ImportBatch> findByReportSectionIdAndStatusOrderByCreatedAtDesc(
-            String reportSectionId, com.company.vapt.ingestion.domain.ImportStatus status, Pageable pageable);
+    public ImportBatch saveAndFlush(ImportBatch batch) { return save(batch); }
+    public ImportBatch getReferenceById(UUID id) {
+        return findById(id).orElseThrow(() -> new IllegalArgumentException("Unknown report import batch: " + id));
+    }
+    public boolean existsById(UUID id) { return findById(id).isPresent(); }
+    public long count() {
+        long total = 0;
+        for (ReportType type : ReportType.values()) total += jdbc.queryForObject("select count(*) from " + table(type), Long.class);
+        return total;
+    }
+    public List<ImportBatch> findAll() {
+        List<ImportBatch> all = new ArrayList<>();
+        for (ReportType type : ReportType.values())
+            all.addAll(jdbc.query("select * from " + table(type) + " order by created_at desc", mapper(type)));
+        return all;
+    }
+    public void deleteById(UUID id) {
+        for (ReportType type : ReportType.values()) {
+            String table = table(type);
+            Boolean found = jdbc.queryForObject("select exists(select 1 from " + table + " where id=?)", Boolean.class, id);
+            if (Boolean.TRUE.equals(found)) { jdbc.update("delete from " + table + " where id=?", id); return; }
+        }
+    }
 
-    @EntityGraph(attributePaths = {"sourceFile", "reportSection"})
-    List<ImportBatch> findByReportSectionIdAndStatusOrderByCreatedAtAsc(
-            String reportSectionId, com.company.vapt.ingestion.domain.ImportStatus status);
+    public Optional<ImportBatch> findByReportTypeAndActiveTrue(String reportType) {
+        return jdbc.query("select * from " + table(ReportType.valueOf(reportType)) + " where is_active=true order by created_at desc", mapper(ReportType.valueOf(reportType))).stream().findFirst();
+    }
 
-    boolean existsByReportSectionIdAndStatus(
-            String reportSectionId, com.company.vapt.ingestion.domain.ImportStatus status);
+    public Page<ImportBatch> findByReportTypeOrderByCreatedAtDesc(String reportType, Pageable page) {
+        return page(reportType, null, page);
+    }
 
-    @EntityGraph(attributePaths = {"sourceFile", "reportSection"})
-    @Query("select b from ImportBatch b where b.id = :id")
-    Optional<ImportBatch> findDtoById(@Param("id") UUID id);
+    public Page<ImportBatch> findByReportTypeAndStatusOrderByCreatedAtDesc(String reportType, ImportStatus status, Pageable page) {
+        return page(reportType, status, page);
+    }
 
-    boolean existsByIdAndReportSectionId(UUID id, String reportSectionId);
+    public List<ImportBatch> findByReportTypeAndStatusOrderByCreatedAtAsc(String reportType, ImportStatus status) {
+        ReportType type = ReportType.valueOf(reportType);
+        return jdbc.query("select * from " + table(type) + " where status=? order by created_at asc", mapper(type), status.name());
+    }
 
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select b from ImportBatch b where b.id = :id")
-    Optional<ImportBatch> lockById(@Param("id") UUID id);
+    public boolean existsByReportTypeAndStatus(String reportType, ImportStatus status) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from " + table(ReportType.valueOf(reportType)) + " where status=?)", Boolean.class, status.name()));
+    }
 
-    @Modifying(clearAutomatically = true)
-    @Query("UPDATE ImportBatch b SET b.active = false, b.activeSectionId = null WHERE b.reportSection.id = :sectionId AND b.active = true")
-    int deactivateActiveBatchForSection(@Param("sectionId") String sectionId);
+    public Optional<ImportBatch> findDtoById(UUID id) { return findById(id); }
+
+    public Optional<ImportBatch> findById(UUID id) {
+        if (id == null) return Optional.empty();
+        for (ReportType type : ReportType.values()) {
+            List<ImportBatch> found = jdbc.query("select * from " + table(type) + " where id=?", mapper(type), id);
+            if (!found.isEmpty()) return Optional.of(found.get(0));
+        }
+        return Optional.empty();
+    }
+
+    /** Merges non-row diagnostic metadata without replacing MIME or enrichment summaries. */
+    @SuppressWarnings("unchecked")
+    public void mergeDiagnostics(UUID id, Map<String, ?> additions) {
+        ImportBatch batch = findById(id).orElseThrow(() -> new IllegalArgumentException("Unknown report import batch: " + id));
+        ReportType type = ReportType.valueOf(batch.getReportSection().getId());
+        Map<String,Object> root;
+        try {
+            String current = batch.getDiagnostics();
+            root = current == null || current.isBlank() ? new java.util.LinkedHashMap<>()
+                    : json.readValue(current, json.getTypeFactory().constructMapType(Map.class,String.class,Object.class));
+        } catch (Exception invalid) {
+            root = new java.util.LinkedHashMap<>();
+            root.put("previousDiagnostics", batch.getDiagnostics());
+        }
+        for (Map.Entry<String,?> entry : additions.entrySet()) {
+            String key = entry.getKey(); Object value = entry.getValue();
+            if ("rowOutcomes".equals(key) && value instanceof Map<?,?> incoming) {
+                Object old = root.get(key);
+                Map<String,Object> outcomes = old instanceof Map<?,?> existing ? (Map<String,Object>) existing : new java.util.LinkedHashMap<>();
+                incoming.forEach((row,outcome)->outcomes.put(String.valueOf(row),outcome));
+                root.put(key,outcomes);
+            } else root.put(key,value);
+        }
+        try {
+            jdbc.update("update " + table(type) + " set diagnostics=? where id=?", json.writeValueAsString(root), id);
+        } catch (Exception failure) {
+            throw new IllegalStateException("Could not persist report batch diagnostics",failure);
+        }
+    }
+
+    public boolean existsByIdAndReportType(UUID id, String reportType) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from " + table(ReportType.valueOf(reportType)) + " where id=?)", Boolean.class, id));
+    }
+
+    public Optional<ImportBatch> lockById(UUID id) {
+        for (ReportType type : ReportType.values()) {
+            List<ImportBatch> found = jdbc.query("select * from " + table(type) + " where id=? for update", mapper(type), id);
+            if (!found.isEmpty()) return Optional.of(found.get(0));
+        }
+        return Optional.empty();
+    }
+
+    /** Serializes report commits using the existing per-report batch rows as the lock surface. */
+    public void lockReportBatches(String reportType) {
+        ReportType type = ReportType.valueOf(reportType);
+        jdbc.query("select id from " + table(type) + " order by id for update", (rs, row) -> rs.getObject(1));
+    }
+
+    public int deactivateActiveBatchForSection(String reportType) {
+        return jdbc.update("update " + table(ReportType.valueOf(reportType)) + " set is_active=false, active_lock=null where is_active=true");
+    }
+
+    private Page<ImportBatch> page(String reportType, ImportStatus status, Pageable page) {
+        ReportType type = ReportType.valueOf(reportType);
+        String where = status == null ? "" : " where status=?";
+        List<Object> args = new ArrayList<>();
+        if (status != null) args.add(status.name());
+        args.add(page.getPageSize()); args.add(page.getOffset());
+        List<ImportBatch> items = jdbc.query("select * from " + table(type) + where + " order by created_at desc limit ? offset ?", mapper(type), args.toArray());
+        long total = status == null
+                ? jdbc.queryForObject("select count(*) from " + table(type), Long.class)
+                : jdbc.queryForObject("select count(*) from " + table(type) + where, Long.class, status.name());
+        return new PageImpl<>(items, page, total);
+    }
+
+    private static String table(ReportType type) { return "import_" + type.name() + "_batch"; }
+    private static Object[] values(ImportBatch b, SourceFile f) {
+        return new Object[]{f.getOriginalFilename(), f.getStoragePath(), f.getSha256Checksum(),
+                (b.getStatus() == ImportStatus.FAILED || b.getStatus() == ImportStatus.CANCELLED) ? null : f.getSha256Checksum(),
+                f.getFileSizeBytes(), b.getStatus().name(), b.getStatus().name(), Timestamp.from(Instant.now()),
+                b.getRowsDone(), b.getTotalRows(),
+                b.getAcceptedRows(), b.getRejectedRows(), b.isCompleteSnapshot(), b.isActive(),
+                b.isActive() ? b.getReportSection().getId() : null, b.getVersionNumber(),
+                b.getErrorMessage(), b.getErrorDetails(), b.getDiagnostics(), f.getUploadedBy(), Timestamp.from(b.getCreatedAt()),
+                timestamp(b.getStartedAt()), timestamp(b.getCompletedAt()), b.getId()};
+    }
+    private static Timestamp timestamp(Instant v) { return v == null ? null : Timestamp.from(v); }
+
+    private static RowMapper<ImportBatch> mapper(ReportType type) {
+        return (rs, row) -> {
+            UUID id = rs.getObject("id", UUID.class);
+            String filename = rs.getString("file_name");
+            String path = rs.getString("stored_path");
+            String ext = filename != null && filename.lastIndexOf('.') >= 0 ? filename.substring(filename.lastIndexOf('.') + 1) : "";
+            String mime = extractDetectedContentType(rs.getString("diagnostics"));
+            if (mime == null) mime = java.net.URLConnection.guessContentTypeFromName(filename);
+            if (mime == null) mime = "application/octet-stream";
+            String uploadedBy = rs.getString("uploaded_by");
+            SourceFile file = new SourceFile(id, filename, path, rs.getLong("file_size"), mime, ext,
+                    rs.getString("file_hash"), uploadedBy);
+            ReconciliationType reconciliation = type == ReportType.appsec_findings_pt ? ReconciliationType.FINDING_ID_BASED : ReconciliationType.UID_BASED;
+            ReportSection section = new ReportSection(type.name(), type.name(), null, reconciliation, true);
+            return ImportBatch.restore(id, section, file, ImportStatus.valueOf(rs.getString("status")),
+                    rs.getLong("version_number"), rs.getBoolean("is_active"), rs.getBoolean("complete_snapshot"),
+                    rs.getInt("total_rows"), rs.getLong("rows_done"), rs.getInt("accepted_rows"), rs.getInt("rejected_rows"),
+                    rs.getString("error_message"), rs.getString("error_details"), rs.getString("diagnostics"), instant(rs, "created_at"),
+                    instant(rs, "started_at"), instant(rs, "completed_at"));
+        };
+    }
+    private static Instant instant(ResultSet rs, String col) throws SQLException { Timestamp t = rs.getTimestamp(col); return t == null ? null : t.toInstant(); }
+
+    private static String extractDetectedContentType(String diagnostics) {
+        if (diagnostics == null) return null;
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("\\\"detectedContentType\\\"\\s*:\\s*\\\"([A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+)\\\"").matcher(diagnostics);
+        return matcher.find() ? matcher.group(1) : null;
+    }
 }

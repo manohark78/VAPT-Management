@@ -22,6 +22,7 @@ public class FindingReconciliationFinalizer {
     public void fail(UUID id, String code, String message) {
         FindingReconciliationRun run = runs.findById(id).orElseThrow();
         run.fail(code, message, Instant.now());
+        runs.save(run);
         audit.recordInWorkflowTransaction(run.getActorUserId(), "ADMIN", "FINDING_RECONCILIATION_FAILED",
                 "FINDING_RECONCILIATION_RUN", id.toString(),
                 "section=" + run.getReportSection().getId() + ";batchId=" + run.getImportBatch().getId()
@@ -29,6 +30,7 @@ public class FindingReconciliationFinalizer {
     }
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markFailedWithoutAudit(UUID id, String code, String message) {
-        runs.findById(id).ifPresent(run -> run.fail(code, message, Instant.now()));
+        runs.findById(id).ifPresent(run -> { run.fail(code, message, Instant.now()); runs.save(run); });
     }
 }
+

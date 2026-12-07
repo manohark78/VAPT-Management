@@ -11,3 +11,4 @@ public record FindingHistoryItemDto(String kind, String action, String actorUser
         this(kind, action, actorUserId, detail, referenceId, at, status, null);
     }
 }
+

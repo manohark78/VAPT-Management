@@ -1,29 +1,24 @@
 package com.company.vapt.cmdb.entity;
 
-import jakarta.persistence.*;
-import org.hibernate.Length;
-
 import java.util.UUID;
 
-@Entity
-@Table(name = "cmdb_record", uniqueConstraints = @UniqueConstraint(name = "uq_cmdb_record_row", columnNames = {"version_id", "source_row_number"}))
+/** In-process inventory row projection; durable rows live in the typed inventory tables. */
 public class CmdbRecord {
-    @Id
     private UUID id;
-    @Column(name = "version_id", nullable = false)
     private UUID versionId;
-    @Column(name = "source_row_number", nullable = false)
     private int sourceRowNumber;
-    @Column(name = "record_key", nullable = false, length = 1000)
     private String recordKey;
-    @Column(name = "values_json", nullable = false, length = Length.LONG32)
     private String valuesJson;
 
     protected CmdbRecord() {
     }
 
     public CmdbRecord(UUID versionId, int row, String key, String values) {
-        this.id = UUID.randomUUID();
+        this(UUID.randomUUID(), versionId, row, key, values);
+    }
+
+    public CmdbRecord(UUID id, UUID versionId, int row, String key, String values) {
+        this.id = id;
         this.versionId = versionId;
         this.sourceRowNumber = row;
         this.recordKey = key;
@@ -50,3 +45,4 @@ public class CmdbRecord {
         return sourceRowNumber;
     }
 }
+

@@ -1,7 +1,7 @@
 package com.company.vapt.ingestion.storage;
 
 import com.company.vapt.common.exception.ValidationException;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -29,10 +29,6 @@ public class LocalDiskFileStorageService implements FileStorageService {
     private static final Logger log = LoggerFactory.getLogger(LocalDiskFileStorageService.class);
     private static final int BUFFER_SIZE = 8192; // 8 KB bounded buffer
 
-    // File magic byte signatures
-    private static final byte[] ZIP_MAGIC = new byte[]{0x50, 0x4B, 0x03, 0x04}; // .xlsx
-    private static final byte[] OLE2_MAGIC = new byte[]{(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1}; // .xls
-
     private final StorageProperties properties;
 
     public LocalDiskFileStorageService(StorageProperties properties) {
@@ -54,7 +50,7 @@ public class LocalDiskFileStorageService implements FileStorageService {
 
     @Override
     public StoredFile store(
-            ReportSectionId sectionId,
+            ReportType sectionId,
             InputStream inputStream,
             String originalFilename,
             String declaredContentType,
@@ -95,8 +91,6 @@ public class LocalDiskFileStorageService implements FileStorageService {
         }
 
         long totalBytesWritten = 0;
-        byte[] firstChunk = null;
-
         try (DigestInputStream dis = new DigestInputStream(inputStream, digest);
              OutputStream out = Files.newOutputStream(targetPath, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
 
@@ -104,11 +98,6 @@ public class LocalDiskFileStorageService implements FileStorageService {
             int bytesRead;
 
             while ((bytesRead = dis.read(buffer)) != -1) {
-                if (firstChunk == null && bytesRead > 0) {
-                    firstChunk = new byte[bytesRead];
-                    System.arraycopy(buffer, 0, firstChunk, 0, bytesRead);
-                }
-
                 totalBytesWritten += bytesRead;
 
                 if (totalBytesWritten > properties.getMaxFileSizeBytes()) {
@@ -134,16 +123,20 @@ public class LocalDiskFileStorageService implements FileStorageService {
             throw new ValidationException("Uploaded file is empty");
         }
 
-        // 6. Validate content signature against claimed extension
-        if (!validateContentSignature(extension, firstChunk)) {
+        // Detect the actual supported format from stored bytes. The suffix is retained
+        // for API compatibility but does not control parsing or media type.
+        String detectedFormat;
+        try {
+            detectedFormat = com.company.vapt.workbook.WorkbookReader.detectFormat(targetPath);
+        } catch (IllegalArgumentException unsupported) {
             deleteQuietly(targetPath);
-            throw new ValidationException("File content does not match expected format for extension: " + extension);
+            throw new ValidationException("File content is not a readable CSV, XLS, or XLSX workbook");
         }
 
         String sha256Hex = HexFormat.of().formatHex(digest.digest());
-        String contentType = (declaredContentType != null && !declaredContentType.trim().isEmpty())
-                ? declaredContentType.trim()
-                : determineDefaultContentType(extension);
+        // The response media type is derived from the stored bytes. Multipart headers and
+        // filename suffixes are caller-controlled and are not used as the detection source.
+        String contentType = determineDefaultContentType(detectedFormat);
 
         log.info("Stored source file: section={}, fileId={}, size={} bytes, sha256={}",
                 sectionId.name(), fileId, totalBytesWritten, sha256Hex);
@@ -234,41 +227,6 @@ public class LocalDiskFileStorageService implements FileStorageService {
         return extension;
     }
 
-    private boolean validateContentSignature(String extension, byte[] header) {
-        if (header == null || header.length == 0) {
-            return false;
-        }
-
-        return switch (extension) {
-            case ".xlsx" -> matchesMagic(header, ZIP_MAGIC);
-            case ".xls" -> matchesMagic(header, OLE2_MAGIC);
-            case ".csv" -> isLikelyTextContent(header);
-            default -> false;
-        };
-    }
-
-    private boolean matchesMagic(byte[] data, byte[] magic) {
-        if (data.length < magic.length) {
-            return false;
-        }
-        for (int i = 0; i < magic.length; i++) {
-            if (data[i] != magic[i]) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private boolean isLikelyTextContent(byte[] data) {
-        // Text files must not contain binary null bytes (0x00) in the header
-        for (byte b : data) {
-            if (b == 0x00) {
-                return false;
-            }
-        }
-        return true;
-    }
-
     private String determineDefaultContentType(String extension) {
         return switch (extension) {
             case ".csv" -> "text/csv";
@@ -288,3 +246,4 @@ public class LocalDiskFileStorageService implements FileStorageService {
         }
     }
 }
+

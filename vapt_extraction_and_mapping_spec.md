@@ -112,7 +112,7 @@ Normalize `Targets` and compare it independently against the `Hostname` column i
 | GCP Inventory | `GCP/Cloud` |
 | No match in any of the three inventories | `Unidentified` |
 
-These are three different asset categories, not a priority/fallback sequence. Do not implement JAS → Network → GCP as a priority order. Use all three inventory sources for Internal VA classification.
+These are three different asset categories, not a priority/fallback sequence. Do not implement SERVER → Network → GCP as a priority order. Use all three inventory sources for Internal VA classification.
 
 ### 5.2 Asset details retrieved from the matched inventory
 
@@ -404,7 +404,7 @@ The processed datasets must contain the following columns in the stated order. D
 - [ ] Do not extract `Severity` from Internal VA, GCP VA, WIZ VA, Verizon Network PT, or Verizon GCP PT.
 - [ ] Extract `Severity` and `Detailed Finding Description` for AppSec Findings PT.
 - [ ] Normalize hostnames before every `Targets` ↔ `Hostname` lookup.
-- [ ] For Internal VA, perform independent lookups against JAS, Network, and GCP inventories; do not use them as a priority/fallback chain.
+- [ ] For Internal VA, perform independent lookups against SERVER, Network, and GCP inventories; do not use them as a priority/fallback chain.
 - [ ] For Internal VA, assign `Asset` as `Server`, `Network`, `GCP/Cloud`, or `Unidentified` according to the matching inventory.
 - [ ] For the other vulnerability reports, use only the inventory specified in section 6 and do not add an `Asset` column.
 - [ ] Map `OwnedBy` → `Preferred Name` for vulnerability reports and map `Primary Owner` → `Preferred Name` for AppSec.
@@ -413,4 +413,3 @@ The processed datasets must contain the following columns in the stated order. D
 - [ ] Derive `AppTags`/`AppTags/Findings` from `Display name` using the decision order in section 8.
 - [ ] Produce each final dataset with exactly the output columns and order specified in section 9.
 - [ ] Do not overwrite or modify the original uploaded source files.
-

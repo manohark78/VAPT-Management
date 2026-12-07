@@ -11,3 +11,4 @@ public final class SanitizedLogException extends Exception {
         return new SanitizedLogException(failure);
     }
 }
+

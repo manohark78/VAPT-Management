@@ -114,13 +114,13 @@ class VaptApplicationTests {
     @Test
     void apiRequestMetricsRecordDurationAndFiniteOutcomesWithoutRouteLabels() throws Exception {
         long successBefore = metricCount("SUCCESS");
-        mockMvc.perform(get("/api/reports/sections")
+        mockMvc.perform(get("/api/reports")
                         .with(SecurityMockMvcRequestPostProcessors.user("metrics-admin").roles("ADMIN")))
                 .andExpect(status().isOk());
         assertThat(metricCount("SUCCESS")).isEqualTo(successBefore + 1);
 
         long clientErrorBefore = metricCount("CLIENT_ERROR");
-        mockMvc.perform(get("/api/reports/sections/UNKNOWN")
+        mockMvc.perform(get("/api/reports/UNKNOWN")
                         .with(SecurityMockMvcRequestPostProcessors.user("metrics-admin").roles("ADMIN")))
                 .andExpect(status().isNotFound());
         assertThat(metricCount("CLIENT_ERROR")).isEqualTo(clientErrorBefore + 1);

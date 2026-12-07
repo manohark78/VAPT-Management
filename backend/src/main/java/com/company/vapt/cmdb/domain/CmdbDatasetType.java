@@ -2,28 +2,31 @@ package com.company.vapt.cmdb.domain;
 
 import java.util.List;
 
+/** Canonical CMDB datasets. Server, Network and GCP rows share asset_inventory storage. */
 public enum CmdbDatasetType {
-    JAS("JAS Inventory", List.of("Host", "IP Address", "Name", "Tu_AppName", "Environment", "OwnedBy", "Application ID"), "IP Address"),
-    NETWORK("Network Inventory", List.of("Host", "IP Address", "Name", "Tu_AppName", "Environment", "OwnedBy", "Application ID"), "IP Address"),
-    GCP("GCP Inventory", List.of("Host", "IP Address", "Name", "Tu_AppName", "Environment", "OwnedBy", "Application ID"), "IP Address"),
-    APP_INVENTORY("ApplicationInventory", List.of("ApplicationId", "Plan Application Owner 1", "Plan Application Owner 2"), "ApplicationId"),
-    HEADCOUNT("TuHeadCount EE & CWR", List.of("Preferred Name", "Associate's Email", "CM4", "CM5", "CM6"), "Associate's Email");
+    SERVER("Server", List.of("Hostname", "IP Address", "Name", "Tu_AppName", "Environment", "OwnedBy", "Public Facing Application", "Application ID"), "Hostname"),
+    NETWORK("Network", List.of("Hostname", "IP Address", "Name", "Tu_AppName", "Environment", "OwnedBy", "Public Facing Application", "Application ID"), "Hostname"),
+    GCP("GCP", List.of("Hostname", "IP Address", "Name", "Tu_AppName", "Environment", "OwnedBy", "Public Facing Application", "Application ID"), "Hostname"),
+    APPLICATION_INVENTORY("Application Inventory", List.of("ApplicationId", "Plan Application Owner 1", "Plan Application Owner 2"), "ApplicationId"),
+    OWNER_EMAIL_MAPPING("Owner Email Mapping", List.of("Preferred Name", "Email", "CM4", "CM5", "CM6"), "Preferred Name");
 
     private final String displayName;
     private final List<String> fields;
     private final String keyField;
     CmdbDatasetType(String displayName, List<String> fields, String keyField) {
-        this.displayName = displayName; this.fields = fields; this.keyField = keyField;
+        this.displayName = displayName;
+        this.fields = fields;
+        this.keyField = keyField;
     }
     public String displayName() { return displayName; }
     public List<String> fields() { return fields; }
     public String keyField() { return keyField; }
     public boolean required(String field) {
         return switch (this) {
-            case HEADCOUNT -> field.equals("Associate's Email") || field.equals("Preferred Name");
-            case JAS -> field.equals("Host") || field.equals("IP Address") || field.equals("Name") || field.equals("Application ID");
-            case NETWORK, GCP -> field.equals("Host") || field.equals("IP Address") || field.equals("Application ID");
-            case APP_INVENTORY -> field.equals("ApplicationId");
+            case SERVER, NETWORK, GCP -> field.equals("Hostname");
+            case APPLICATION_INVENTORY -> field.equals("ApplicationId");
+            case OWNER_EMAIL_MAPPING -> field.equals("Preferred Name");
         };
     }
 }
+

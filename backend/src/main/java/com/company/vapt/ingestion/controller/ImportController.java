@@ -24,7 +24,7 @@ import com.company.vapt.ingestion.repository.*;
 import com.company.vapt.ingestion.storage.FileStorageService;
 import com.company.vapt.ingestion.storage.StorageException;
 import com.company.vapt.ingestion.storage.StoredFile;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
 import com.company.vapt.report.domain.ReportSectionRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,13 +52,13 @@ import java.util.UUID;
 /**
  * REST endpoints for import batch operations within a report section.
  *
- * Base path: /api/reports/sections/{sectionId}/imports
+ * Base path: /api/reports/{reportType}/imports
  *
  * Authorization: ADMIN only. USER access remains closed until a report-section
  * grant model is defined; UserScopeService currently covers assets/applications only.
  */
 @RestController
-@RequestMapping("/api/reports/sections/{sectionId}/imports")
+@RequestMapping("/api/reports/{reportType}/imports")
 @PreAuthorize("hasRole('ADMIN')")
 public class ImportController {
 
@@ -95,14 +95,14 @@ public class ImportController {
     }
 
     // -------------------------------------------------------------------------
-    // POST /api/reports/sections/{sectionId}/imports
+    // POST /api/reports/{reportType}/imports
     // Admin only: upload a source file and initialize a new import batch.
     // -------------------------------------------------------------------------
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<ImportBatchDto>> uploadImport(
-            @PathVariable String sectionId,
+            @PathVariable("reportType") String sectionId,
             @RequestParam("file") MultipartFile file,
             @RequestParam(defaultValue = "false") boolean completeSnapshot,
             Authentication authentication) {
@@ -142,7 +142,7 @@ public class ImportController {
         String correlationId = correlationId();
 
         // Validate section identifier
-        ReportSectionId resolvedSectionId = reportSectionRegistry.resolve(sectionId);
+        ReportType resolvedSectionId = reportSectionRegistry.resolve(sectionId);
 
         // Basic file presence check
         if (file == null || file.isEmpty()) {
@@ -206,13 +206,13 @@ public class ImportController {
     }
 
     // -------------------------------------------------------------------------
-    // GET /api/reports/sections/{sectionId}/imports
+    // GET /api/reports/{reportType}/imports
     // Paginated import history for a section.
     // -------------------------------------------------------------------------
 
     @GetMapping
     public ResponseEntity<ApiResponse<PageResponse<ImportBatchDto>>> listImports(
-            @PathVariable String sectionId,
+            @PathVariable("reportType") String sectionId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String status) {
@@ -220,7 +220,7 @@ public class ImportController {
         String correlationId = correlationId();
 
         // Validate section
-        ReportSectionId resolvedSectionId = reportSectionRegistry.resolve(sectionId);
+        ReportType resolvedSectionId = reportSectionRegistry.resolve(sectionId);
 
         // Clamp page size
         int clampedSize = Math.max(1, Math.min(size, MAX_PAGE_SIZE));
@@ -229,10 +229,10 @@ public class ImportController {
         Page<ImportBatch> batchPage;
         if (status != null && !status.isBlank()) {
             ImportStatus importStatus = parseStatus(status);
-            batchPage = importBatchRepository.findByReportSectionIdAndStatusOrderByCreatedAtDesc(
+            batchPage = importBatchRepository.findByReportTypeAndStatusOrderByCreatedAtDesc(
                     resolvedSectionId.name(), importStatus, pageable);
         } else {
-            batchPage = importBatchRepository.findByReportSectionIdOrderByCreatedAtDesc(
+            batchPage = importBatchRepository.findByReportTypeOrderByCreatedAtDesc(
                     resolvedSectionId.name(), pageable);
         }
 
@@ -241,16 +241,16 @@ public class ImportController {
     }
 
     // -------------------------------------------------------------------------
-    // GET /api/reports/sections/{sectionId}/imports/active
+    // GET /api/reports/{reportType}/imports/active
     // Returns the current active committed batch for a section, or null.
     // NOTE: This path MUST be declared before /{batchId} to avoid ambiguity.
     // -------------------------------------------------------------------------
 
     @GetMapping("/active")
-    public ResponseEntity<ApiResponse<ImportBatchDto>> getActiveBatch(@PathVariable String sectionId) {
+    public ResponseEntity<ApiResponse<ImportBatchDto>> getActiveBatch(@PathVariable("reportType") String sectionId) {
         String correlationId = correlationId();
 
-        ReportSectionId resolvedSectionId = reportSectionRegistry.resolve(sectionId);
+        ReportType resolvedSectionId = reportSectionRegistry.resolve(sectionId);
 
         Optional<ImportBatch> activeBatch = importBatchService.getActiveBatch(resolvedSectionId);
 
@@ -259,23 +259,23 @@ public class ImportController {
     }
 
     // -------------------------------------------------------------------------
-    // GET /api/reports/sections/{sectionId}/imports/{batchId}
+    // GET /api/reports/{reportType}/imports/{batchId}
     // Full batch detail including stage breakdown.
     // Verifies that batchId belongs to sectionId (IDOR protection).
     // -------------------------------------------------------------------------
 
     @GetMapping("/{batchId}")
     public ResponseEntity<ApiResponse<ImportBatchDetailDto>> getBatchDetail(
-            @PathVariable String sectionId,
+            @PathVariable("reportType") String sectionId,
             @PathVariable UUID batchId) {
 
         String correlationId = correlationId();
 
         // Validate section
-        ReportSectionId resolvedSectionId = reportSectionRegistry.resolve(sectionId);
+        ReportType resolvedSectionId = reportSectionRegistry.resolve(sectionId);
 
         // IDOR check: batch must belong to this section
-        boolean belongs = importBatchRepository.existsByIdAndReportSectionId(
+        boolean belongs = importBatchRepository.existsByIdAndReportType(
                 batchId, resolvedSectionId.name());
         if (!belongs) {
             throw new ResourceNotFoundException("ImportBatch", batchId.toString());
@@ -288,7 +288,7 @@ public class ImportController {
     }
 
     @PostMapping("/{batchId}/reconciliation/retry")
-    public ResponseEntity<ApiResponse<ImportBatchDto>> retryReconciliation(@PathVariable String sectionId,
+    public ResponseEntity<ApiResponse<ImportBatchDto>> retryReconciliation(@PathVariable("reportType") String sectionId,
             @PathVariable UUID batchId) {
         ImportBatch batch = importBatchService.getBatch(batchId);
         if (!sectionId.equals(batch.getReportSection().getId()))
@@ -327,3 +327,4 @@ public class ImportController {
         return "IMPORT_PROCESSING_FAILED";
     }
 }
+

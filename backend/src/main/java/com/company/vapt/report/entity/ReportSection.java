@@ -2,13 +2,16 @@ package com.company.vapt.report.entity;
 
 import com.company.vapt.report.domain.ReconciliationType;
 import jakarta.persistence.*;
+import org.hibernate.annotations.Immutable;
+import org.hibernate.annotations.Subselect;
 import java.time.Instant;
 
 /**
  * JPA entity representing a canonical report section in the database.
  */
 @Entity
-@Table(name = "report_section")
+@Immutable
+@Subselect("select 'gcp_va' as id,'GCP VA' as display_name,'GCP Vulnerability Assessment' as description,'UID_BASED' as reconciliation_type,true as enabled,current_timestamp as created_at,current_timestamp as updated_at union all select 'internal_va','Internal VA Brinqa','Internal Vulnerability Assessment via Brinqa platform','UID_BASED',true,current_timestamp,current_timestamp union all select 'wiz_va','Wiz','Wiz Cloud Security Assessment','UID_BASED',true,current_timestamp,current_timestamp union all select 'verizon_network_pt','Verizon Network PT','Verizon Network Penetration Test','UID_BASED',true,current_timestamp,current_timestamp union all select 'verizon_gcp_pt','Verizon GCP PT','Verizon GCP Cloud Penetration Test','UID_BASED',true,current_timestamp,current_timestamp union all select 'appsec_findings_pt','AppSec Findings PT','Application Security Penetration Testing Findings','FINDING_ID_BASED',true,current_timestamp,current_timestamp")
 public class ReportSection {
 
     @Id
@@ -97,3 +100,4 @@ public class ReportSection {
         return updatedAt;
     }
 }
+

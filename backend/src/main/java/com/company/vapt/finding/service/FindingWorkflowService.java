@@ -20,7 +20,8 @@ import com.company.vapt.finding.repository.*;
 import com.company.vapt.user.service.UserScopeService;
 import com.company.vapt.user.domain.AppUser;
 import com.company.vapt.user.repository.AppUserRepository;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
+import com.company.vapt.ingestion.repository.ImportBatchRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -36,7 +37,7 @@ import java.util.*;
 public class FindingWorkflowService {
     private final FindingWorkspaceService workspace;
     private final FindingRepository findings;
-    private final SectionObservationRepository sectionObservations;
+    private final ReportFindingRepository reportFindings;
     private final FindingEventRepository events;
     private final FindingCommentRepository comments;
     private final FindingCommentRevisionRepository commentRevisions;
@@ -46,14 +47,15 @@ public class FindingWorkflowService {
     private final UserScopeService scopes;
     private final AuditService audit;
     private final AppUserRepository appUsers;
+    private final ImportBatchRepository batches;
 
-    public FindingWorkflowService(FindingWorkspaceService workspace, FindingRepository findings,
-                                  SectionObservationRepository sectionObservations, FindingEventRepository events, FindingCommentRepository comments, FindingCommentRevisionRepository commentRevisions,
+    public FindingWorkflowService(FindingWorkspaceService workspace, FindingRepository findings, ReportFindingRepository reportFindings,
+                                  FindingEventRepository events, FindingCommentRepository comments, FindingCommentRevisionRepository commentRevisions,
                                   FindingRemediationActionRepository actions, FindingRcaRepository rcas, ReportSectionRepository sections,
-                                  UserScopeService scopes, AuditService audit, AppUserRepository appUsers) {
+                                  UserScopeService scopes, AuditService audit, AppUserRepository appUsers, ImportBatchRepository batches) {
         this.workspace = workspace;
         this.findings = findings;
-        this.sectionObservations = sectionObservations;
+        this.reportFindings = reportFindings;
         this.events = events;
         this.comments = comments;
         this.commentRevisions = commentRevisions;
@@ -63,13 +65,14 @@ public class FindingWorkflowService {
         this.scopes = scopes;
         this.audit = audit;
         this.appUsers = appUsers;
+        this.batches = batches;
     }
 
     @Transactional(readOnly = true)
     public PageResponse<FindingCommentDto> comments(String sectionId, String ip, String application, String tag, Authentication auth, int page, int size) {
         FindingWorkspaceService.UserContext actor = workspace.context(auth);
         validateContext(sectionId, ip, application, tag, actor);
-        Page<FindingComment> commentPage = comments.findByReportSectionIdAndIpAddressIgnoreCaseAndApplicationNameIgnoreCaseAndAppTagIgnoreCaseOrderByCreatedAtDesc(
+        Page<FindingComment> commentPage = comments.findByReportTypeAndIpAddressIgnoreCaseAndApplicationNameIgnoreCaseAndAppTagIgnoreCaseOrderByCreatedAtDesc(
                 sectionId, ip, application, tag, PageRequest.of(Math.max(0, page), Math.max(1, Math.min(100, size)), Sort.by("createdAt").descending()));
         Map<String, String> names = actorDisplayNames(commentPage.getContent().stream().map(FindingComment::getActorUserId).toList());
         return PageResponse.from(commentPage.map(c -> FindingCommentDto.from(c, names.get(c.getActorUserId()))));
@@ -79,9 +82,7 @@ public class FindingWorkflowService {
     public PageResponse<FindingCommentDto> commentsForFinding(UUID findingId, Authentication auth, int page, int size) {
         FindingWorkspaceService.UserContext actor = workspace.context(auth);
         Finding finding = authorizedFinding(findingId, actor);
-        FindingObservation latest = sectionObservations.findFirstByFindingIdOrderByObservedAtDesc(finding.getReportSection().getId(), findingId)
-                .orElseThrow(() -> new ResourceNotFoundException("Finding", findingId.toString()));
-        validateContext(latest.getReportSection().getId(), latest.getIpAddress(), latest.getApplicationName(), latest.getAppTag(), actor);
+        validateContext(finding.getReportSection().getId(), finding.getIpAddress(), finding.getApplicationName(), finding.getAppTag(), actor);
         Page<FindingComment> commentPage = comments.findByFindingIdAndDeletedFalseOrderByCreatedAtDesc(findingId,
                 PageRequest.of(Math.max(0, page), Math.max(1, Math.min(100, size)), Sort.by("createdAt").descending()));
         Map<String, String> names = actorDisplayNames(commentPage.getContent().stream().map(FindingComment::getActorUserId).toList());
@@ -97,8 +98,7 @@ public class FindingWorkflowService {
         Finding finding = null;
         if (findingId != null) {
             finding = authorizedFinding(findingId, actor);
-            FindingObservation latest = sectionObservations.findFirstByFindingIdOrderByObservedAtDesc(finding.getReportSection().getId(), findingId).orElseThrow();
-            if (!sectionId.equals(latest.getReportSection().getId()) || !same(ip, latest.getIpAddress()) || !same(application, latest.getApplicationName()) || !same(tag, latest.getAppTag()))
+            if (!sectionId.equals(finding.getReportSection().getId()) || !same(ip, finding.getIpAddress()) || !same(application, finding.getApplicationName()) || !same(tag, finding.getAppTag()))
                 throw new ResourceNotFoundException("Finding", findingId.toString());
         }
         var section = sections.findById(sectionId).orElseThrow(() -> new ResourceNotFoundException("ReportSection", sectionId));
@@ -124,6 +124,7 @@ public class FindingWorkflowService {
         Instant now = Instant.now();
         String updatedText = text.trim();
         comment.updateText(updatedText, now);
+        comments.save(comment);
         commentRevisions.save(new FindingCommentRevision(UUID.randomUUID(), comment, (int) commentRevisions.countByCommentId(commentId) + 1, "EDITED", updatedText, actor.actorId(), now));
         audit.recordInWorkflowTransaction(actor.actorId(), actor.admin() ? "ADMIN" : "USER", "FINDING_COMMENT_EDITED", "FINDING_COMMENT", commentId.toString(), "findingId=" + comment.getFinding().getId());
         return FindingCommentDto.from(comment, actorDisplayName(comment.getActorUserId()));
@@ -141,6 +142,7 @@ public class FindingWorkflowService {
             Instant now = Instant.now();
             commentRevisions.save(new FindingCommentRevision(UUID.randomUUID(), comment, (int) commentRevisions.countByCommentId(commentId) + 1, "DELETED", comment.getCommentText(), actor.actorId(), now));
             comment.softDelete(now);
+            comments.save(comment);
             audit.recordInWorkflowTransaction(actor.actorId(), actor.admin() ? "ADMIN" : "USER", "FINDING_COMMENT_DELETED", "FINDING_COMMENT", commentId.toString(), "findingId=" + comment.getFinding().getId());
         }
     }
@@ -205,8 +207,6 @@ public class FindingWorkflowService {
         FindingWorkspaceService.UserContext actor = workspace.context(auth);
         Finding finding = authorizedFinding(findingId, actor);
         List<FindingHistoryItemDto> items = new ArrayList<>();
-        for (FindingObservation o : sectionObservations.findByFindingIdOrderByObservedAtDesc(finding.getReportSection().getId(), findingId))
-            items.add(new FindingHistoryItemDto("OBSERVATION", o.getClassification(), null, "batch=" + o.getImportBatch().getId(), null, o.getObservedAt(), o.getFinding().getLifecycleState()));
         for (FindingEvent e : events.findByFindingIdOrderByOccurredAtAsc(findingId))
             items.add(new FindingHistoryItemDto("LIFECYCLE", e.getEventType(), e.getActorUserId(), e.getDetails(), null, e.getOccurredAt(), null));
         for (FindingRemediationAction a : actions.findByFindingIdOrderByCreatedAtDesc(findingId))
@@ -246,6 +246,7 @@ public class FindingWorkflowService {
         if (note != null && note.length() > 1000)
             throw new ValidationException("Review note exceeds the supported length");
         rca.review(actor.actorId(), approve, note, Instant.now());
+        rcas.save(rca);
         events.save(new FindingEvent(UUID.randomUUID(), finding, rca.getReopenEvent().getImportBatch(), rca.getReopenEvent().getSourceRecord(), approve ? "RCA_APPROVED" : "RCA_REJECTED", Instant.now(), actor.actorId(), "RCA review completed"));
         audit.recordInWorkflowTransaction(actor.actorId(), "ADMIN", "FINDING_RCA_REVIEWED", "FINDING", findingId.toString(), "rcaId=" + rcaId + ";decision=" + (approve ? "APPROVED" : "REJECTED"));
         return FindingRcaDto.from(rca);
@@ -257,41 +258,41 @@ public class FindingWorkflowService {
         if (!actor.admin())
             throw new org.springframework.security.access.AccessDeniedException("Administrator closure review is required");
         Finding finding = authorizedFinding(findingId, actor);
-        FindingObservation missing = sectionObservations.findFirstByFindingIdAndClassificationOrderByObservedAtDesc(finding.getReportSection().getId(), findingId, "MISSING_FROM_COMPLETE_SNAPSHOT").orElseThrow(() -> new ValidationException("Finding is not missing from a complete snapshot"));
-        if (!missing.getImportBatch().isCompleteSnapshot())
+        ReportType reportType=ReportType.valueOf(finding.getReportSection().getId());
+        UUID missingBatchId=reportFindings.latestMissingBatch(reportType,findingId).orElseThrow(() -> new ValidationException("Finding is not missing from a complete snapshot"));
+        var missingBatch=batches.findById(missingBatchId).orElseThrow(() -> new ResourceNotFoundException("ImportBatch",missingBatchId.toString()));
+        if (!missingBatch.isCompleteSnapshot())
             throw new ValidationException("Only a declared complete snapshot can support this closure");
         if (reason == null || reason.isBlank() || reason.length() > 500)
             throw new ValidationException("Closure reason must contain 1 to 500 characters");
         if ("CLOSED".equals(finding.getLifecycleState())) return;
         Instant now = Instant.now();
         finding.close(actor.actorId(), reason, now);
-        events.save(new FindingEvent(UUID.randomUUID(), finding, missing.getImportBatch(), null, "CLOSED", now, actor.actorId(), "Administrator confirmed absence from complete snapshot"));
-        events.save(new FindingEvent(UUID.randomUUID(), finding, missing.getImportBatch(), null, "RESOLVED", now, actor.actorId(), "Administrator approved resolution after complete snapshot review"));
-        audit.recordInWorkflowTransaction(actor.actorId(), "ADMIN", "FINDING_CLOSED", "FINDING", findingId.toString(), "batchId=" + missing.getImportBatch().getId() + ";reason=" + reason);
+        reportFindings.updateLifecycle(reportType, finding, missingBatchId);
+        events.save(new FindingEvent(UUID.randomUUID(), finding, missingBatch, null, "CLOSED", now, actor.actorId(), "Administrator confirmed absence from complete snapshot"));
+        events.save(new FindingEvent(UUID.randomUUID(), finding, missingBatch, null, "RESOLVED", now, actor.actorId(), "Administrator approved resolution after complete snapshot review"));
+        audit.recordInWorkflowTransaction(actor.actorId(), "ADMIN", "FINDING_CLOSED", "FINDING", findingId.toString(), "batchId=" + missingBatchId + ";reason=" + reason);
     }
 
     private Finding authorizedFinding(UUID id, FindingWorkspaceService.UserContext actor) {
         Finding finding = findings.findById(id).orElseThrow(() -> new ResourceNotFoundException("Finding", id.toString()));
-        if (!ReportSectionId.APPSEC_FINDINGS_PT.name().equals(finding.getReportSection().getId())) {
-            FindingObservation latest = sectionObservations.findFirstByFindingIdOrderByObservedAtDesc(finding.getReportSection().getId(), id).orElseThrow(() -> new ResourceNotFoundException("Finding", id.toString()));
+        if (!ReportType.appsec_findings_pt.name().equals(finding.getReportSection().getId())) {
             // Return the same not-found response for unknown and out-of-scope IDs to avoid IDOR probing.
-            if (!scopes.hasAccess(actor.userId(), latest.getIpAddress(), latest.getApplicationName()))
+            if (!scopes.hasAccess(actor.userId(), finding.getIpAddress(), finding.getApplicationName()))
                 throw new ResourceNotFoundException("Finding", id.toString());
         } else {
             // AppSec has no approved USER scope mapping. Keep its identity-based workflow ADMIN-only.
             if (!actor.admin()) throw new ResourceNotFoundException("Finding", id.toString());
-            sectionObservations.findFirstByFindingIdOrderByObservedAtDesc(finding.getReportSection().getId(), id)
-                    .orElseThrow(() -> new ResourceNotFoundException("Finding", id.toString()));
         }
         return finding;
     }
 
     private void validateContext(String section, String ip, String application, String tag, FindingWorkspaceService.UserContext actor) {
-        if (!Set.of("GDP_VA_REPORT", "INTERNAL_VA_BRINQA", "WIZ", "VERIZON_26_NETWORK_PT", "PT_VERIZON_GCP").contains(section))
+        if (!Set.of("gcp_va", "internal_va", "wiz_va", "verizon_network_pt", "verizon_gcp_pt").contains(section))
             throw new ValidationException("Comments are not enabled for this report section");
         if (blank(ip) || blank(application) || blank(tag))
             throw new ValidationException("IP, application and AppTag are required");
-        if (!sectionObservations.existsCurrentContext(section, ip, application, tag, actor.admin(), actor.userId()))
+        if (!reportFindings.existsCurrentContext(ReportType.valueOf(section), ip, application, tag, actor.admin(), actor.userId()))
             throw new ResourceNotFoundException("ReportContext", section + "/" + ip + "/" + application + "/" + tag);
     }
 
@@ -303,3 +304,4 @@ public class FindingWorkflowService {
         return value == null || value.isBlank();
     }
 }
+

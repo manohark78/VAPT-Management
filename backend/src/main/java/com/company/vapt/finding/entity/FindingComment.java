@@ -1,21 +1,20 @@
 package com.company.vapt.finding.entity;
 
 import com.company.vapt.report.entity.ReportSection;
-import jakarta.persistence.*;
-import org.hibernate.Length;
+import jakarta.persistence.Column;
+import jakarta.persistence.Id;
+import jakarta.persistence.Transient;
 import java.time.Instant;
 import java.util.UUID;
 
-@Entity
-@Table(name = "finding_comment")
 public class FindingComment {
     @Id private UUID id;
-    @ManyToOne(fetch = FetchType.LAZY, optional = false) @JoinColumn(name = "report_section_id") private ReportSection reportSection;
-    @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "finding_id") private Finding finding;
+    @Transient private ReportSection reportSection;
+    @Transient private Finding finding;
     @Column(name = "ip_address", nullable = false) private String ipAddress;
     @Column(name = "application_name", nullable = false) private String applicationName;
     @Column(name = "app_tag", nullable = false) private String appTag;
-    @Column(name = "comment_text", nullable = false, length = Length.LONG32) private String commentText;
+    @Column(name = "comment_text", nullable = false) private String commentText;
     @Column(name = "actor_user_id", nullable = false) private String actorUserId;
     @Column(name = "created_at", nullable = false) private Instant createdAt;
     @Column(name = "updated_at") private Instant updatedAt;
@@ -37,3 +36,4 @@ public class FindingComment {
     public void updateText(String text, Instant at){this.commentText=text;this.updatedAt=at;}
     public void softDelete(Instant at){this.deleted=true;this.updatedAt=at;}
 }
+

@@ -3,7 +3,6 @@ package com.company.vapt.enrichment.service;
 import com.company.vapt.audit.service.AuditService;
 import com.company.vapt.enrichment.repository.EnrichmentRunRepository;
 import com.company.vapt.enrichment.repository.ReportRecordEnrichmentRepository;
-import com.company.vapt.ingestion.repository.ReportImportRecordRepository;
 
 import com.company.vapt.enrichment.entity.EnrichmentRun;
 import com.company.vapt.enrichment.entity.ReportRecordEnrichment;
@@ -18,11 +17,8 @@ import java.util.UUID;
 public class EnrichmentResultPersistenceService {
     private final EnrichmentRunRepository runs;
     private final ReportRecordEnrichmentRepository results;
-    private final ReportImportRecordRepository reportRecords;
-
-    public EnrichmentResultPersistenceService(EnrichmentRunRepository runs, ReportRecordEnrichmentRepository results,
-                                              ReportImportRecordRepository reportRecords) {
-        this.runs = runs; this.results = results; this.reportRecords = reportRecords;
+    public EnrichmentResultPersistenceService(EnrichmentRunRepository runs, ReportRecordEnrichmentRepository results) {
+        this.runs = runs; this.results = results;
     }
 
     @Transactional
@@ -31,16 +27,17 @@ public class EnrichmentResultPersistenceService {
         EnrichmentRun run = runs.findById(runId).orElseThrow();
         for (ReportRecordEnrichment result : chunk) {
             result.setEnrichmentRun(run);
-            result.setSourceRecord(reportRecords.getReferenceById(result.getSourceRecord().getId()));
         }
         results.saveAll(chunk);
         run.addCounts(chunk.size(), matched, unmatched, ambiguous);
+        runs.save(run);
     }
 
     @Transactional
     public void complete(UUID runId) {
         EnrichmentRun run = runs.findById(runId).orElseThrow();
         run.complete();
+        runs.save(run);
     }
 
     /** Failure status and failure audit commit independently of report activation. */
@@ -48,8 +45,10 @@ public class EnrichmentResultPersistenceService {
     public void fail(UUID runId, String code, String message, com.company.vapt.audit.service.AuditService audit) {
         EnrichmentRun run = runs.findById(runId).orElseThrow();
         run.fail(code, message);
+        runs.save(run);
         audit.recordInWorkflowTransaction(run.getActorUserId(), "ADMIN", "REPORT_ENRICHMENT_FAILED",
                 "ENRICHMENT_RUN", runId.toString(), "batchId=" + run.getImportBatch().getId()
                         + ";diagnostic=" + code + ";processed=" + run.getProcessedRows());
     }
 }
+

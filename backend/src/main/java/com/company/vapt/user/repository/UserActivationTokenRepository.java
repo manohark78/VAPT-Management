@@ -19,3 +19,4 @@ public interface UserActivationTokenRepository extends JpaRepository<UserActivat
     @Query("select token from UserActivationToken token where token.tokenHash = :hash")
     Optional<UserActivationToken> findByTokenHashForUpdate(@Param("hash") String hash);
 }
+

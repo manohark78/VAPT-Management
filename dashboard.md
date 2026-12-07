@@ -31,7 +31,7 @@ The dashboard must use the enriched values produced by the existing mapping proc
 
 | Report section | Inventory enrichment source | Asset Type graph |
 |---|---|---|
-| Internal VA Brinqa | JAS + Network + GCP inventories independently | Yes — use the `Asset` field |
+| Internal VA Brinqa | SERVER + Network + GCP inventories independently | Yes — use the `Asset` field |
 | GCP VA | GCP Inventory only | No |
 | WIZ VA | GCP Inventory only | No |
 | Verizon Network PT | Network Inventory only | No |
@@ -39,7 +39,7 @@ The dashboard must use the enriched values produced by the existing mapping proc
 
 Internal VA `Asset` values are:
 
-- JAS Inventory match → `Server`
+- SERVER Inventory match → `Server`
 - Network Inventory match → `Network`
 - GCP Inventory match → `GCP/Cloud`
 - No matching inventory → `Unidentified`

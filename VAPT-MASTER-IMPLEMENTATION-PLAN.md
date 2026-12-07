@@ -133,13 +133,13 @@ Monthly partitioning for the six high-volume observation tables is a candidate, 
 ### Six independent report types
 
 1. Internal VA Brinqa
-2. GCP VA (existing code/handoff has a `GDP_VA_REPORT` canonical identifier; verify the business label before changing keys)
+2. GCP VA (existing code/handoff has a `GCP_VA_REPORT` canonical identifier; verify the business label before changing keys)
 3. WIZ VA
 4. Verizon Network PT
 5. Verizon GCP PT
 6. AppSec Findings PT
 
-Each report has its own upload history, active snapshot, finding namespace, dashboard context, reconciliation, and observation storage. Never combine Internal VA Brinqa with GCP/GDP VA.
+Each report has its own upload history, active snapshot, finding namespace, dashboard context, reconciliation, and observation storage. Never combine Internal VA Brinqa with GCP/GCP VA.
 - Switching between report sections must not carry the previous section's local filters, Comments breadcrumbs, notices, selected finding, or dialog state into the next section. Section URLs must identify their section; browser history may restore a prior section's own route when navigating Back.
 
 ### Stable finding identity
@@ -169,7 +169,7 @@ AppSec grouping uses `Severity`. Final AppSec output must retain `Record Id` and
 ### Final output column counts
 
 - Internal VA Brinqa: 26 columns.
-- GCP/GDP VA, WIZ VA, Verizon Network PT, Verizon GCP PT: 25 columns each.
+- GCP/GCP VA, WIZ VA, Verizon Network PT, Verizon GCP PT: 25 columns each.
 - AppSec Findings PT: 9 columns after removing Finding ID.
 
 Use the established output-column definitions and exact ordering from the mapping specification and existing export service. Do not independently recreate column lists in multiple components. Reuse one authoritative section-aware definition where feasible.
@@ -186,7 +186,7 @@ Preserve the existing agreed AppTag extraction decision order and tests. Do not 
 
 Keep these datasets logically independent and versioned:
 
-1. Server Inventory (human-facing name; historically labelled JAS)
+1. Server Inventory (human-facing name; historically labelled SERVER)
 2. Network Inventory
 3. GCP Inventory
 4. Application Inventory
@@ -206,7 +206,7 @@ Application Inventory:
 
 `ApplicationId`, `Plan Application Owner 1`, `Plan Application Owner 2`.
 
-Headcount:
+Owner Email Mapping:
 
 `Preferred Name`, `Associated's Email`, `CM4`, `CM5`, `CM6`.
 
@@ -214,10 +214,10 @@ Headcount:
 
 - Internal VA performs independent lookup against Server, Network and GCP inventories. Asset classification is Server, Network, GCP/Cloud, or Unidentified when unmatched/ambiguous.
 - Verizon Network PT uses Network inventory only.
-- Verizon GCP PT, WIZ VA and GCP/GDP VA use GCP inventory only. Do not silently fall back to Server.
-- `OwnedBy` maps to Headcount `Preferred Name`; retrieve email and CM4/CM5/CM6.
+- Verizon GCP PT, WIZ VA and GCP/GCP VA use GCP inventory only. Do not silently fall back to Server.
+- `OwnedBy` maps to Owner Email Mapping `Preferred Name`; retrieve email and CM4/CM5/CM6.
 - `Application ID` maps to Application Inventory `ApplicationId`; retrieve the two Plan Application Owner fields.
-- AppSec Primary Owner maps to Headcount only; do not perform asset/application inventory mapping for AppSec.
+- AppSec Primary Owner maps to Owner Email Mapping only; do not perform asset/application inventory mapping for AppSec.
 - Normalize lookup keys without mutating original source values. Hostname short-label/FQDN matching must be unambiguous.
 - Missing source inventory column: `NA`. A present source column with no trustworthy row match: `Unidentified`.
 - Preserve CMDB version IDs used for enrichment on each report batch. Historical observations must not be rewritten when CMDB changes later.
@@ -369,7 +369,7 @@ The supplied source analysis reports one physical `finding_observation` table se
 The agreed direction is to keep the report observations physically independent:
 
 1. `internal_va_observation`
-2. `gcp_va_observation` (confirm whether the legacy GDP canonical identifier is actually a naming error before renaming any section key)
+2. `gcp_va_observation` (confirm whether the legacy GCP canonical identifier is actually a naming error before renaming any section key)
 3. `wiz_va_observation`
 4. `appsec_findings_observation`
 5. `verizon_network_pt_observation`
@@ -590,7 +590,7 @@ Work in small phases. Do not start the six-table migration before the current us
 ### Phase 6 — Six physical report observation tables
 
 **Tasks**
-- Confirm final report names/canonical IDs, especially the existing GDP vs GCP VA naming discrepancy.
+- Confirm final report names/canonical IDs, especially the existing GCP vs GCP VA naming discrepancy.
 - Design six observation tables and shared common identity/batch references.
 - Preserve separate source and enrichment values and exact CMDB version lineage.
 - Add forward migrations and bounded, restartable backfill from `finding_observation`.
@@ -868,3 +868,51 @@ Migration-only execution on a new temporary, empty plain-H2 file database applie
 ### Hibernate startup mapping correction — 2026-11-30
 
 The reported `missing table [cmdb_lookup_index_progress]` comes from a schema-version mismatch: `CmdbLookupIndexProgress` is a current JPA entity, the table is created by V22, and the prior H2 Flyway target stopped at V16. H2 now defaults to target V23; `VAPT_FLYWAY_TARGET` remains an explicit override and PostgreSQL still requires it. This only advances schema migrations: V17 remains schema-only and observation reads remain `legacy` by default, so no data backfill or cutover runs automatically. Migration V17–V23 succeeded against a temporary copy of the existing V16 H2 database (7 migrations applied; current V23). The original database and uploads were untouched. Spring/Hibernate startup remains unverified because Maven is unavailable.
+
+## Phase 2 implementation checkpoint — 2026-12-06
+
+Phase 2 is in progress and is **not ready for approval**. Work completed so far: the approved V1 baseline is the only remaining SQL migration in the common directory; legacy H2/PostgreSQL migration files were removed; H2/PostgreSQL Flyway locations and clean-disabled settings were aligned; a lowercase canonical `ReportType` enum was introduced; the backend/test/docs identifier replacements have begun; a shared workbook utility was added and wired to report/CMDB content detection; report extraction now checks required columns, scans 100 rows, preserves literal NA and drops whitespace-only values to null; AppTags matching is case-insensitive; and spec 4.3 hostname matching uses first labels only.
+
+Not complete: the JPA entities, repositories, services and controllers still have dependencies on `report_section`, shared `finding`, raw `report_import_record`/observation tables, generic CMDB version/record tables, and obsolete lookup/backfill tables. The new baseline and current entity model therefore do not yet validate or provide a runnable application. New API routes, hash-lock lifecycle, complete shared WorkbookReader and CMDB shared-table persistence remain outstanding. No Phase 2 tests or application startup were run. `mvn` and Maven wrapper scripts are not available in this checkout.
+
+The next implementation work is to finish the per-report persistence refactor and preserve comments/revisions, remediation, RCA review, audit, lineage, diagnostics, history, exports, dashboards and authorization before requesting Phase 2 approval.
+
+### Phase 2 continuation — implementation gate remains open (2026-12-06)
+
+Maven/JDK execution is now available. The backend compiles with tests skipped, and the approved V1 SQL executes on disposable in-memory H2. These checks do not establish entity/schema or runtime compatibility. The legacy shared persistence path remains active across reports, imports, CMDB, comments, reconciliation, and exports. Canonical route templates have started moving to `/api/reports/{reportType}/...`, but caller compatibility and route tests have not been validated. Continue Phase 2 through the complete backend migration and disposable H2/PostgreSQL acceptance gates; Phase 3 remains prohibited until approval.
+
+Report-scoped backend controller templates now use `/api/reports/{reportType}/...`, including enrichment history, while run-status/result endpoints retain their admin scope. Test-source compilation passes after these route updates. Frontend URL migration remains outside Phase 2 and is not yet compatible with the backend templates.
+
+The CMDB persistence slice is now being converted to V1: batch metadata uses `cmdb_import_batch`; rows use the three typed inventory tables; removed legacy CMDB entities include generic dataset/record, field-profile and persisted lookup-index/progress models. Lookup projections are bounded in-process; activation/snapshot operations lock per-dataset batch rows; `hash_lock` is enforced and released on failure. Compile and focused cache-test evidence is recorded in `IMPLEMENTATION-PROGRESS.md`. The rest of the report/import/workflow persistence conversion and H2 startup validation remain open.
+
+Clean test-source compilation now passes; the focused canonical report registry test passes. An isolated Spring/H2 context applies V1 but fails Hibernate validation at the legacy `cmdb_dataset` mapping. A static comparison found 22 legacy entity tables absent from the approved baseline. Keep the schema unchanged and finish migrating entities, repositories, services, and native queries before retrying full runtime validation. Do not begin Phase 3.
+
+Latest Phase 2 checkpoint (2026-12-06): CMDB storage has since moved off the legacy tables to `cmdb_import_batch` and the three typed inventory tables; old CMDB dataset, profile and index persistence models were removed. `mvn clean compile` passes. The Spring context test was rerun on test-profile in-memory H2: Hibernate now fails at the next remaining legacy table, `enrichment_run`, after a CMDB `TEXT`/`VARCHAR` mapping adjustment (no V1 edit). This checkpoint supersedes the earlier `cmdb_dataset` failure and the claims that no tests were run; Phase 2 remains incomplete. Golden capture was not run because it writes expected files, and PostgreSQL validation remains unavailable. Continue central report/import/workflow persistence conversion before any approval request.
+
+2026-12-07 import persistence checkpoint: the report batch and stage repositories now use `import_<r>_batch` and `import_<r>_batch_stage` through a canonical ReportType whitelist. Focused H2 tests pass for per-report scoping, stage timeline, SHA-256 hash-lock uniqueness and lock release on FAILED. However, `report_import_record` remains in the async reconciliation workflow and finding/enrichment JPA relationships still target obsolete tables; this increment is not a complete import conversion and no full context validation is possible yet. No V1 change was made. Golden capture remains unexecuted.
+
+The batch adapter now refreshes `heartbeat_at`, persists `rows_done`, and releases hash locks on FAILED or CANCELLED; the latter terminal status was previously approved. API compatibility is resolved without V1 changes: `sourceFileId` is an alias of `batchId` (no frontend consumer requires a distinct ID), while detected media type is stored in unused batch `diagnostics` and derived from actual bytes. The fresh context test after these changes still fails in Hibernate mapping at `EnrichmentRun.importBatch`, which points to the now non-entity batch class. Focused H2 tests cover concurrent hash-lock winner, different filenames, failure/cancellation release, retry, and byte-based media detection.
+
+Enrichment run summaries and per-row lineage now persist in batch diagnostics and `<r>_enrichment_lineage`. Focused disposable H2 tests validate run/result API data. Reconciliation events were also moved from the shared event entity to `<r>_reconciliation`. The latest fresh ApplicationContext test now fails at the remaining old `FindingObservation.importBatch` relationship. Finding/current-state repositories and four-snapshot presence/change storage remain the primary Phase 2 work; no V1 change was made.
+
+### Phase 2 persistence migration checkpoint (2026-12-07)
+
+- Per-report batch/stage, hash lock, diagnostics, enrichment lineage and reconciliation event JDBC paths are in progress. API compatibility is preserved with `sourceFileId=batchId` and byte-detected MIME in existing batch diagnostics.
+- Phase 2 remains incomplete: `FindingObservation` and `Finding` still depend on old persistence, raw rows still persist, and per-report presence/change plus comments, revisions, remediation and RCA are not converted. Fresh H2 context validation currently fails at the obsolete `FindingObservation.importBatch` JPA association. See `backend/CHANGES.md` for current test evidence and the unresolved H2 reconciliation constraint test.
+
+### Reconciliation event validation (2026-12-07)
+
+- The V1 reconciliation event allow-list matches the prior application migration vocabulary exactly. `FindingEventType` now enforces all 13 persisted values, and a disposable-H2 repository test writes/reads each value. The earlier `CHK_INTERNAL_VA_EVENT_TYPE` error came from test datasource replacement/closure, with a missing finding FK fixture exposed afterward. The configured datasource and fixture are corrected; V1 was not changed.
+- No completion claim: shared Finding/FindingObservation, raw report-row persistence, four-snapshot storage, workflow repositories and full app startup still need conversion and validation.
+
+### Finding persistence conversion requirements checkpoint (2026-12-07)
+
+- Before removing old JPA mappings, replace all active joins to `finding`, `finding_observation`, and `report_import_record` across reconciliation, workspace, comments, remediation, RCA, dashboard, export and four-snapshot comparison. The upload staging-to-reconciliation handoff must stop writing raw source rows and preserve duplicate UID outcomes in a nonpersistent processing path.
+- Route identity by ReportType: UID for the five VA/PT types, `record_id` for AppSec. All six same-UID isolation and four-snapshot historical-presence tests remain required. Current application startup is not V1-compatible until this entire dependency slice is migrated.
+
+### Finding persistence vertical slice implemented (2026-12-07)
+
+- Supersedes the earlier startup/raw-write status above: V1 now validates under fresh H2 Spring startup. Report ingestion writes current state to the six `<r>_finding` tables; `uid` and AppSec `record_id` are routed by ReportType. Per-batch presence, field changes, reconciliation events and persisted run checkpoints are written with each batch. Transient stage rows are deleted after commit, and duplicate identities retain `DUPLICATE_UID` without updating a finding or retaining source payloads.
+- Comment/revision, remediation, RCA, event and reconciliation checkpoint persistence now use per-report tables. These changes use the approved V1 without modification.
+- Passing checks: clean test compilation; VaptApplicationTests 8/8; finding/stage/lineage/event tests 7/7; report upload/enrichment/reconciliation integration 1/1; focused import upload cases 4/4. Golden capture was not run.
+- Remaining backend work is still substantial: workspace/dashboard/history/export and four-snapshot comparison readers in `SectionObservationRepository` and related native queries still refer to legacy observation/shared tables. Convert and verify those features before Phase 2 approval; this checkpoint does not authorize Phase 3.

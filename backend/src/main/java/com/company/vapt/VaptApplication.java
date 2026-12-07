@@ -10,3 +10,4 @@ public class VaptApplication {
         SpringApplication.run(VaptApplication.class, args);
     }
 }
+

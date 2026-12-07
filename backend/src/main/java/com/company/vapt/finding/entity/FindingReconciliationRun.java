@@ -2,69 +2,48 @@ package com.company.vapt.finding.entity;
 
 import com.company.vapt.ingestion.entity.ImportBatch;
 import com.company.vapt.report.entity.ReportSection;
-import jakarta.persistence.*;
 
 import java.time.Instant;
 import java.util.UUID;
 
-@Entity
-@Table(name = "finding_reconciliation_run", indexes =
-        @Index(name = "idx_finding_reconciliation_batch", columnList = "import_batch_id, started_at"))
+/** Mutable reconciliation checkpoint stored under the owning report batch diagnostics. */
 public class FindingReconciliationRun {
-    @Id
-    @Column(nullable = false, updatable = false)
     private UUID id;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "import_batch_id", nullable = false)
     private ImportBatch importBatch;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "report_section_id", nullable = false)
     private ReportSection reportSection;
 
-    @Column(nullable = false, length = 24)
     private String status;
 
-    @Column(name = "actor_user_id", nullable = false)
     private String actorUserId;
 
-    @Column(name = "correlation_id", nullable = false)
     private String correlationId;
 
-    @Column(name = "started_at", nullable = false)
     private Instant startedAt;
 
-    @Column(name = "completed_at")
     private Instant completedAt;
 
-    @Column(name = "processed_rows", nullable = false)
     private long processedRows;
 
-    @Column(name = "new_findings", nullable = false)
     private long newFindings;
 
-    @Column(name = "baseline_findings", nullable = false)
     private long baselineFindings;
 
-    @Column(name = "existing_open", nullable = false)
     private long existingOpen;
 
-    @Column(name = "unmatched_identity", nullable = false)
     private long unmatchedIdentity;
 
-    @Column(name = "existing_closed", nullable = false) private long existingClosed;
-    @Column(name = "reopened_findings", nullable = false) private long reopenedFindings;
-    @Column(name = "returned_unresolved", nullable = false) private long returnedUnresolved;
-    @Column(name = "missing_snapshot", nullable = false) private long missingSnapshot;
-    @Column(name = "last_source_row_number", nullable = false) private int lastSourceRowNumber;
-    @Column(name = "reconciliation_phase", nullable = false, length = 16) private String reconciliationPhase = "SOURCE";
-    @Column(name = "last_missing_finding_id") private UUID lastMissingFindingId;
+    private long existingClosed;
+    private long reopenedFindings;
+    private long returnedUnresolved;
+    private long missingSnapshot;
+    private int lastSourceRowNumber;
+    private String reconciliationPhase = "SOURCE";
+    private UUID lastMissingFindingId;
 
-    @Column(name = "diagnostic_code", length = 80)
     private String diagnosticCode;
 
-    @Column(name = "diagnostic_message", length = 500)
     private String diagnosticMessage;
 
     protected FindingReconciliationRun() { }
@@ -78,6 +57,18 @@ public class FindingReconciliationRun {
         this.correlationId = correlationId;
         this.startedAt = startedAt;
         this.status = "RUNNING";
+    }
+
+    public void restoreState(String status, Instant completedAt, long processedRows, long baselineFindings,
+            long newFindings, long existingOpen, long unmatchedIdentity, long existingClosed,
+            long reopenedFindings, long returnedUnresolved, long missingSnapshot, int lastSourceRowNumber,
+            String reconciliationPhase, UUID lastMissingFindingId, String diagnosticCode, String diagnosticMessage) {
+        this.status=status; this.completedAt=completedAt; this.processedRows=processedRows;
+        this.baselineFindings=baselineFindings; this.newFindings=newFindings; this.existingOpen=existingOpen;
+        this.unmatchedIdentity=unmatchedIdentity; this.existingClosed=existingClosed; this.reopenedFindings=reopenedFindings;
+        this.returnedUnresolved=returnedUnresolved; this.missingSnapshot=missingSnapshot;
+        this.lastSourceRowNumber=lastSourceRowNumber; this.reconciliationPhase=reconciliationPhase;
+        this.lastMissingFindingId=lastMissingFindingId; this.diagnosticCode=diagnosticCode; this.diagnosticMessage=diagnosticMessage;
     }
 
     public void complete(long processed, long newRows, long existingRows, long unmatchedRows, Instant completed) {
@@ -161,3 +152,4 @@ public class FindingReconciliationRun {
     public String getDiagnosticCode() { return diagnosticCode; }
     public String getDiagnosticMessage() { return diagnosticMessage; }
 }
+

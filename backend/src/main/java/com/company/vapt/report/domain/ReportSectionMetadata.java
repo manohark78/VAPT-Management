@@ -4,13 +4,13 @@ package com.company.vapt.report.domain;
  * Immutable metadata record for a report section.
  */
 public record ReportSectionMetadata(
-        ReportSectionId id,
+        ReportType id,
         String displayName,
         String description,
         ReconciliationType reconciliationType,
         boolean enabled
 ) {
-    public static ReportSectionMetadata from(ReportSectionId sectionId, boolean enabled) {
+    public static ReportSectionMetadata from(ReportType sectionId, boolean enabled) {
         return new ReportSectionMetadata(
                 sectionId,
                 sectionId.getDisplayName(),
@@ -20,7 +20,8 @@ public record ReportSectionMetadata(
         );
     }
 
-    public static ReportSectionMetadata from(ReportSectionId sectionId) {
+    public static ReportSectionMetadata from(ReportType sectionId) {
         return from(sectionId, sectionId.isDefaultEnabled());
     }
 }
+

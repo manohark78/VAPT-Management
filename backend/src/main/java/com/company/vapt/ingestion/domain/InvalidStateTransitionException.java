@@ -20,3 +20,4 @@ public class InvalidStateTransitionException extends VaptException {
         super("INVALID_STATE_TRANSITION", message, HttpStatus.CONFLICT);
     }
 }
+

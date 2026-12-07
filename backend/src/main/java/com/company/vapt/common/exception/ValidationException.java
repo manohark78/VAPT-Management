@@ -8,3 +8,4 @@ public class ValidationException extends VaptException {
         super("VALIDATION_FAILED", message, HttpStatus.BAD_REQUEST);
     }
 }
+

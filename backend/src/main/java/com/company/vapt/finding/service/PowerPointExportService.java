@@ -1,7 +1,7 @@
 package com.company.vapt.finding.service;
 
 import com.company.vapt.finding.entity.Finding;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
 
 import com.company.vapt.audit.service.AuditService;
 import com.company.vapt.common.observability.PerformanceTimer;
@@ -84,3 +84,4 @@ public class PowerPointExportService {
         for(XSLFTextParagraph p:box.getTextParagraphs()) for(XSLFTextRun r:p.getTextRuns()){r.setFontSize((double)fontSize);r.setBold(bold);}
     }
 }
+

@@ -47,3 +47,4 @@ public class CreateUserRequest {
         this.role = role == null || role.isBlank() ? "USER" : role;
     }
 }
+

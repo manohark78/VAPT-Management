@@ -96,7 +96,7 @@ class AuthControllerIntegrationTest {
         MockHttpSession session=(MockHttpSession)login.getRequest().getSession(false);
         mockMvc.perform(get("/api/admin/cmdb/datasets").session(session))
                 .andExpect(status().isOk());
-        mockMvc.perform(get("/api/reports/sections/WIZ/imports").session(session))
+        mockMvc.perform(get("/api/reports/wiz_va/imports").session(session))
                 .andExpect(status().isOk());
     }
 
@@ -114,7 +114,7 @@ class AuthControllerIntegrationTest {
         String token=csrfCookie.getValue();
         MockMultipartFile emptyFile=new MockMultipartFile("file","empty.csv","text/csv",new byte[0]);
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart(
-                        "/api/reports/sections/WIZ/imports").file(emptyFile).session(session).cookie(csrfCookie)
+                        "/api/reports/wiz_va/imports").file(emptyFile).session(session).cookie(csrfCookie)
                         .header("X-XSRF-TOKEN",token))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("VALIDATION_FAILED"));

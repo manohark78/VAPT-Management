@@ -3,8 +3,8 @@ package com.company.vapt.finding.service;
 import com.company.vapt.finding.dto.response.DashboardDto;
 import com.company.vapt.finding.dto.response.FindingRowDto;
 import com.company.vapt.finding.entity.Finding;
-import com.company.vapt.finding.repository.SectionObservationRepository;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.finding.repository.FindingCommentRepository;
+import com.company.vapt.report.domain.ReportType;
 
 import com.company.vapt.audit.service.AuditService;
 import com.company.vapt.common.response.PageResponse;
@@ -24,10 +24,10 @@ import java.util.*;
 @Service
 public class ReportExportService {
     private static final int CHUNK=1000;
-    private final FindingWorkspaceService workspace; private final SectionObservationRepository observations;
+    private final FindingWorkspaceService workspace; private final FindingCommentRepository comments;
     private final AuditService audit; private final PerformanceTimer timer; private final ReportSectionRegistry sections;
-    public ReportExportService(FindingWorkspaceService workspace,SectionObservationRepository observations,AuditService audit,PerformanceTimer timer,ReportSectionRegistry sections) {
-        this.workspace=workspace; this.observations=observations; this.audit=audit; this.timer=timer; this.sections=sections;
+    public ReportExportService(FindingWorkspaceService workspace,FindingCommentRepository comments,AuditService audit,PerformanceTimer timer,ReportSectionRegistry sections) {
+        this.workspace=workspace; this.comments=comments; this.audit=audit; this.timer=timer; this.sections=sections;
     }
 
     public void writeExcel(String sectionId,Authentication auth,Filters filter,OutputStream output) throws java.io.IOException {
@@ -39,13 +39,13 @@ public class ReportExportService {
             writePivot(pivot,workspace.dashboard(section,auth,filter.application(),filter.appTag(),filter.riskRating(),filter.compliance(),filter.environment(),null,null));
             row(commentsSheet,0,"IP Address","Application","AppTag","Finding UID","Comment","Actor User ID","Created At");
             long commentRows=writeComments(section,actor,commentsSheet,filter);
-            if ("INTERNAL_VA_BRINQA".equals(section)) {
+            if ("internal_va".equals(section)) {
                 row(data, 0, "Display name", "Type", "Risk Score", "Risk Rating", "Compliance Status", "Date Created (UTC)",
                         "Targets", "IP Address", "Results", "UID", "Asset", "Environment", "Tu_AppName",
                         "AppTags/Findings", "OwnedBy", "Email", "CM4", "CM5", "CM6", "First found (UTC)",
                         "Last found (UTC)", "Reintroduced date", "Public Facing Application", "Application ID",
                         "Plan Application Owner 1", "Plan Application Owner 2");
-            } else if ("APPSEC_FINDINGS_PT".equals(section)) {
+            } else if ("appsec_findings_pt".equals(section)) {
                 row(data, 0, "Record Id", "Primary Owner", "Email", "Title", "Severity",
                         "Detailed Finding Description", "CM4", "CM5", "CM6");
             } else {
@@ -61,7 +61,7 @@ public class ReportExportService {
                 for(FindingRowDto finding:result.content()) {
                     int r=(int)rows+1;
                     Map<String, String> src = finding.sourceValues() == null ? Map.of() : finding.sourceValues();
-                    if ("INTERNAL_VA_BRINQA".equals(section)) {
+                    if ("internal_va".equals(section)) {
                         row(data, r,
                                 src.getOrDefault("Display name", finding.displayName()),
                                 src.getOrDefault("Type", finding.type()),
@@ -78,7 +78,7 @@ public class ReportExportService {
                                 fallback(finding.applicationName(), "Unidentified"),
                                 fallback(finding.appTag(), "Others"),
                                 fallback(finding.ownedBy(), "Unidentified"),
-                                fallback(finding.headcountEmail(), "Unidentified"),
+                                fallback(finding.ownerEmail(), "Unidentified"),
                                 fallback(finding.cm4(), "Unidentified"),
                                 fallback(finding.cm5(), "Unidentified"),
                                 fallback(finding.cm6(), "Unidentified"),
@@ -89,11 +89,11 @@ public class ReportExportService {
                                 fallback(finding.applicationId(), "Unidentified"),
                                 fallback(finding.planApplicationOwner1(), "Unidentified"),
                                 fallback(finding.planApplicationOwner2(), "Unidentified"));
-                    } else if ("APPSEC_FINDINGS_PT".equals(section)) {
+                    } else if ("appsec_findings_pt".equals(section)) {
                         row(data, r,
                                 src.getOrDefault("Record Id", finding.sourceUid()),
                                 src.getOrDefault("Primary Owner", finding.ownedBy()),
-                                fallback(finding.headcountEmail(), "Unidentified"),
+                                fallback(finding.ownerEmail(), "Unidentified"),
                                 src.getOrDefault("Title", finding.displayName()),
                                 src.getOrDefault("Severity", finding.severity()),
                                 src.get("Detailed Finding Description"),
@@ -116,7 +116,7 @@ public class ReportExportService {
                                 fallback(finding.applicationName(), "Unidentified"),
                                 fallback(finding.appTag(), "Others"),
                                 fallback(finding.ownedBy(), "Unidentified"),
-                                fallback(finding.headcountEmail(), "Unidentified"),
+                                fallback(finding.ownerEmail(), "Unidentified"),
                                 fallback(finding.cm4(), "Unidentified"),
                                 fallback(finding.cm5(), "Unidentified"),
                                 fallback(finding.cm6(), "Unidentified"),
@@ -149,7 +149,7 @@ public class ReportExportService {
     private long writeComments(String section,FindingWorkspaceService.UserContext actor,Sheet sheet,Filters filter) {
         long rowIndex=1,total=0;
         for(int page=0;;page++) {
-            var result=observations.findCurrentAuthorizedCommentsFiltered(section,actor.admin(),actor.userId(),blank(filter.ipAddress()),blank(filter.application()),blank(filter.appTag()),PageRequest.of(page,CHUNK,Sort.by("createdAt").descending()));
+            var result=comments.findCurrentAuthorizedFiltered(section,actor.admin(),actor.userId(),blank(filter.ipAddress()),blank(filter.application()),blank(filter.appTag()),PageRequest.of(page,CHUNK,Sort.by("createdAt").descending()));
             for(FindingComment c:result.getContent()) { row(sheet,(int)rowIndex++,c.getIpAddress(),c.getApplicationName(),c.getAppTag(),c.getFinding()==null?null:c.getFinding().getSourceUid(),c.getCommentText(),c.getActorUserId(),c.getCreatedAt()); total++; }
             if(result.isLast()||result.isEmpty()) break;
         }
@@ -170,3 +170,4 @@ public class ReportExportService {
     static String safe(String value) { int i=0; while(i<value.length()&&(value.charAt(i)==' '||value.charAt(i)=='\t'||value.charAt(i)=='\r'||value.charAt(i)=='\n')) i++; return i<value.length()&&"=+-@".indexOf(value.charAt(i))>=0?"'"+value:value; }
     public record Filters(String ipAddress,String application,String appTag,String riskRating,String compliance,String environment,String query) { }
 }
+

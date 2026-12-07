@@ -10,9 +10,7 @@ spring:
     show-sql: false
   flyway:
     enabled: true
-    locations: classpath:db/migration-postgresql
-    # Require an explicit PostgreSQL migration target; H2 defaults to the current schema in application.yml.
-    target: ${VAPT_FLYWAY_TARGET}
+    locations: classpath:db/migration/{vendor}
     clean-disabled: true
   h2:
     console:

@@ -1,6 +1,7 @@
 package com.company.vapt.ingestion.service;
 
 import java.util.Arrays;
+import java.util.Locale;
 
 /**
  * Derives AppTags/findings name from Display name per Section 8 of the VAPT specification.
@@ -19,17 +20,18 @@ public final class AppTagDerivation {
             return textBeforeThirdSpace(s);
         }
         // 2. Otherwise, if the value starts with "CVE-", return the text after ":" up to the third space (first 3 words, where available).
-        if (s.startsWith("CVE-")) {
+        String search = s.toLowerCase(Locale.ROOT);
+        if (search.startsWith("cve-")) {
             int colonIndex = s.indexOf(':');
             String afterColon = s.substring(colonIndex + 1).trim();
             return textBeforeThirdSpace(afterColon);
         }
         // 3. Otherwise, if the value contains "Microsoft CVE-", return "Microsoft".
-        if (s.contains("Microsoft CVE-")) {
+        if (search.contains("microsoft cve-")) {
             return "Microsoft";
         }
         // 4. Otherwise, if the value contains "CVE", return the text before ":".
-        if (s.contains("CVE")) {
+        if (search.contains("cve")) {
             int colonIndex = s.indexOf(':');
             return s.substring(0, colonIndex).trim();
         }
@@ -47,3 +49,4 @@ public final class AppTagDerivation {
         return result.isEmpty() ? "Others" : result;
     }
 }
+

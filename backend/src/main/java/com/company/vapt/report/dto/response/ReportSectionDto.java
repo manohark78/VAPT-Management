@@ -1,8 +1,6 @@
 package com.company.vapt.report.dto.response;
 
-import com.company.vapt.report.domain.ReconciliationType;
-
-import com.company.vapt.report.entity.ReportSection;
+import com.company.vapt.report.domain.ReportSectionMetadata;
 
 import java.time.Instant;
 
@@ -18,14 +16,15 @@ public record ReportSectionDto(
         boolean enabled,
         Instant createdAt
 ) {
-    public static ReportSectionDto from(ReportSection entity) {
+    public static ReportSectionDto from(ReportSectionMetadata metadata) {
         return new ReportSectionDto(
-                entity.getId(),
-                entity.getDisplayName(),
-                entity.getDescription(),
-                entity.getReconciliationType().name(),
-                entity.isEnabled(),
-                entity.getCreatedAt()
+                metadata.id().getCode(),
+                metadata.displayName(),
+                metadata.description(),
+                metadata.reconciliationType().name(),
+                metadata.enabled(),
+                null
         );
     }
 }
+

@@ -63,7 +63,7 @@ value `NA`. - If Public Facing is absent, include it in the normalized
 output with displayed value `NA`. - Detect the actual header row; do not
 assume it is the first row. - Detect table/data boundaries. - If the
 expected table/header is not found on the first worksheet, inspect
-subsequent worksheets. - Rename JAS to Server throughout the agreed
+subsequent worksheets. - Rename SERVER to Server throughout the agreed
 application scope: UI, backend constants/enums, mappings, filters,
 exports, tests and persisted values/migration implications. - Do not
 silently merge tables across worksheets unless existing requirements
@@ -512,7 +512,7 @@ The work is complete only when:
 -   Missing Application ID and Public Facing values display as `NA`
     without compromising database types.
 -   Header and worksheet detection requirements remain satisfied.
--   JAS is replaced with Server in the agreed application scope.
+-   SERVER is replaced with Server in the agreed application scope.
 -   Remediation state survives subsequent imports.
 -   Failed/partial imports cannot become active complete snapshots or
     resolve findings.

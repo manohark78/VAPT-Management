@@ -24,3 +24,4 @@ public interface UserScopeRepository extends JpaRepository<UserScope, Long> {
 
     void deleteByUserId(Long userId);
 }
+

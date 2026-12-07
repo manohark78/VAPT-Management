@@ -1,60 +1,65 @@
 package com.company.vapt.enrichment.entity;
 
-import com.company.vapt.report.domain.ReportSectionId;
-
 import com.company.vapt.ingestion.entity.ImportBatch;
-import jakarta.persistence.*;
 
 import java.time.Instant;
 import java.util.UUID;
 
-@Entity
-@Table(name = "enrichment_run")
 public class EnrichmentRun {
-    @Id @Column(nullable = false, updatable = false) private UUID id;
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "import_batch_id", nullable = false) private ImportBatch importBatch;
-    @Column(name = "report_section_id", nullable = false, length = 50) private String reportSectionId;
-    @Column(name = "jas_version_id") private UUID jasVersionId;
-    @Column(name = "network_version_id") private UUID networkVersionId;
-    @Column(name = "gcp_version_id") private UUID gcpVersionId;
-    @Column(name = "headcount_version_id") private UUID headcountVersionId;
-    @Column(name = "app_inventory_version_id") private UUID appInventoryVersionId;
-    @Column(nullable = false, length = 24) private String status;
-    @Column(name = "mapping_method", nullable = false, length = 80) private String mappingMethod;
-    @Column(name = "actor_user_id", nullable = false, length = 255) private String actorUserId;
-    @Column(name = "correlation_id", nullable = false, length = 255) private String correlationId;
-    @Column(name = "started_at", nullable = false) private Instant startedAt;
-    @Column(name = "completed_at") private Instant completedAt;
-    @Column(name = "processed_rows", nullable = false) private long processedRows;
-    @Column(name = "matched_rows", nullable = false) private long matchedRows;
-    @Column(name = "unmatched_rows", nullable = false) private long unmatchedRows;
-    @Column(name = "ambiguous_rows", nullable = false) private long ambiguousRows;
-    @Column(name = "diagnostic_code", length = 80) private String diagnosticCode;
-    @Column(name = "diagnostic_message", length = 500) private String diagnosticMessage;
+    private UUID id;
+    private ImportBatch importBatch;
+    private String reportSectionId;
+    private UUID serverVersionId;
+    private UUID networkVersionId;
+    private UUID gcpVersionId;
+    private UUID ownerEmailMappingVersionId;
+    private UUID applicationInventoryVersionId;
+    private String status;
+    private String mappingMethod;
+    private String actorUserId;
+    private String correlationId;
+    private Instant startedAt;
+    private Instant completedAt;
+    private long processedRows;
+    private long matchedRows;
+    private long unmatchedRows;
+    private long ambiguousRows;
+    private String diagnosticCode;
+    private String diagnosticMessage;
 
     protected EnrichmentRun() { }
 
-    public EnrichmentRun(UUID id, ImportBatch batch, UUID jasVersionId, UUID headcountVersionId,
-                         UUID appInventoryVersionId, String actorUserId, String correlationId) {
-        this(id, batch, jasVersionId, null, null, headcountVersionId, appInventoryVersionId, actorUserId, correlationId);
+    public EnrichmentRun(UUID id, ImportBatch batch, UUID serverVersionId, UUID ownerEmailMappingVersionId,
+                         UUID applicationInventoryVersionId, String actorUserId, String correlationId) {
+        this(id, batch, serverVersionId, null, null, ownerEmailMappingVersionId, applicationInventoryVersionId, actorUserId, correlationId);
     }
 
-    public EnrichmentRun(UUID id, ImportBatch batch, UUID jasVersionId, UUID networkVersionId, UUID gcpVersionId,
-                         UUID headcountVersionId, UUID appInventoryVersionId, String actorUserId, String correlationId) {
+    public EnrichmentRun(UUID id, ImportBatch batch, UUID serverVersionId, UUID networkVersionId, UUID gcpVersionId,
+                         UUID ownerEmailMappingVersionId, UUID applicationInventoryVersionId, String actorUserId, String correlationId) {
         this.id = id;
         this.importBatch = batch;
         this.reportSectionId = batch.getReportSection().getId();
-        this.jasVersionId = jasVersionId;
+        this.serverVersionId = serverVersionId;
         this.networkVersionId = networkVersionId;
         this.gcpVersionId = gcpVersionId;
-        this.headcountVersionId = headcountVersionId;
-        this.appInventoryVersionId = appInventoryVersionId;
+        this.ownerEmailMappingVersionId = ownerEmailMappingVersionId;
+        this.applicationInventoryVersionId = applicationInventoryVersionId;
         this.actorUserId = actorUserId;
         this.correlationId = correlationId;
         this.mappingMethod = "REPORT_TO_CMDB_V1";
         this.status = "RUNNING";
         this.startedAt = Instant.now();
+    }
+
+    public static EnrichmentRun restore(UUID id, ImportBatch batch, UUID server, UUID network, UUID gcp,
+            UUID ownerMapping, UUID applications, String status, String mappingMethod, String actor,
+            String correlationId, Instant startedAt, Instant completedAt, long processed, long matched,
+            long unmatched, long ambiguous, String diagnosticCode, String diagnosticMessage) {
+        EnrichmentRun run = new EnrichmentRun(id, batch, server, network, gcp, ownerMapping, applications, actor, correlationId);
+        run.status = status; run.mappingMethod = mappingMethod; run.startedAt = startedAt; run.completedAt = completedAt;
+        run.processedRows = processed; run.matchedRows = matched; run.unmatchedRows = unmatched;
+        run.ambiguousRows = ambiguous; run.diagnosticCode = diagnosticCode; run.diagnosticMessage = diagnosticMessage;
+        return run;
     }
 
     public void addCounts(long processed, long matched, long unmatched, long ambiguous) {
@@ -74,12 +79,12 @@ public class EnrichmentRun {
 
     public UUID getId() { return id; }
     public ImportBatch getImportBatch() { return importBatch; }
-    public String getReportSectionId() { return reportSectionId; }
-    public UUID getJasVersionId() { return jasVersionId; }
+    public String getReportType() { return reportSectionId; }
+    public UUID getServerVersionId() { return serverVersionId; }
     public UUID getNetworkVersionId() { return networkVersionId; }
     public UUID getGcpVersionId() { return gcpVersionId; }
-    public UUID getHeadcountVersionId() { return headcountVersionId; }
-    public UUID getAppInventoryVersionId() { return appInventoryVersionId; }
+    public UUID getOwnerEmailMappingVersionId() { return ownerEmailMappingVersionId; }
+    public UUID getApplicationInventoryVersionId() { return applicationInventoryVersionId; }
     public String getStatus() { return status; }
     public String getMappingMethod() { return mappingMethod; }
     public String getActorUserId() { return actorUserId; }
@@ -93,3 +98,4 @@ public class EnrichmentRun {
     public String getDiagnosticCode() { return diagnosticCode; }
     public String getDiagnosticMessage() { return diagnosticMessage; }
 }
+

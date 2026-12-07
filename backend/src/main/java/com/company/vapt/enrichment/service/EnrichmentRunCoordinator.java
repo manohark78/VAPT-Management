@@ -13,7 +13,7 @@ import com.company.vapt.enrichment.entity.EnrichmentRun;
 import com.company.vapt.user.repository.AppUserRepository;
 import com.company.vapt.ingestion.domain.ImportStatus;
 import com.company.vapt.ingestion.entity.ImportBatch;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,9 +57,9 @@ public class EnrichmentRunCoordinator {
         String actorId = users.findByEmail(actor).map(user -> user.getId().toString()).orElse(actor);
         String correlationId = MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY);
         if (correlationId == null || correlationId.isBlank()) correlationId = "SYSTEM";
-        EnrichmentRun run = new EnrichmentRun(UUID.randomUUID(), batch, snapshot.jasVersionId(),
+        EnrichmentRun run = new EnrichmentRun(UUID.randomUUID(), batch, snapshot.serverVersionId(),
                 snapshot.networkVersionId(), snapshot.gcpVersionId(),
-                snapshot.headcountVersionId(), snapshot.appInventoryVersionId(), actorId, correlationId);
+                snapshot.ownerEmailMappingVersionId(), snapshot.applicationInventoryVersionId(), actorId, correlationId);
         boolean isComplete = snapshot.completeFor(sectionId);
         List<String> missing = snapshot.missingFor(sectionId);
         if (!isComplete) {
@@ -83,11 +83,12 @@ public class EnrichmentRunCoordinator {
     }
 
     private String safeAuditDetails(EnrichmentRun run) {
-        return "section=" + run.getReportSectionId() + ";batchId=" + run.getImportBatch().getId()
-                + ";jasVersion=" + run.getJasVersionId()
+        return "section=" + run.getReportType() + ";batchId=" + run.getImportBatch().getId()
+                + ";serverVersion=" + run.getServerVersionId()
                 + ";networkVersion=" + run.getNetworkVersionId()
                 + ";gcpVersion=" + run.getGcpVersionId()
-                + ";headcountVersion=" + run.getHeadcountVersionId()
-                + ";appInventoryVersion=" + run.getAppInventoryVersionId();
+                + ";ownerEmailMappingVersion=" + run.getOwnerEmailMappingVersionId()
+                + ";applicationInventoryVersion=" + run.getApplicationInventoryVersionId();
     }
 }
+

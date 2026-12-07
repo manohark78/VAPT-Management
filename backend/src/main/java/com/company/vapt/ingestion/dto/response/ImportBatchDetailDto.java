@@ -1,6 +1,6 @@
 package com.company.vapt.ingestion.dto.response;
 
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
 
 import com.company.vapt.ingestion.entity.ImportBatch;
 import com.company.vapt.ingestion.entity.ImportBatchStage;
@@ -25,10 +25,12 @@ public record ImportBatchDetailDto(
         String status,
         boolean active,
         int totalRows,
+        long rowsDone,
         int acceptedRows,
         int rejectedRows,
         String errorMessage,
         String errorDetails,
+        String diagnostics,
         Instant createdAt,
         Instant startedAt,
         Instant completedAt,
@@ -47,10 +49,12 @@ public record ImportBatchDetailDto(
                 entity.getStatus().name(),
                 entity.isActive(),
                 entity.getTotalRows(),
+                entity.getRowsDone(),
                 entity.getAcceptedRows(),
                 entity.getRejectedRows(),
                 entity.getErrorMessage(),
                 entity.getErrorDetails(),
+                entity.getDiagnostics(),
                 entity.getCreatedAt(),
                 entity.getStartedAt(),
                 entity.getCompletedAt(),
@@ -58,3 +62,4 @@ public record ImportBatchDetailDto(
         );
     }
 }
+

@@ -70,3 +70,4 @@ public class AccountActivationService {
     }
     public record IssuedToken(String activationPath, Instant expiresAt) { }
 }
+

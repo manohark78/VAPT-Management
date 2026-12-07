@@ -1,6 +1,6 @@
 package com.company.vapt.ingestion.storage;
 
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
 
 import java.io.InputStream;
 import java.nio.file.Path;
@@ -22,7 +22,7 @@ public interface FileStorageService {
      * @return immutable metadata record of the stored file
      */
     StoredFile store(
-            ReportSectionId sectionId,
+            ReportType sectionId,
             InputStream inputStream,
             String originalFilename,
             String declaredContentType,
@@ -52,3 +52,4 @@ public interface FileStorageService {
      */
     Path resolvePath(String storagePath);
 }
+

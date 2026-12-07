@@ -52,21 +52,21 @@ The application is being created from the beginning. There is no legacy VAPT cod
 
 The left navigation contains these six independent report sections. Each section has its own upload, dashboard, data view, import history, finding lifecycle and permissions boundary.
 
-1. **GDP VA Report**
+1. **GCP VA Report**
 2. **Internal VA Brinqa**
 3. **Wiz**
 4. **VERIZON 26 Network PT**
 5. **PT Verizon GCP**
 6. **AppSec Findings PT**
 
-The first five are general VA/PT report sources and use the common report-field, UID-based reconciliation and remediation model, subject to source-file validation. **Internal VA Brinqa and GDP VA Report are distinct report sections and must never be treated as aliases or combined imports.** AppSec Findings PT has its own source schema and Finding ID-based identity workflow. The AppSec Comments/mapping workflow is out of scope until its mapping logic is confirmed.
+The first five are general VA/PT report sources and use the common report-field, UID-based reconciliation and remediation model, subject to source-file validation. **Internal VA Brinqa and GCP VA Report are distinct report sections and must never be treated as aliases or combined imports.** AppSec Findings PT has its own source schema and Finding ID-based identity workflow. The AppSec Comments/mapping workflow is out of scope until its mapping logic is confirmed.
 
 ### 4.2 CMDB section
 
 CMDB is a separate section with three independent workbook upload actions:
 
 - `TuHeadCount EE & CWR`
-- `JAS Inventory`
+- `SERVER Inventory`
 - `ApplicationInventory`
 
 Each CMDB dataset has its own version history, active version, upload metadata and immutable source-file reference.
@@ -75,7 +75,7 @@ Each CMDB dataset has its own version history, active version, upload metadata a
 
 A separate consolidated dashboard aggregates authorised data across all six report sections. It must retain report-section filters so viewers can compare or isolate a source. Do not merge the underlying report identities or comment histories.
 
-All six report sections are included in the weekly reporting and consolidated dashboard scope. Internal VA Brinqa is a distinct source from GDP VA Report. Each must have its own import history, finding namespace and independent dashboard/data view.
+All six report sections are included in the weekly reporting and consolidated dashboard scope. Internal VA Brinqa is a distinct source from GCP VA Report. Each must have its own import history, finding namespace and independent dashboard/data view.
 
 ## 5. User roles and access
 
@@ -120,7 +120,7 @@ User visibility is mapped through CMDB ownership and application/server scope. T
 
 ### 7.1 General report fields
 
-For the five general VA/PT sources (GDP VA Report, Internal VA Brinqa, Wiz, VERIZON 26 Network PT and PT Verizon GCP), ingest the following source fields where available:
+For the five general VA/PT sources (GCP VA Report, Internal VA Brinqa, Wiz, VERIZON 26 Network PT and PT Verizon GCP), ingest the following source fields where available:
 
 - Type
 - Port
@@ -215,7 +215,7 @@ Extract:
 
 Update frequency: weekly or biweekly.
 
-### 8.2 JAS Inventory
+### 8.2 SERVER Inventory
 
 Extract:
 
@@ -233,9 +233,9 @@ Update frequency: approximately quarterly, 3–4 times per year.
 
 Target matching:
 
-1. If `Targets` is an IP address, match exactly against JAS `IP Address`.
-2. If `Targets` is an FQDN, match exactly against the JAS column identified as containing FQDN values.
-3. If exact FQDN matching is unavailable, apply a controlled hostname-normalisation fallback and match against JAS `Host`.
+1. If `Targets` is an IP address, match exactly against SERVER `IP Address`.
+2. If `Targets` is an FQDN, match exactly against the SERVER column identified as containing FQDN values.
+3. If exact FQDN matching is unavailable, apply a controlled hostname-normalisation fallback and match against SERVER `Host`.
 4. Preserve the original `Targets` value.
 5. If zero or multiple candidates remain, record `UNMATCHED` or `AMBIGUOUS`; never choose an arbitrary asset.
 
@@ -262,7 +262,7 @@ Update frequency: approximately quarterly, 3–4 times per year.
 
 ### 8.5 Mapping chain
 
-`Report.Targets → JAS Inventory → (OwnedBy → TuHeadCount.Preferred Name) → (Application ID → ApplicationInventory.ApplicationId)`
+`Report.Targets → SERVER Inventory → (OwnedBy → TuHeadCount.Preferred Name) → (Application ID → ApplicationInventory.ApplicationId)`
 
 Mapping output includes asset/IP, application, environment, owner, HeadCount attributes and application owners. Every mapping must carry match status, mapping rule and CMDB version references.
 
@@ -309,7 +309,7 @@ The reopened-finding workflow must capture an RCA record. The initial requiremen
 
 Comments workflow is enabled for:
 
-- GDP VA Report
+- GCP VA Report
 - Internal VA Brinqa
 - Wiz
 - VERIZON 26 Network PT
@@ -525,7 +525,7 @@ The first release is accepted when:
 
 1. A user can log in and receives only their permitted navigation/data.
 2. Admin can create users, assign roles and manage scope.
-3. All six report sections are independently usable; GDP VA Report and Internal VA Brinqa remain distinct.
+3. All six report sections are independently usable; GCP VA Report and Internal VA Brinqa remain distinct.
 4. CMDB datasets can be uploaded, versioned, activated and mapped.
 5. Worksheet/header discovery handles varying worksheet names and header rows, with manual review on ambiguity.
 6. A large report imports without unbounded memory growth.
@@ -545,8 +545,8 @@ The first release is accepted when:
 These items must be resolved before the affected feature is implemented:
 
 1. Is AppSec `Finding ID` a distinct source column from `Record Id`, or is one the actual header for the other?
-2. Are there any source-specific required columns or validation rules that differ between GDP VA Report and Internal VA Brinqa?
-4. Is the JAS FQDN column uniquely identifiable by value profile, or must an admin select it once per workbook version?
+2. Are there any source-specific required columns or validation rules that differ between GCP VA Report and Internal VA Brinqa?
+4. Is the SERVER FQDN column uniquely identifiable by value profile, or must an admin select it once per workbook version?
 5. Are weekly report exports always complete snapshots? If not, how is completeness declared?
 6. What are the exact RCA form fields, approver and closure rules?
 7. Are comments at AppTag group level, individual finding level, or both?

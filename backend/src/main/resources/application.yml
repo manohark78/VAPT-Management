@@ -17,9 +17,8 @@ spring:
         order_inserts: true
   flyway:
     enabled: true
-    locations: classpath:db/migration
-    # Track the current H2 entity schema. V17 is schema-only; observation reads remain legacy until explicitly switched.
-    target: ${VAPT_FLYWAY_TARGET:23}
+    locations: classpath:db/migration/{vendor}
+    clean-disabled: true
   servlet:
     multipart:
       enabled: true
@@ -50,12 +49,6 @@ management:
         enabled: true
 
 vapt:
-  observations:
-    # Stay on the legacy table unless an operator explicitly enters the dual-write cutover procedure.
-    storage-mode: ${VAPT_OBSERVATION_STORAGE_MODE:legacy}
-    backfill:
-      enabled: ${VAPT_OBSERVATION_BACKFILL_ENABLED:false}
-      chunk-size: ${VAPT_OBSERVATION_BACKFILL_CHUNK_SIZE:250}
   ingestion:
     max-concurrent: ${VAPT_IMPORT_MAX_CONCURRENT:2}
   security:

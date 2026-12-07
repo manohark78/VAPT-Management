@@ -14,7 +14,7 @@ import com.company.vapt.ingestion.repository.ImportBatchRepository;
 import com.company.vapt.ingestion.entity.ImportBatchStage;
 import com.company.vapt.ingestion.entity.SourceFile;
 import com.company.vapt.ingestion.repository.SourceFileRepository;
-import com.company.vapt.report.domain.ReportSectionId;
+import com.company.vapt.report.domain.ReportType;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -82,14 +82,14 @@ class ImportBatchServiceIntegrationTest {
     @DisplayName("1. Batch starts in correct initial state (RECEIVED, inactive)")
     void testInitialBatchState() {
         SourceFile file = createSourceFile("initial.csv");
-        ImportBatch batch = batchService.createBatch(ReportSectionId.GDP_VA_REPORT, file);
+        ImportBatch batch = batchService.createBatch(ReportType.gcp_va, file);
 
         assertNotNull(batch.getId());
         assertEquals(ImportStatus.RECEIVED, batch.getStatus());
         assertFalse(batch.isActive());
         assertNull(batch.getActiveSectionId());
         assertEquals(0, batch.getTotalRows());
-        assertEquals(ReportSectionId.GDP_VA_REPORT.name(), batch.getReportSection().getId());
+        assertEquals(ReportType.gcp_va.name(), batch.getReportSection().getId());
     }
 
     @Test
@@ -97,7 +97,7 @@ class ImportBatchServiceIntegrationTest {
     @DisplayName("2 & 3. Successful lifecycle completion through all stages with timing persistence")
     void testSuccessfulLifecycleCompletion() {
         SourceFile file = createSourceFile("full-lifecycle.csv");
-        ImportBatch batch = batchService.createBatch(ReportSectionId.WIZ, file);
+        ImportBatch batch = batchService.createBatch(ReportType.wiz_va, file);
         UUID batchId = batch.getId();
         long importSuccessMetricBefore = metricCount("import.batch", "IMPORT", "SUCCESS");
 
@@ -121,7 +121,7 @@ class ImportBatchServiceIntegrationTest {
         ImportBatch committed = batchService.commitAndActivate(batchId);
         assertEquals(ImportStatus.COMMITTED, committed.getStatus());
         assertTrue(committed.isActive());
-        assertEquals(ReportSectionId.WIZ.name(), committed.getActiveSectionId());
+        assertEquals(ReportType.wiz_va.name(), committed.getActiveSectionId());
         assertEquals(importSuccessMetricBefore + 1, metricCount("import.batch", "IMPORT", "SUCCESS"));
 
         // Verify stage timings
@@ -140,7 +140,7 @@ class ImportBatchServiceIntegrationTest {
         assertTrue(events.stream().anyMatch(e -> e.getAction().equals("IMPORT_COMMITTED_AND_ACTIVATED")));
         assertTrue(events.stream().allMatch(e -> e.getCorrelationId() != null && !e.getCorrelationId().isBlank()));
         assertTrue(events.stream().filter(e -> e.getAction().equals("IMPORT_STAGE_COMPLETED"))
-                .allMatch(e -> e.getDetails().contains("section=WIZ") && e.getDetails().contains("durationMs=")));
+                .allMatch(e -> e.getDetails().contains("section=wiz_va") && e.getDetails().contains("durationMs=")));
     }
 
     @Test
@@ -148,7 +148,7 @@ class ImportBatchServiceIntegrationTest {
     @DisplayName("4. Failure handling, diagnostics and failed stage recording")
     void testFailureHandling() {
         SourceFile file = createSourceFile("fail-scan.csv");
-        ImportBatch batch = batchService.createBatch(ReportSectionId.PT_VERIZON_GCP, file);
+        ImportBatch batch = batchService.createBatch(ReportType.verizon_gcp_pt, file);
         batchService.transitionTo(batch.getId(), ImportStatus.VALIDATING);
         long failedStageMetricBefore = metricCount("import.stage", "VALIDATING", "FAILED");
         long failedImportMetricBefore = metricCount("import.batch", "IMPORT", "FAILURE");
@@ -172,7 +172,7 @@ class ImportBatchServiceIntegrationTest {
                 .findFirst().orElseThrow();
         assertEquals("SYSTEM", failedEvent.getActorId());
         assertEquals("IMPORT_BATCH", failedEvent.getTargetType());
-        assertTrue(failedEvent.getDetails().contains("section=PT_VERIZON_GCP"));
+        assertTrue(failedEvent.getDetails().contains("section=verizon_gcp_pt"));
         assertFalse(failedEvent.getDetails().contains("Required header missing"));
         assertFalse(failedEvent.getDetails().contains("Column check failed"));
         assertNotNull(failedEvent.getTimestamp());
@@ -191,7 +191,7 @@ class ImportBatchServiceIntegrationTest {
     @DisplayName("5. Rejection of duplicate stage transitions")
     void testDuplicateStageTransitionRejection() {
         SourceFile file = createSourceFile("dup-stage.csv");
-        ImportBatch batch = batchService.createBatch(ReportSectionId.VERIZON_26_NETWORK_PT, file);
+        ImportBatch batch = batchService.createBatch(ReportType.verizon_network_pt, file);
         batchService.transitionTo(batch.getId(), ImportStatus.VALIDATING);
 
         batchService.recordStageExecution(
@@ -211,7 +211,7 @@ class ImportBatchServiceIntegrationTest {
     @DisplayName("Stage names are allowlisted before becoming metric tags")
     void testUnknownStageCannotCreateHighCardinalityMetricTag() {
         SourceFile file = createSourceFile("stage-tag.csv");
-        ImportBatch batch = batchService.createBatch(ReportSectionId.WIZ, file);
+        ImportBatch batch = batchService.createBatch(ReportType.wiz_va, file);
         String untrustedStageName = "USER_SUPPLIED_STAGE_" + UUID.randomUUID();
 
         assertThrows(ValidationException.class, () -> batchService.recordStageExecution(
@@ -230,23 +230,23 @@ class ImportBatchServiceIntegrationTest {
         SourceFile file2 = createSourceFile("batch2.xlsx");
 
         // 1. First batch completes and commits -> becomes active
-        ImportBatch batch1 = batchService.createBatch(ReportSectionId.GDP_VA_REPORT, file1);
+        ImportBatch batch1 = batchService.createBatch(ReportType.gcp_va, file1);
         batchService.transitionTo(batch1.getId(), ImportStatus.VALIDATING);
         batchService.transitionTo(batch1.getId(), ImportStatus.STAGING);
         batchService.transitionTo(batch1.getId(), ImportStatus.ENRICHING);
         batchService.transitionTo(batch1.getId(), ImportStatus.RECONCILING);
         batchService.commitAndActivate(batch1.getId());
 
-        Optional<ImportBatch> activeInitial = batchService.getActiveBatch(ReportSectionId.GDP_VA_REPORT);
+        Optional<ImportBatch> activeInitial = batchService.getActiveBatch(ReportType.gcp_va);
         assertTrue(activeInitial.isPresent());
         assertEquals(batch1.getId(), activeInitial.get().getId());
 
         // 2. Second batch is created and starts processing -> batch1 MUST REMAIN active
-        ImportBatch batch2 = batchService.createBatch(ReportSectionId.GDP_VA_REPORT, file2);
+        ImportBatch batch2 = batchService.createBatch(ReportType.gcp_va, file2);
         batchService.transitionTo(batch2.getId(), ImportStatus.VALIDATING);
         batchService.transitionTo(batch2.getId(), ImportStatus.STAGING);
 
-        Optional<ImportBatch> activeWhileProcessing = batchService.getActiveBatch(ReportSectionId.GDP_VA_REPORT);
+        Optional<ImportBatch> activeWhileProcessing = batchService.getActiveBatch(ReportType.gcp_va);
         assertTrue(activeWhileProcessing.isPresent());
         assertEquals(batch1.getId(), activeWhileProcessing.get().getId(), "Batch 1 must remain active while Batch 2 processes");
 
@@ -261,9 +261,9 @@ class ImportBatchServiceIntegrationTest {
         assertFalse(reloadedBatch1.isActive());
         assertNull(reloadedBatch1.getActiveSectionId());
         assertTrue(reloadedBatch2.isActive());
-        assertEquals(ReportSectionId.GDP_VA_REPORT.name(), reloadedBatch2.getActiveSectionId());
+        assertEquals(ReportType.gcp_va.name(), reloadedBatch2.getActiveSectionId());
 
-        Optional<ImportBatch> finalActive = batchService.getActiveBatch(ReportSectionId.GDP_VA_REPORT);
+        Optional<ImportBatch> finalActive = batchService.getActiveBatch(ReportType.gcp_va);
         assertTrue(finalActive.isPresent());
         assertEquals(batch2.getId(), finalActive.get().getId());
     }
@@ -273,7 +273,7 @@ class ImportBatchServiceIntegrationTest {
     @DisplayName("8. Failed batch cannot become active")
     void testFailedBatchCannotBecomeActive() {
         SourceFile file = createSourceFile("failed-test.csv");
-        ImportBatch batch = batchService.createBatch(ReportSectionId.APPSEC_FINDINGS_PT, file);
+        ImportBatch batch = batchService.createBatch(ReportType.appsec_findings_pt, file);
         batchService.transitionTo(batch.getId(), ImportStatus.VALIDATING);
         batchService.failBatch(batch.getId(), "Corrupted row", null, "VALIDATING", 50L);
 
@@ -283,26 +283,26 @@ class ImportBatchServiceIntegrationTest {
         });
 
         assertFalse(batchService.getBatch(batch.getId()).isActive());
-        assertTrue(batchService.getActiveBatch(ReportSectionId.APPSEC_FINDINGS_PT).isEmpty());
+        assertTrue(batchService.getActiveBatch(ReportType.appsec_findings_pt).isEmpty());
     }
 
     @Test
     @Transactional
-    @DisplayName("9. GDP VA Report and Internal VA Brinqa maintain strictly independent active batches")
-    void testGdpAndInternalBrinqaIndependentActiveBatches() {
-        SourceFile gdpFile = createSourceFile("gdp.csv");
+    @DisplayName("9. GCP VA Report and Internal VA Brinqa maintain strictly independent active batches")
+    void testgcpAndInternalBrinqaIndependentActiveBatches() {
+        SourceFile gcpFile = createSourceFile("gcp.csv");
         SourceFile brinqaFile = createSourceFile("brinqa.csv");
 
-        // Commit GDP batch
-        ImportBatch gdpBatch = batchService.createBatch(ReportSectionId.GDP_VA_REPORT, gdpFile);
-        batchService.transitionTo(gdpBatch.getId(), ImportStatus.VALIDATING);
-        batchService.transitionTo(gdpBatch.getId(), ImportStatus.STAGING);
-        batchService.transitionTo(gdpBatch.getId(), ImportStatus.ENRICHING);
-        batchService.transitionTo(gdpBatch.getId(), ImportStatus.RECONCILING);
-        batchService.commitAndActivate(gdpBatch.getId());
+        // Commit GCP batch
+        ImportBatch gcpBatch = batchService.createBatch(ReportType.gcp_va, gcpFile);
+        batchService.transitionTo(gcpBatch.getId(), ImportStatus.VALIDATING);
+        batchService.transitionTo(gcpBatch.getId(), ImportStatus.STAGING);
+        batchService.transitionTo(gcpBatch.getId(), ImportStatus.ENRICHING);
+        batchService.transitionTo(gcpBatch.getId(), ImportStatus.RECONCILING);
+        batchService.commitAndActivate(gcpBatch.getId());
 
         // Commit Brinqa batch
-        ImportBatch brinqaBatch = batchService.createBatch(ReportSectionId.INTERNAL_VA_BRINQA, brinqaFile);
+        ImportBatch brinqaBatch = batchService.createBatch(ReportType.internal_va, brinqaFile);
         batchService.transitionTo(brinqaBatch.getId(), ImportStatus.VALIDATING);
         batchService.transitionTo(brinqaBatch.getId(), ImportStatus.STAGING);
         batchService.transitionTo(brinqaBatch.getId(), ImportStatus.ENRICHING);
@@ -310,14 +310,14 @@ class ImportBatchServiceIntegrationTest {
         batchService.commitAndActivate(brinqaBatch.getId());
 
         // Both sections have independent active snapshots
-        Optional<ImportBatch> gdpActive = batchService.getActiveBatch(ReportSectionId.GDP_VA_REPORT);
-        Optional<ImportBatch> brinqaActive = batchService.getActiveBatch(ReportSectionId.INTERNAL_VA_BRINQA);
+        Optional<ImportBatch> gcpActive = batchService.getActiveBatch(ReportType.gcp_va);
+        Optional<ImportBatch> brinqaActive = batchService.getActiveBatch(ReportType.internal_va);
 
-        assertTrue(gdpActive.isPresent());
+        assertTrue(gcpActive.isPresent());
         assertTrue(brinqaActive.isPresent());
-        assertNotEquals(gdpActive.get().getId(), brinqaActive.get().getId());
-        assertEquals(ReportSectionId.GDP_VA_REPORT.name(), gdpActive.get().getActiveSectionId());
-        assertEquals(ReportSectionId.INTERNAL_VA_BRINQA.name(), brinqaActive.get().getActiveSectionId());
+        assertNotEquals(gcpActive.get().getId(), brinqaActive.get().getId());
+        assertEquals(ReportType.gcp_va.name(), gcpActive.get().getActiveSectionId());
+        assertEquals(ReportType.internal_va.name(), brinqaActive.get().getActiveSectionId());
     }
 
     @Test
@@ -330,14 +330,14 @@ class ImportBatchServiceIntegrationTest {
         ImportBatch batchB = null;
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
-            batchA = batchService.createBatch(ReportSectionId.WIZ, fileA);
+            batchA = batchService.createBatch(ReportType.wiz_va, fileA);
             batchService.transitionTo(batchA.getId(), ImportStatus.VALIDATING);
             batchService.transitionTo(batchA.getId(), ImportStatus.STAGING);
             batchService.transitionTo(batchA.getId(), ImportStatus.ENRICHING);
             batchService.transitionTo(batchA.getId(), ImportStatus.RECONCILING);
             UUID batchAId = batchA.getId();
 
-            batchB = batchService.createBatch(ReportSectionId.WIZ, fileB);
+            batchB = batchService.createBatch(ReportType.wiz_va, fileB);
             batchService.transitionTo(batchB.getId(), ImportStatus.VALIDATING);
             batchService.transitionTo(batchB.getId(), ImportStatus.STAGING);
             batchService.transitionTo(batchB.getId(), ImportStatus.ENRICHING);
@@ -369,7 +369,7 @@ class ImportBatchServiceIntegrationTest {
             assertTrue(doneLatch.await(10, TimeUnit.SECONDS));
 
             // Exactly ONE batch must be active for WIZ
-            Optional<ImportBatch> activeWiz = batchService.getActiveBatch(ReportSectionId.WIZ);
+            Optional<ImportBatch> activeWiz = batchService.getActiveBatch(ReportType.wiz_va);
             assertTrue(activeWiz.isPresent(), "One active batch must exist for WIZ");
             assertTrue(activeWiz.get().getId().equals(batchA.getId()) || activeWiz.get().getId().equals(batchB.getId()));
         } finally {

@@ -4,7 +4,7 @@
 
 ## Phase 5 verification
 
-`HostnameNormalizerTest` verifies the configured suffix mapping `company.web01.com` to `web01`; the report enrichment integration test verifies the resulting JAS asset and linked HeadCount/ApplicationInventory enrichment. Existing exact IP and FQDN matching remains covered. No suffix is inferred outside configuration.
+`HostnameNormalizerTest` verifies the configured suffix mapping `company.web01.com` to `web01`; the report enrichment integration test verifies the resulting SERVER asset and linked HeadCount/ApplicationInventory enrichment. Existing exact IP and FQDN matching remains covered. No suffix is inferred outside configuration.
 
 ## UID profile status
 
@@ -12,7 +12,7 @@ The requested aggregate profile could not be run against the committed local dev
 
 | UID report section | Rows | Blank UIDs | Duplicate UIDs per import | Valid unique | Overlap across latest imports | Stability verifiable |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| GDP_VA_REPORT | unavailable | unavailable | unavailable | unavailable | unavailable | no |
+| GCP_VA_REPORT | unavailable | unavailable | unavailable | unavailable | unavailable | no |
 | INTERNAL_VA_BRINQA | unavailable | unavailable | unavailable | unavailable | unavailable | no |
 | WIZ | unavailable | unavailable | unavailable | unavailable | unavailable | no |
 | VERIZON_26_NETWORK_PT | unavailable | unavailable | unavailable | unavailable | unavailable | no |
@@ -24,7 +24,7 @@ AppSec Findings PT is intentionally excluded; its Finding ID/Record Id identity 
 
 - Added Flyway V7 for reconciliation runs, section-scoped findings, per-row observations and append-only supported lifecycle events. V1–V6 were not modified.
 - Removed V4's unique `(import_batch_id, source_identity)` restriction in V7 so missing and duplicate general-report UIDs can be retained and observed as invalid identity rows. Added a non-unique lookup index. No UID uniqueness constraint is asserted for findings because the source profile is unavailable.
-- Reconciliation is integrated into the existing `RECONCILING` stage for GDP VA Report, Internal VA Brinqa, Wiz, VERIZON 26 Network PT and PT Verizon GCP. AppSec remains outside UID reconciliation and retains its prior Finding ID validation.
+- Reconciliation is integrated into the existing `RECONCILING` stage for GCP VA Report, Internal VA Brinqa, Wiz, VERIZON 26 Network PT and PT Verizon GCP. AppSec remains outside UID reconciliation and retains its prior Finding ID validation.
 - Finding identity is `(report_section_id, source_uid)`. Section rows are pessimistically locked during processing; the worker uses keyset pages and bounded flush/clear chunks (default 250, maximum 1000) in one transactional worker call. Concurrent imports for the same section serialize.
 - NEW and EXISTING_OPEN are the only matched identity transitions. Missing UID, duplicate UID within an import, duplicate canonical identity and unsupported states create UNMATCHED_IDENTITY observations. Source report rows remain intact; observations link to their source row and batch.
 - The only persisted lifecycle state is OPEN. There is no closure, reopen, return, RCA, complete-snapshot or Compliance Status mapping behavior. Invalid identity rows do not create findings or lifecycle events.
@@ -67,7 +67,7 @@ AppSec Findings PT is intentionally excluded; its Finding ID/Record Id identity 
 
 The real-data UID completeness, per-import uniqueness and cross-import stability profile remains unavailable. Lifecycle policy for closure/reopen/return and RCA is undefined; complete-snapshot semantics are not declared. These behaviors remain disabled.
 
-**Next task: Phase 6B — safely profile committed UID imports for the five general sections, then confirm identity stability and lifecycle/snapshot/RCA policy before implementing broader weekly reconciliation behavior.** Keep GDP VA Report and Internal VA Brinqa independent. Keep AppSec separate pending a defined identity mapping.
+**Next task: Phase 6B — safely profile committed UID imports for the five general sections, then confirm identity stability and lifecycle/snapshot/RCA policy before implementing broader weekly reconciliation behavior.** Keep GCP VA Report and Internal VA Brinqa independent. Keep AppSec separate pending a defined identity mapping.
 
 
 

@@ -14,19 +14,19 @@ public class AuditEvent {
     @Column(name = "actor_id")
     private String actorId;
 
-    @Column(name = "actor_type", nullable = false)
+    @Column(name = "actor_type", nullable = false, length = 50)
     private String actorType;
 
-    @Column(nullable = false)
+    @Column(nullable = false, length = 100)
     private String action;
 
-    @Column(name = "target_type")
+    @Column(name = "target_type", length = 100)
     private String targetType;
 
     @Column(name = "target_id")
     private String targetId;
 
-    @Column(name = "correlation_id")
+    @Column(name = "correlation_id", length = 100)
     private String correlationId;
 
     @Column(length = 2000)
@@ -85,3 +85,4 @@ public class AuditEvent {
         return timestamp;
     }
 }
+

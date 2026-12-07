@@ -12,3 +12,4 @@ public record FindingCommentDto(UUID id, UUID findingId, String ipAddress, Strin
                 c.getActorUserId(), actorDisplayName, c.getCreatedAt(), c.getUpdatedAt(), c.isDeleted());
     }
 }
+
