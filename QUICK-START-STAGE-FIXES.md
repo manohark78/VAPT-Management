@@ -137,3 +137,51 @@ npm run build
 **Status:** Frontend tests passed (10/10), production build passed, backend package passed, snapshot integration passed (2/2), and performance suite passed (7/7) with `chunkRows=1000`; manual browser interaction remains a separate check.  
 **Next:** Use the browser steps above to verify the close and resume controls against a running dev backend
 
+
+
+
+
+You are working on my Spring Boot 4.1.2 / Java repo "VAPT-Management" (backend/ folder). Dev DB is H2 (file), UAT/prod is PostgreSQL. 6 report types: internal_va, gcp_va, wiz_va, verizon_network_pt, verizon_gcp_pt, appsec_findings_pt. Reconciliation is O(N^2): 500 rows = 707 rows/s, 185k rows = ~10 rows/s.
+
+GOAL: apply ALL changes below in ONE pass, with identical business output (same findings, classifications, lineage links). These are performance-only changes.
+
+STEP 0 - SAFETY NET (before any edit)
+- Create git branch perf-fix-one-go.
+- Run `mvn test` and note which tests already fail (baseline).
+- Using an import file of about 20k rows, run import + enrichment + reconciliation on a fresh H2 DB. Save these numbers to baseline.txt: count of findings per lifecycle_state, count of rows per classification in <type>_batch_presence, count of <type>_finding_change rows, count of lineage rows where finding_id is not null, and total reconciliation durationMs.
+
+CHANGES
+
+1. linkFindings is O(N^2) (CRITICAL)
+- enrichment/repository/ReportRecordEnrichmentRepository.java, method linkFindings(ReportType, UUID batchId, Map<Integer,UUID>).
+- Now: update <type>_enrichment_lineage set finding_id=? where batch_id=? and source_row_number=?. Only index with batch_id is (batch_id, run_id), so every row update scans the whole batch.
+- Change to: where run_id=? and batch_id=? and source_row_number=? and pass enrichmentRunId (uses existing unique constraint uq_*_lineage_target (run_id, source_row_number, target_ordinal), no migration needed). Keeping batch_id in the predicate keeps the old safety semantics.
+- Caller: finding/service/FindingReconciliationWorker.java (~line 210). Pass enrichmentRunId; if it is null the map is empty, so skip the call.
+
+2. countIdentities scans the whole batch on every chunk
+- FindingReconciliationWorker (~line 122) and ingestion/repository/ReportImportRecordRepository.java countIdentities.
+- Compute the set of duplicate identities ONCE per run: select <stageIdentityColumn> from <type>_stage where batch_id=? and <col> is not null group by <col> having count(*)>1 (same pattern as scrubDuplicateSourceValues). Do it in FindingReconciliationService.processUntilComplete (so resume also works) and pass it to worker.process(). Per chunk, replace countByIdentity logic with a set lookup: duplicate if in the set, valid otherwise. Keep MISSING_UID / DUPLICATE_UID classification exactly the same.
+
+3. Flyway target
+- application.yml:21 and application-postgresql.yml:25 use target: ${VAPT_FLYWAY_TARGET:4}. First check flyway_schema_history on my DB. If V5 was never applied anywhere, delete the redundant lineage index lines from V5 in both h2/ and postgresql/ folders (it duplicates the unique constraint), then change the default target to "latest". If V5 was already applied, do NOT edit it; only change the target. Check the test yml files too.
+
+4. H2 cache
+- application-dev.yml line 3: add ;CACHE_SIZE=262144 to the H2 URL. Note in README that the JVM needs -Xmx2g or more.
+
+5. Duplicate JSON payload
+- enrichment/service/ReportToCmdbEnrichmentService.java toEntity (~line 501): remove enriched.put("inventory", inventoryValues). First grep backend, frontend, tests and golden files for "inventory" key readers. If something reads it, stop and tell me.
+
+6. Dead code
+- Delete enrichment/service/EnrichmentRunCache.java (582 lines) only after grep proves nothing references it.
+
+DO NOT TOUCH: reconciliation classification logic, TRACKED_FIELDS, mergeDiagnostics, findOpenMissingFromBatch, enrichment matching logic, memory/transaction design of enrichment.
+
+RULES
+- For every change explain: why this change, what the alternative was and why not chosen.
+- Add tests: (a) linkFindings sets finding_id only for the intended run, (b) the duplicate-identity set gives the same MISSING_UID/DUPLICATE_UID outcomes as before.
+
+FINAL VERIFICATION (mandatory)
+- Run `mvn test`. Compare with the baseline failures. Any NEW failure must be fixed or reported.
+- Re-run the same 20k-row import on a fresh H2 DB and compare every number to baseline.txt. All counts must be identical. Only the duration should drop.
+- Run EXPLAIN for the new linkFindings update and show it uses the uq_*_lineage_target index.
+- Output: list of changed files, a before/after table, and anything you were unsure about.
