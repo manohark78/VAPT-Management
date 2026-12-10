@@ -1,40 +1,53 @@
 #!/usr/bin/env python3
-"""Verify PostgreSQL migrations mirror the shared history with CLOB mapped to TEXT."""
+"""Check that the PostgreSQL migration chain mirrors the current H2 schema."""
 from pathlib import Path
 import sys
 
-migration_root = Path(__file__).resolve().parents[1] / "src/main/resources/db"
-shared = migration_root / "migration"
-postgresql = migration_root / "migration-postgresql"
-shared_files = {p.name: p for p in shared.glob("V*.sql") if p.is_file()}
-pg_files = {p.name: p for p in postgresql.glob("V*.sql") if p.is_file()}
+migration_root = Path(__file__).resolve().parents[1] / "src/main/resources/db/migration"
+h2 = migration_root / "h2"
+postgresql = migration_root / "postgresql"
+expected = {
+    "V1__baseline.sql",
+    "V2__cmdb_normalized_lookup.sql",
+    "V3__performance_composite_indexes_h2.sql",
+    "V4__historical_snapshot_archive_h2.sql",
+}
+expected_pg = {
+    "V1__baseline.sql",
+    "V2__cmdb_normalized_lookup.sql",
+    "V3__performance_composite_indexes_postgresql.sql",
+    "V4__historical_snapshot_archive_postgresql.sql",
+}
 
 errors = []
-for name in sorted(shared_files.keys() - pg_files.keys()):
-    errors.append(f"Missing PostgreSQL migration: {name}")
-for name in sorted(pg_files.keys() - shared_files.keys()):
-    errors.append(f"Unexpected PostgreSQL migration: {name}")
-for name in sorted(shared_files.keys() & pg_files.keys()):
-    shared_sql = shared_files[name].read_text(encoding="utf-8-sig").replace("CLOB", "TEXT").strip()
-    pg_sql = pg_files[name].read_text(encoding="utf-8-sig").strip()
-    if name == "V16__align_comment_revision_text_type.sql":
-        expected_h2 = """-- V14 originally created this column as H2 TEXT (VARCHAR), while Hibernate
--- maps Length.LONG32 to CLOB on H2. Convert in place, preserving existing revisions.
-ALTER TABLE finding_comment_revision
-    ALTER COLUMN revision_text CLOB;""".strip()
-        expected_pg = """-- Keep PostgreSQL's native large-text type aligned with Hibernate Length.LONG32.
-ALTER TABLE finding_comment_revision
-    ALTER COLUMN revision_text TYPE TEXT;""".strip()
-        if shared_files[name].read_text(encoding="utf-8-sig").strip() != expected_h2:
-            errors.append(f"Unexpected H2-specific migration content: {name}")
-        if pg_sql != expected_pg:
-            errors.append(f"Unexpected PostgreSQL-specific migration content: {name}")
-    elif shared_sql != pg_sql:
-        errors.append(f"Migration drift: {name}")
+h2_files = {p.name: p for p in h2.glob("V*.sql")}
+pg_files = {p.name: p for p in postgresql.glob("V*.sql")}
+if set(h2_files) != expected:
+    errors.append(f"Unexpected H2 migration set: {sorted(h2_files)}")
+if set(pg_files) != expected_pg:
+    errors.append(f"Unexpected PostgreSQL migration set: {sorted(pg_files)}")
+
+shared_names = {
+    "V1__baseline.sql": "V1__baseline.sql",
+    "V2__cmdb_normalized_lookup.sql": "V2__cmdb_normalized_lookup.sql",
+    "V3__performance_composite_indexes_h2.sql": "V3__performance_composite_indexes_postgresql.sql",
+    "V4__historical_snapshot_archive_h2.sql": "V4__historical_snapshot_archive_postgresql.sql",
+}
+for h2_name, pg_name in shared_names.items():
+    if h2_name not in h2_files or pg_name not in pg_files:
+        continue
+    h2_sql = h2_files[h2_name].read_text(encoding="utf-8-sig").strip()
+    pg_sql = pg_files[pg_name].read_text(encoding="utf-8-sig").strip()
+    if h2_name == "V2__cmdb_normalized_lookup.sql":
+        h2_sql = h2_sql.replace("RANDOM_UUID()", "gen_random_uuid()")
+    if h2_name in {"V3__performance_composite_indexes_h2.sql", "V4__historical_snapshot_archive_h2.sql"}:
+        h2_sql = h2_sql.replace("(H2).", "(PostgreSQL).", 1)
+    if h2_sql != pg_sql:
+        errors.append(f"Dialect migration drift: {h2_name} vs {pg_name}")
 
 if errors:
     print("PostgreSQL migration verification FAILED:")
     print("\n".join(f" - {error}" for error in errors))
     sys.exit(1)
 
-print(f"Verified {len(shared_files)} PostgreSQL migration copies; database-specific large-text definitions are explicitly allow-listed.")
+print("Verified all four H2/PostgreSQL migration pairs; only the UUID function differs.")

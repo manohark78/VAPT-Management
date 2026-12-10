@@ -5,6 +5,8 @@ import com.company.vapt.ingestion.entity.ImportBatch;
 import com.company.vapt.ingestion.repository.ImportBatchRepository;
 import com.company.vapt.report.domain.ReportType;
 import com.company.vapt.report.entity.ReportSection;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -15,6 +17,7 @@ import java.util.*;
 /** Reconciliation checkpoints co-located with their per-report import batch diagnostics. */
 @Repository
 public class FindingReconciliationRunRepository {
+    private static final Logger log = LoggerFactory.getLogger(FindingReconciliationRunRepository.class);
     private final ImportBatchRepository batches;
     private final ObjectMapper json=JsonMapper.builder().build();
 
@@ -76,7 +79,11 @@ public class FindingReconciliationRunRepository {
                     n(m,"missingSnapshot"),(int)n(m,"lastSourceRowNumber"),s(m,"reconciliationPhase"),uuid(m,"lastMissingFindingId"),
                     s(m,"diagnosticCode"),s(m,"diagnosticMessage"));
             return run;
-        }catch(Exception ignored){return null;}
+        }catch(Exception malformed){
+            log.error("operation=finding.reconciliation_checkpoint event=decode_failed status=INVALID batchId={} errorType={}",
+                    batch.getId(), malformed.getClass().getSimpleName());
+            return null;
+        }
     }
     private static String str(Object x){return x==null?null:x.toString();}
     private static String s(Map<String,Object>m,String k){return str(m.get(k));}

@@ -83,8 +83,6 @@ public class ReportIngestionService {
                     });
 
             failedStage.set("STAGING");
-            stageStarted.set(Instant.now());
-            stageStartedNanos.set(System.nanoTime());
             flush(batchId, sectionId, chunk, counters);
             if (counters.total == 0) {
                 throw new ImportProcessingException("STAGING", "NO_DATA_ROWS", "The report contains no non-empty data rows.");
@@ -96,6 +94,9 @@ public class ReportIngestionService {
             log.info("operation=report.validation event=completed status=SUCCESS batchId={} reportType={} rowsParsed={} validRows={} rejectedRows={} skippedRows={}",
                     batchId, sectionId, counters.total, counters.accepted,
                     Math.max(0, counters.total - counters.accepted), 0);
+            log.info("operation=report.staging.persistence event=completed status=SUCCESS batchId={} reportType={} rows={} chunks={} rowPreparationMs={} jdbcBatchMs={}",
+                    batchId, sectionId, counters.persistedRows, counters.persistenceChunks,
+                    counters.rowPreparationNanos / 1_000_000L, counters.jdbcBatchNanos / 1_000_000L);
             complete(batchId, "STAGING", ImportStatus.ENRICHING, stageStartedNanos.get(),
                     "Validated source rows persisted in bounded batches");
 
@@ -110,8 +111,9 @@ public class ReportIngestionService {
             failedStage.set("RECONCILING");
             stageStarted.set(Instant.now());
             stageStartedNanos.set(System.nanoTime());
-            var result = reconciliationService.reconcileNewImport(
+            var published = reconciliationService.reconcileAndActivate(
                     batchId, sectionId.name(), createdBatch.getSourceFile().getUploadedBy());
+            var result = published.result();
             long durationMs = elapsedMillis(stageStartedNanos.get());
             importBatchService.recordStageExecution(batchId, "RECONCILING", StageStatus.COMPLETED,
                     durationMs, stageStarted.get(), Instant.now(),
@@ -120,7 +122,7 @@ public class ReportIngestionService {
                             + ";new=" + result.newFindings()
                             + ";existingOpen=" + result.existingOpen()
                             + ";unmatchedIdentity=" + result.unmatchedIdentity());
-            ImportBatch committed = importBatchService.commitAndActivate(batchId);
+            ImportBatch committed = published.batch();
             try {
                 recordPersistenceService.deleteBatchRows(batchId);
             } catch (Exception cleanupFailure) {
@@ -174,7 +176,8 @@ public class ReportIngestionService {
                     "Only an import retained at reconciliation can be resumed.");
         Instant started = Instant.now();
         try {
-            var result = reconciliationService.resumeImport(batchId);
+            var published = reconciliationService.resumeAndActivate(batchId);
+            var result = published.result();
             boolean stageRecorded = importBatchService.getBatchStages(batchId).stream()
                     .anyMatch(stage -> "RECONCILING".equals(stage.getStage()));
             if (!stageRecorded) {
@@ -184,7 +187,7 @@ public class ReportIngestionService {
                                 + ";baseline=" + result.baselineFindings() + ";new=" + result.newFindings()
                                 + ";carried=" + result.existingOpen() + ";reopened=" + result.reopened());
             }
-            return importBatchService.commitAndActivate(batchId);
+            return published.batch();
         } catch (ImportProcessingException failure) {
             return importBatchService.recordRetryableReconciliationFailure(batchId,
                     failure.getDiagnosticCode(), failure.getMessage());
@@ -209,7 +212,14 @@ public class ReportIngestionService {
                             "A row duplicates a Record Id from an earlier import chunk.");
                 }
             }
-            recordPersistenceService.saveChunk(batchId, List.copyOf(chunk));
+            ReportRecordPersistenceService.ChunkWriteStats writeStats =
+                    recordPersistenceService.saveChunk(batchId, List.copyOf(chunk));
+            if (writeStats != null) {
+                counters.persistedRows += writeStats.rows();
+                counters.persistenceChunks++;
+                counters.rowPreparationNanos += writeStats.rowPreparationNanos();
+                counters.jdbcBatchNanos += writeStats.jdbcBatchNanos();
+            }
             counters.accepted += chunk.size();
             chunk.clear();
         } catch (ImportProcessingException e) {
@@ -261,6 +271,10 @@ public class ReportIngestionService {
     private static final class Counters {
         int total;
         int accepted;
+        long persistedRows;
+        long persistenceChunks;
+        long rowPreparationNanos;
+        long jdbcBatchNanos;
     }
 }
 

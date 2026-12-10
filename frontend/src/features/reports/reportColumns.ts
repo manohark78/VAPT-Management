@@ -17,7 +17,7 @@ export const APPSEC_COLUMNS = [
 ] as const;
 
 export function reportColumnsForSection(sectionId: string): readonly string[] {
-  if (sectionId === 'APPSEC_FINDINGS_PT') return APPSEC_COLUMNS;
-  if (sectionId === 'INTERNAL_VA_BRINQA') return INTERNAL_COLUMNS;
+  if (sectionId === 'appsec-findings-pt') return APPSEC_COLUMNS;
+  if (sectionId === 'internal-va') return INTERNAL_COLUMNS;
   return GENERAL_COLUMNS;
 }

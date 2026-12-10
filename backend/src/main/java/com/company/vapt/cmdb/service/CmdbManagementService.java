@@ -4,7 +4,7 @@ import com.company.vapt.cmdb.entity.CmdbRecord;
 import com.company.vapt.cmdb.entity.CmdbVersion;
 import com.company.vapt.cmdb.repository.CmdbRecordRepository;
 import com.company.vapt.cmdb.repository.CmdbVersionRepository;
-import com.company.vapt.enrichment.service.CmdbLookupProjection;
+import com.company.vapt.enrichment.service.CmdbLookupIndexService;
 
 import com.company.vapt.audit.service.AuditService;
 import com.company.vapt.cmdb.domain.CmdbDatasetType;
@@ -37,11 +37,14 @@ public class CmdbManagementService {
     private final CmdbRecordRepository records; private final CmdbRecordPersistenceService recordWriter;
     private final CmdbFileStorageService storage; private final AuditService audit;
     private final CmdbVersionTransactionService versionTransactions;
+    private final CmdbLookupIndexService lookupIndexService;
     private final CmdbWorkbookReader workbookReader=new CmdbWorkbookReader();
     private final tools.jackson.databind.ObjectMapper json=JsonMapper.builder().build();
     public CmdbManagementService(CmdbVersionRepository versions,CmdbRecordRepository records,
-            CmdbRecordPersistenceService recordWriter,CmdbFileStorageService storage,AuditService audit,CmdbVersionTransactionService versionTransactions){
-        this.versions=versions;this.records=records;this.recordWriter=recordWriter;this.storage=storage;this.audit=audit;this.versionTransactions=versionTransactions;
+            CmdbRecordPersistenceService recordWriter,CmdbFileStorageService storage,AuditService audit,
+            CmdbVersionTransactionService versionTransactions,CmdbLookupIndexService lookupIndexService){
+        this.versions=versions;this.records=records;this.recordWriter=recordWriter;this.storage=storage;this.audit=audit;
+        this.versionTransactions=versionTransactions;this.lookupIndexService=lookupIndexService;
     }
 
     private static final List<String> DATASET_ORDER = List.of("SERVER", "NETWORK", "GCP", "APPLICATION_INVENTORY", "OWNER_EMAIL_MAPPING");
@@ -60,7 +63,7 @@ public class CmdbManagementService {
     public Map<String,Object> beginUpload(String datasetKey,MultipartFile file,String actor){
         CmdbDatasetType type=type(datasetKey);
         StoredCmdbFile stored=storage.store(type.name(),file);
-        if (versions.existsByHashLock(stored.checksum())) {
+        if (versions.existsByHashLock(CmdbVersion.scopedHashLock(type.name(), stored.checksum()))) {
             storage.delete(stored.storagePath());
             throw new ValidationException("This file content has already been imported for the selected dataset");
         }
@@ -135,8 +138,12 @@ public class CmdbManagementService {
                 recordWriter.deleteRows(version.getId());
                 return versionDto(versionTransactions.fail(version.getId(),write(diag),counts[0],counts[1],counts[2],actor));
             }
+            // Build lookup projections before publishing this version, so the first report
+            // import does not pay the one-time CMDB indexing cost inside enrichment.
+            lookupIndexService.ensureIndexed(version.getId());
             return versionDto(versionTransactions.completeAndActivate(version.getId(),sheet,Objects.toString(candidate.get("sheetName"),"CSV"),headerRow+1,write(mappingDetails(mapping,headers)),write(profile),counts[0],counts[1],actor));
         } catch(RuntimeException e){
+            lookupIndexService.evict(version.getId());
             recordWriter.deleteRows(version.getId());
             return versionDto(versionTransactions.fail(version.getId(),"{\"code\":\"IMPORT_FAILED\",\"message\":\"The dataset could not be validated or persisted.\"}",counts[0],counts[1],Math.max(counts[2],counts[0]-counts[1]),actor));
         }
@@ -146,6 +153,7 @@ public class CmdbManagementService {
     public Map<String,Object> activate(String datasetKey,UUID versionId,String actor){
         CmdbDatasetType type=type(datasetKey);
         CmdbVersion next=versions.findByIdAndDatasetKey(versionId,type.name()).orElseThrow(()->new ResourceNotFoundException("CmdbVersion",versionId.toString()));
+        lookupIndexService.ensureIndexed(next.getId());
         return versionDto(versionTransactions.activate(next.getId(),actor));
     }
 

@@ -14,7 +14,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:h2_console_prod;DB_CLOSE_DELAY=-1",
         "spring.datasource.username=sa", "spring.datasource.password=",
-        "spring.datasource.driver-class-name=org.h2.Driver","vapt.storage.root-dir=./target/test-storage","vapt.security.admin-initial-password=ConsoleTestAdmin!42"})
+        "spring.datasource.driver-class-name=org.h2.Driver","spring.flyway.locations=classpath:db/migration/h2",
+        "spring.flyway.target=4","vapt.storage.root-dir=./target/test-storage",
+        "vapt.security.admin-initial-password=ConsoleTestAdmin!42"})
 @AutoConfigureMockMvc
 @ActiveProfiles("prod")
 class H2ConsoleProductionDisabledTest {

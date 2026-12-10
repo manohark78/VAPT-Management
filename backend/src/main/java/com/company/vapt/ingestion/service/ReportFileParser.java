@@ -98,9 +98,15 @@ public class ReportFileParser {
         log.info("operation=file.detection event=completed status=SUCCESS reportType={} detectedFormat={}", sectionId, detected);
         log.info("operation=file.parsing event=started status=RUNNING reportType={} parser={}", sectionId, detected);
         java.util.concurrent.atomic.AtomicLong parsedRows = new java.util.concurrent.atomic.AtomicLong();
+        java.util.concurrent.atomic.AtomicLong rowConsumerNanos = new java.util.concurrent.atomic.AtomicLong();
         Consumer<ReportRecordPersistenceService.SourceRow> countedRow = row -> {
             parsedRows.incrementAndGet();
-            rowConsumer.accept(row);
+            long callbackStarted = System.nanoTime();
+            try {
+                rowConsumer.accept(row);
+            } finally {
+                rowConsumerNanos.addAndGet(System.nanoTime() - callbackStarted);
+            }
         };
         try {
             if (".csv".equals(detected)) {
@@ -111,15 +117,19 @@ public class ReportFileParser {
                 parseXls(sectionId, path, headerConsumer, rowStarted, countedRow);
             }
         } catch (RuntimeException failure) {
-            log.error("operation=file.parsing event=completed status=FAILED reportType={} parser={} rowsParsed={} startedAt={} completedAt={} durationMs={} errorType={}",
-                    sectionId, detected, parsedRows.get(), startedAt, java.time.Instant.now(),
-                    Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000L), failure.getClass().getSimpleName(),
+            long durationMs = Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000L);
+            long rowConsumerDurationMs = Math.max(0, rowConsumerNanos.get() / 1_000_000L);
+            log.error("operation=file.parsing event=completed status=FAILED reportType={} parser={} rowsParsed={} startedAt={} completedAt={} durationMs={} parserWorkMs={} rowConsumerMs={} errorType={}",
+                    sectionId, detected, parsedRows.get(), startedAt, java.time.Instant.now(), durationMs,
+                    Math.max(0, durationMs - rowConsumerDurationMs), rowConsumerDurationMs, failure.getClass().getSimpleName(),
                     SanitizedLogException.from(failure));
             throw failure;
         }
-        log.info("operation=file.parsing event=completed status=SUCCESS reportType={} parser={} rowsParsed={} startedAt={} completedAt={} durationMs={}",
-                sectionId, detected, parsedRows.get(), startedAt, java.time.Instant.now(),
-                Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000L));
+        long durationMs = Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000L);
+        long rowConsumerDurationMs = Math.max(0, rowConsumerNanos.get() / 1_000_000L);
+        log.info("operation=file.parsing event=completed status=SUCCESS reportType={} parser={} rowsParsed={} startedAt={} completedAt={} durationMs={} parserWorkMs={} rowConsumerMs={}",
+                sectionId, detected, parsedRows.get(), startedAt, java.time.Instant.now(), durationMs,
+                Math.max(0, durationMs - rowConsumerDurationMs), rowConsumerDurationMs);
     }
 
     private String detectFormat(Path path) {

@@ -1,4 +1,6 @@
 
+> **Historical decision log:** This file contains implementation decisions from earlier phases and is not the current project status. The source now uses report-specific current-schema V1–V4 migrations, bounded per-report read paths, and the optimization components described in `HANDOFF.md`. Check `HANDOFF.md` and `BUGS.md` before relying on any earlier “incomplete” statements below.
+
 ## Approved baseline corrections (2026-12-06)
 
 - Removed the duplicate `owner_email` declaration in each `*_finding` table. One `owner_email` column remains and is the target for the approved owner email enrichment mapping.

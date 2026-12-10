@@ -195,7 +195,7 @@ class FileStorageServiceTest {
 
     @Test
     @DisplayName("9. Invalid content signature rejection (magic bytes mismatch)")
-    void testInvalidContentSignatureRejection() {
+    void testInvalidContentSignatureRejection() throws Exception {
         // Binary garbage disguised with .xlsx extension must be rejected
         byte[] fakeXlsx = new byte[]{0x00, 0x01, 0x02, 0x03, (byte) 0xFF, (byte) 0xFE, 0x00, 0x7F};
 
@@ -208,10 +208,16 @@ class FileStorageServiceTest {
                     "admin@transunion.com"
             );
         });
-        assertTrue(ex.getMessage().contains("Unsupported") || ex.getMessage().contains("File content does not match"));
+        assertEquals("File content is not a readable CSV, XLS, or XLSX workbook", ex.getMessage());
 
-        // Valid XLSX zip magic bytes should pass
-        byte[] validXlsxHeader = new byte[]{0x50, 0x4B, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00};
+        // A valid XLSX archive (not merely a ZIP signature) should pass.
+        byte[] validXlsxHeader;
+        try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+             var output = new java.io.ByteArrayOutputStream()) {
+            workbook.createSheet("Findings").createRow(0).createCell(0).setCellValue("UID");
+            workbook.write(output);
+            validXlsxHeader = output.toByteArray();
+        }
         StoredFile storedXlsx = storageService.store(
                 ReportType.gcp_va,
                 new ByteArrayInputStream(validXlsxHeader),

@@ -5,6 +5,7 @@ import com.company.vapt.report.domain.ReportType;
 
 import com.company.vapt.audit.service.AuditService;
 import com.company.vapt.common.observability.PerformanceTimer;
+import com.company.vapt.common.logging.CorrelationIdFilter;
 import com.company.vapt.finding.dto.response.DashboardDto;
 import com.company.vapt.report.domain.ReportSectionRegistry;
 import org.apache.poi.xddf.usermodel.chart.ChartTypes;
@@ -14,6 +15,9 @@ import org.apache.poi.xslf.usermodel.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.security.core.Authentication;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import java.awt.Rectangle;
 import java.awt.geom.Rectangle2D;
 import java.io.InputStream;
@@ -26,6 +30,7 @@ import java.util.Map;
 
 @Service
 public class PowerPointExportService {
+    private static final Logger log=LoggerFactory.getLogger(PowerPointExportService.class);
     private final FindingWorkspaceService workspace; private final AuditService audit; private final String template;
     private final PerformanceTimer timer; private final ReportSectionRegistry sections;
     public PowerPointExportService(FindingWorkspaceService workspace,AuditService audit,PerformanceTimer timer,
@@ -45,11 +50,20 @@ public class PowerPointExportService {
             audit.recordInWorkflowTransaction(user.actorId(),user.admin()?"ADMIN":"USER","REPORT_EXPORT_PPTX","REPORT_SECTION",sectionId,"slides=3");
             result="SUCCESS";
         } catch (java.io.IOException | RuntimeException failure) {
-            try { audit.record(user.actorId(),user.admin()?"ADMIN":"USER","REPORT_EXPORT_PPTX_FAILED","REPORT_SECTION",section,"failureType="+failure.getClass().getSimpleName()); } catch(Exception ignored) { }
+            try {
+                audit.record(user.actorId(),user.admin()?"ADMIN":"USER","REPORT_EXPORT_PPTX_FAILED","REPORT_SECTION",section,"failureType="+failure.getClass().getSimpleName());
+            } catch(Exception auditFailure) {
+                log.error("operation=report.export_audit event=failed status=FAILURE format=PPTX section={} action=REPORT_EXPORT_PPTX_FAILED correlationId={} failureType={}",
+                        section, correlationId(), auditFailure.getClass().getSimpleName());
+            }
             throw failure;
         } finally {
             timer.recordDuration("export.pptx.total",section,result,Duration.ofNanos(Math.max(0,System.nanoTime()-started)));
         }
+    }
+    private String correlationId() {
+        String id=MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY);
+        return id==null?"SYSTEM":id;
     }
     private XMLSlideShow openTemplate() throws java.io.IOException {
         if(template==null||template.isBlank()) return new XMLSlideShow();

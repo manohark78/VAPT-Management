@@ -84,6 +84,8 @@ public class ReportReconciliationService {
             prior = index;
             selected.add(committed.get(index));
         }
+        if (selected.stream().anyMatch(batch -> !batch.isCompleteSnapshot()))
+            throw new ValidationException("Four-snapshot comparison requires full reports; partial uploads must be grouped before comparison");
         boolean complete = selected.get(3).isCompleteSnapshot();
         int size = Math.max(1, Math.min(100, requestedSize <= 0 ? PAGE_SIZE : requestedSize));
         int pageNumber = Math.max(0, page);
@@ -162,7 +164,7 @@ public class ReportReconciliationService {
     }
 
     public record Version(UUID id, java.time.Instant createdAt, java.time.Instant completedAt, String label, boolean completeSnapshot) { }
-    public record TrendPoint(UUID id, String label, java.time.Instant completedAt, int acceptedRows) { }
+    public record TrendPoint(UUID id, String label, java.time.Instant completedAt, long acceptedRows) { }
     public record CountsDto(long newFindings, long carriedFindings, Long resolvedFindings, Long pendingReview,
             long returnedFindings, long reopenedFindings, String identityField) { }
     public record ComparisonEntry(String identity, List<Boolean> present, List<String> classifications,

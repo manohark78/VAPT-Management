@@ -32,7 +32,7 @@ The application is being created from the beginning. There is no legacy VAPT cod
 - Allow users to comment and record remediation actions within their permitted asset/application scope.
 - Give administrators full visibility and a complete audit trail.
 - Provide interactive operational dashboards and an aggregated executive dashboard.
-- Support weekly, monthly and historical as-of analysis.
+- Support weekly, monthly and historical as-of finding analysis. The accepted-row trend currently has one point per committed file; when multi-file report sets are implemented, it should show one point per finalized logical report.
 - Measure and log performance throughout upload, reconciliation, data retrieval, dashboard API execution and browser rendering.
 - Keep data within the organisation's controlled environment; do not send report contents to external services.
 
@@ -41,7 +41,7 @@ The application is being created from the beginning. There is no legacy VAPT cod
 - Corporate SSO integration. The initial release uses locally managed application accounts; SSO can be added later.
 - External vulnerability scanner integrations or direct connections to vendor clouds.
 - Automatic AI-based vulnerability triage or remediation recommendations.
-- Automatic closure based only on an incomplete or partial report.
+- Partial-report imports; each accepted report is treated as the full authoritative snapshot for its section.
 - AppSec-specific comment/mapping workflow before its source-to-CMDB mapping is defined.
 - Microservice architecture. Start as a modular monolith.
 - Public internet hosting or third-party analytics/telemetry SaaS.
@@ -294,10 +294,12 @@ Rules:
 2. Existing open finding: append a new observation; preserve comments and previous history.
 3. Previously closed finding appears again: mark as reopened, append lifecycle event and require an RCA workflow.
 4. Finding remains open and has a prior false-positive/remediation action but is present again: flag as returned/unresolved and preserve the earlier action history.
-5. Finding absent from a complete authoritative weekly snapshot: classify as missing from that snapshot and close according to the agreed report policy, recording the source import as evidence.
-6. Finding absent from a partial/incomplete report: do not infer closure.
+5. Finding absent from a report declared full: treat it as remediated, close it, and record the source import as evidence.
+6. Finding absent from a filtered/partial report: do not infer closure.
 
-Every weekly upload must record whether it represents a complete snapshot or a partial extract. This prevents accidental mass closure when an export is incomplete.
+Every upload must identify whether that file is the full report or a partial/filtered extract. The control defaults to partial. Source report completeness is the source owner's responsibility; the application must respect the declared scope. If the application fails to process a supplied report correctly, that is an application defect.
+
+If a full report is delivered across multiple filtered files, the application should allow them to be staged as parts of one logical report set. Reconciliation must compare the union of their identities with the previous finalized set only after an administrator finalizes the set. Until then, parts must not resolve absent identities. The per-report trend should represent finalized logical report sets when this workflow is implemented.
 
 ### 9.3 RCA
 
@@ -531,7 +533,7 @@ The first release is accepted when:
 6. A large report imports without unbounded memory growth.
 7. The same UID does not create duplicate findings within its confirmed source scope.
 8. Reopened and returned findings are distinguished and have lifecycle history.
-9. Missing findings are closed only under an explicitly complete snapshot policy.
+9. Full report uploads automatically close previously open findings absent from that report and record reconciliation evidence; partial uploads do not infer closure.
 10. Comments/remediation actions are attributed to users and timestamped.
 11. AppSec Comments remain disabled until AppSec mapping is approved.
 12. Current dashboard and historical weekly/monthly analysis work.
@@ -546,15 +548,14 @@ These items must be resolved before the affected feature is implemented:
 
 1. Is AppSec `Finding ID` a distinct source column from `Record Id`, or is one the actual header for the other?
 2. Are there any source-specific required columns or validation rules that differ between GCP VA Report and Internal VA Brinqa?
-4. Is the SERVER FQDN column uniquely identifiable by value profile, or must an admin select it once per workbook version?
-5. Are weekly report exports always complete snapshots? If not, how is completeness declared?
-6. What are the exact RCA form fields, approver and closure rules?
-7. Are comments at AppTag group level, individual finding level, or both?
-8. Does a Remediation Date represent a planned target date or the actual completion date? The current UI label suggests a selected date, but its meaning must be fixed.
-9. What are the exact HOD/system exception SLA rules and boundary inclusivity?
-10. What are the PowerPoint template and required slides?
-11. What data-retention period applies to uploaded source files, operational logs and audit records?
-12. What are the deployment environment, expected concurrent users and available server resources?
+3. Is the SERVER FQDN column uniquely identifiable by value profile, or must an admin select it once per workbook version?
+4. What are the exact RCA form fields, approver and closure rules?
+5. Are comments at AppTag group level, individual finding level, or both?
+6. Does a Remediation Date represent a planned target date or the actual completion date? The current UI label suggests a selected date, but its meaning must be fixed.
+7. What are the exact HOD/system exception SLA rules and boundary inclusivity?
+8. What are the PowerPoint template and required slides?
+9. What data-retention period applies to uploaded source files, operational logs and audit records?
+10. What are the deployment environment, expected concurrent users and available server resources?
 
 ## 18. Delivery approach
 

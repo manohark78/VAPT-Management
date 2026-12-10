@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node --test tests/*.test.ts",
     "build": "tsc && vite build && node ./scripts/sync-backend-static.mjs",
     "preview": "vite preview"
   },

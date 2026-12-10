@@ -18,12 +18,14 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration/{vendor}
+    target: ${VAPT_FLYWAY_TARGET:4}
     clean-disabled: true
   servlet:
     multipart:
       enabled: true
-      max-file-size: 52MB
-      max-request-size: 55MB
+      file-size-threshold: 0B
+      max-file-size: ${VAPT_MAX_UPLOAD_SIZE:750000000B}
+      max-request-size: ${VAPT_MAX_REQUEST_SIZE:760000000B}
   datasource:
     hikari:
       maximum-pool-size: ${VAPT_DB_POOL_MAX_SIZE:10}
@@ -52,16 +54,29 @@ vapt:
   ingestion:
     max-concurrent: ${VAPT_IMPORT_MAX_CONCURRENT:2}
   security:
-    admin-initial-password: ${VAPT_ADMIN_INITIAL_PASSWORD:}
+    admin-initial-password: ${VAPT_ADMIN_INITIAL_PASSWORD:mk123}
     allowed-email-domain: ${VAPT_ALLOWED_EMAIL_DOMAIN:transunion.com}
     activation-token-ttl-hours: ${VAPT_ACTIVATION_TOKEN_TTL_HOURS:24}
   storage:
     root-dir: ${VAPT_STORAGE_ROOT:./data/storage/uploads}
+    max-file-size-bytes: ${VAPT_STORAGE_MAX_FILE_SIZE_BYTES:750000000}
   enrichment:
     batch-size: ${VAPT_ENRICHMENT_BATCH_SIZE:250}
     hostname-normalization:
       suffixes: ${VAPT_ENRICHMENT_HOST_SUFFIXES:}
   reconciliation:
     batch-size: ${VAPT_RECONCILIATION_BATCH_SIZE:250}
-    close-missing-on-complete-snapshot: ${VAPT_CLOSE_MISSING_FINDINGS:false}
+    close-missing-on-complete-snapshot: ${VAPT_CLOSE_MISSING_FINDINGS:true}
     rca-admin-review-required: ${VAPT_RCA_ADMIN_REVIEW_REQUIRED:true}
+  performance:
+    monitoring:
+      enabled: ${VAPT_PERFORMANCE_MONITORING_ENABLED:true}
+    thresholds:
+      enrichment-ms: ${VAPT_PERFORMANCE_ENRICHMENT_THRESHOLD_MS:180000}
+      dashboard-ms: ${VAPT_PERFORMANCE_DASHBOARD_THRESHOLD_MS:2000}
+      data-page-ms: ${VAPT_PERFORMANCE_DATA_PAGE_THRESHOLD_MS:1000}
+      comments-ms: ${VAPT_PERFORMANCE_COMMENTS_THRESHOLD_MS:1500}
+  archival:
+    enabled: ${VAPT_ARCHIVAL_ENABLED:true}
+    retention-days: ${VAPT_ARCHIVAL_RETENTION_DAYS:365}
+    cron: ${VAPT_ARCHIVAL_CRON:0 15 2 1 * *}

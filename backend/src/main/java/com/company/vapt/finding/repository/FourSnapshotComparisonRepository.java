@@ -36,7 +36,7 @@ public class FourSnapshotComparisonRepository {
             int offset, int limit) {
         ReportType type = ReportType.valueOf(section);
         String findingTable = type.name() + "_finding";
-        String changeTable = type.name() + "_finding_change";
+        String changeTable = type.name() + "_finding_change_all";
         String batchTable = "import_" + type.name() + "_batch";
 
         StringBuilder select = new StringBuilder("select finding_id, identity_key");
@@ -126,12 +126,19 @@ public class FourSnapshotComparisonRepository {
 
     public Counts counts(String section, List<UUID> batchIds, boolean admin, Long userId, boolean completeSnapshot) {
         ReportType type = ReportType.valueOf(section);
-        String reconTable = type.name() + "_reconciliation";
+        String reconTable = type.name() + "_reconciliation_all";
+        String batchTable = "import_" + type.name() + "_batch";
+        // Resolution is a lifecycle decision recorded against the snapshot where the finding
+        // was missing. Compare the last resolution with any later reopen through snapshot 4;
+        // requiring the event to belong to s3 incorrectly hides resolutions from earlier snapshots.
+        String snapshotCutoff = "(select coalesce(completed_at,created_at) from " + batchTable + " where id=:s3)";
+        String resolvedAt = "(select max(e.occurred_at) from " + reconTable + " e where e.finding_id=pivot_rows.finding_id and e.event_type='RESOLVED' and e.occurred_at<=" + snapshotCutoff + ")";
+        String reopenedAt = "(select max(e.occurred_at) from " + reconTable + " e where e.finding_id=pivot_rows.finding_id and e.event_type='REOPENED' and e.occurred_at<=" + snapshotCutoff + ")";
         String sql = "select coalesce(sum(case when present_3=1 and present_0+present_1+present_2=0 then 1 else 0 end),0) as new_count,"
                 + "coalesce(sum(case when present_3=1 and present_0+present_1+present_2>0 then 1 else 0 end),0) as carried_count,"
                 + "coalesce(sum(case when present_3=1 and present_2=0 and (present_0=1 or present_1=1) then 1 else 0 end),0) as returned_count,"
-                + "coalesce(sum(case when :completeSnapshot=true and present_3=0 and present_0+present_1+present_2>0 and exists (select 1 from " + reconTable + " e where e.finding_id=pivot_rows.finding_id and e.batch_id=:s3 and e.event_type='RESOLVED') then 1 else 0 end),0) as resolved_count,"
-                + "coalesce(sum(case when :completeSnapshot=true and present_3=0 and present_0+present_1+present_2>0 and not exists (select 1 from " + reconTable + " e where e.finding_id=pivot_rows.finding_id and e.batch_id=:s3 and e.event_type='RESOLVED') then 1 else 0 end),0) as pending_review_count,"
+                + "coalesce(sum(case when :completeSnapshot=true and present_3=0 and present_0+present_1+present_2>0 and " + resolvedAt + " is not null and (" + reopenedAt + " is null or " + resolvedAt + ">" + reopenedAt + ") then 1 else 0 end),0) as resolved_count,"
+                + "coalesce(sum(case when :completeSnapshot=true and present_3=0 and present_0+present_1+present_2>0 and (" + resolvedAt + " is null or (" + reopenedAt + " is not null and " + reopenedAt + ">=" + resolvedAt + ")) then 1 else 0 end),0) as pending_review_count,"
                 + "coalesce(sum(case when classification_3='REOPENED' then 1 else 0 end),0) as reopened_count from pivot_rows";
         Map<String, Object> row = jdbc.queryForMap(withPivot(type, sql), parameters(batchIds, admin, userId)
                 .addValue("completeSnapshot", completeSnapshot));
@@ -141,7 +148,7 @@ public class FourSnapshotComparisonRepository {
 
     private String withPivot(ReportType type, String select) {
         String findingTable = type.name() + "_finding";
-        String presenceTable = type.name() + "_batch_presence";
+        String presenceTable = type.name() + "_batch_presence_all";
         StringBuilder sql = new StringBuilder("with source_rows as (select f.id as finding_id, "
                 + "concat('F:', cast(f.id as varchar)) as identity_key, p.batch_id, p.classification "
                 + "from " + presenceTable + " p "

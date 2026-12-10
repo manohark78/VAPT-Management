@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ApiResponse, request, upload } from '../../api/httpClient';
+import { CMDB_DATASET_ORDER } from './cmdbDatasetOrder';
 
 type Dataset = { id:string; name:string; fields:string[]; requiredFields:string[]; activeVersion:Version|null };
 type Version = { id:string; datasetId:string; fileName:string; status:string; active:boolean; recordCount:number; totalRows:number; rejectedRows:number; sheetName:string|null; headerRow:number|null; createdAt:string; completedAt:string|null; diagnostics?:string|null; profile?:string|null; mapping?:string|null };
@@ -37,7 +38,7 @@ export const CmdbManagementPage:React.FC<CmdbManagementPageProps>=({focusDataset
   </div>
   {error&&<div role="alert" className="inline-error">{error}</div>}{notice&&<div role="status" className="inline-success">{notice}</div>}
   <div className="cmdb-grid">
-  {datasets.map(d=>{const draft=drafts[d.id];const preview=previews[d.id];const versions=histories[d.id]||[];return <article id={`cmdb-dataset-${d.id}`} key={d.id} className="report-card cmdb-card">
+  {CMDB_DATASET_ORDER.flatMap(id=>datasets.filter(dataset=>dataset.id===id)).map(d=>{const draft=drafts[d.id];const preview=previews[d.id];const versions=histories[d.id]||[];return <article id={`cmdb-dataset-${d.id}`} key={d.id} className="report-card cmdb-card">
    <h3>{d.name}</h3>
    <div><strong>Active version:</strong> {d.activeVersion?`${d.activeVersion.fileName} · ${d.activeVersion.recordCount} records`:'None'}</div>
    {d.activeVersion&&<small className="muted">Last successful upload {new Date(d.activeVersion.completedAt||d.activeVersion.createdAt).toLocaleString()} · status {d.activeVersion.status}</small>}

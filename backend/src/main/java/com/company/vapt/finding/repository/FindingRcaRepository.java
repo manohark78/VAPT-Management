@@ -60,7 +60,7 @@ public class FindingRcaRepository {
         String prefix=type.name();
         String sql="select r.*,f.uid,f.record_id,f.lifecycle_state,f.created_at finding_created_at,f.updated_at finding_updated_at,"
                 +"f.closed_at,f.closed_by_user_id,f.closed_reason,e.event_type,e.occurred_at event_at,e.actor_user_id event_actor,e.details event_details,e.batch_id event_batch_id "
-                +"from "+prefix+"_rca r join "+prefix+"_finding f on f.id=r.finding_id join "+prefix+"_reconciliation e on e.id=r.reopen_event_id"+filter;
+                +"from "+prefix+"_rca r join "+prefix+"_finding f on f.id=r.finding_id join "+prefix+"_reconciliation_all e on e.id=r.reopen_event_id"+filter;
         return jdbc.query(sql,(rs,n)->map(rs,type),arg);
     }
 

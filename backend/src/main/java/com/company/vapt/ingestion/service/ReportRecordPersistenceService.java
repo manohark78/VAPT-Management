@@ -32,20 +32,27 @@ public class ReportRecordPersistenceService {
     }
 
     @Transactional
-    public void saveChunk(UUID batchId, List<SourceRow> rows) {
+    public ChunkWriteStats saveChunk(UUID batchId, List<SourceRow> rows) {
         ImportBatch batch = batchRepository.getReferenceById(batchId);
         ReportType type = ReportType.valueOf(batch.getReportSection().getId());
         String table = type.name() + "_stage";
         String identityColumn = type.getStageIdentityColumn();
         String insert = "insert into " + table + " (id,batch_id,source_row_number," + identityColumn
                 + ",targets,display_name,risk_rating,primary_owner,title,source_values) values (?,?,?,?,?,?,?,?,?,?)";
+        List<Object[]> arguments = new java.util.ArrayList<>(rows.size());
+        long prepareStarted = System.nanoTime();
         for (SourceRow row : rows) {
             Map<String,String> fields = row.fields();
-            jdbc.update(insert, com.company.vapt.ingestion.entity.ReportImportRecord.sourceId(batchId,row.rowNumber()),
+            arguments.add(new Object[]{com.company.vapt.ingestion.entity.ReportImportRecord.sourceId(batchId,row.rowNumber()),
                     batchId, row.rowNumber(), blankToNull(row.identity()), value(fields,"Targets"),
                     value(fields,"Display Name"), value(fields,"Risk Rating"), value(fields,"Primary Owner"),
-                    value(fields,"Title"), json(fields));
+                    value(fields,"Title"), json(fields)});
         }
+        long rowPreparationNanos = System.nanoTime() - prepareStarted;
+        long jdbcStarted = System.nanoTime();
+        jdbc.batchUpdate(insert, arguments);
+        long jdbcBatchNanos = System.nanoTime() - jdbcStarted;
+        return new ChunkWriteStats(rows.size(), rowPreparationNanos, jdbcBatchNanos);
     }
 
     @Transactional(readOnly = true)
@@ -80,5 +87,6 @@ public class ReportRecordPersistenceService {
     }
 
     public record SourceRow(int rowNumber, String identity, Map<String, String> fields) { }
+    public record ChunkWriteStats(int rows, long rowPreparationNanos, long jdbcBatchNanos) { }
 }
 

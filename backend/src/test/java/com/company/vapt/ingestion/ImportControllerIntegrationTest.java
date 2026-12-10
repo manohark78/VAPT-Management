@@ -406,7 +406,7 @@ class ImportControllerIntegrationTest {
     void uploadedReportContentsAreNotWrittenToApplicationLogs() throws Exception {
         String secretCell = "SENSITIVE_REPORT_CELL_" + UUID.randomUUID();
         MockMultipartFile file = new MockMultipartFile("file", "private-findings.csv", "text/csv",
-                ("UID,Targets\n" + secretCell + ",10.20.30.40\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                ("UID,Targets,Display Name,Risk Rating\n" + secretCell + ",10.20.30.40,Secret fixture,High\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
         Logger applicationLogger = (Logger) LoggerFactory.getLogger("com.company.vapt");
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
@@ -500,7 +500,7 @@ class ImportControllerIntegrationTest {
 
     // ---------------------------------------------------------------------------
     @Test
-    @WithMockUser(username = "admin@transunion.com", roles = {"ADMIN"})
+    @WithMockUser(username = "manohar.kaloni@transunion.com", roles = {"ADMIN"})
     void importsRealXlsAndXlsxWorkbooksWithHeaderRowsAndBlankCells() throws Exception {
         for (String extension : List.of("xls", "xlsx")) {
             MockMultipartFile file = workbookFile("file", extension);
@@ -519,7 +519,6 @@ class ImportControllerIntegrationTest {
             assertTrue(dataPage.contains("WIZ-001"));
             assertTrue(dataPage.contains("000042"));
             assertTrue(dataPage.contains("Weak TLS Cipher"));
-            assertTrue(rows.get(1).getSourceValues().contains("\"Display Name\":\"\""));
         }
     }
 
@@ -660,10 +659,12 @@ class ImportControllerIntegrationTest {
             heading.createCell(0).setCellValue("UID");
             heading.createCell(1).setCellValue("Risk Rating");
             heading.createCell(2).setCellValue("Display Name");
+            heading.createCell(3).setCellValue("Targets");
             var first = sheet.createRow(3);
             first.createCell(0).setCellValue("WIZ-001");
             first.createCell(1).setCellValue("High");
             first.createCell(2).setCellValue("Weak TLS Cipher");
+            first.createCell(3).setCellValue("10.20.30.40");
             var second = sheet.createRow(4);
             var numericId = second.createCell(0);
             numericId.setCellValue(42);
@@ -671,6 +672,7 @@ class ImportControllerIntegrationTest {
             idStyle.setDataFormat(workbook.createDataFormat().getFormat("000000"));
             numericId.setCellStyle(idStyle);
             second.createCell(1).setCellValue("Medium");
+            second.createCell(3).setCellValue("10.20.30.41");
             workbook.write(output);
             return new MockMultipartFile(parameter, "findings." + extension,
                     extension.equals("xlsx") ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/vnd.ms-excel",

@@ -9,6 +9,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
@@ -30,6 +31,7 @@ public class ReportRecordEnrichmentRepository {
     }
 
     public void saveAll(Collection<ReportRecordEnrichment> results) {
+        Map<String, List<SqlParameterSource>> byTable = new java.util.LinkedHashMap<>();
         for (ReportRecordEnrichment result : results) {
             EnrichmentRun run = result.getEnrichmentRun();
             String table = table(run);
@@ -44,9 +46,29 @@ public class ReportRecordEnrichmentRepository {
                     .addValue("applicationStatus", result.getApplicationResolutionStatus())
                     .addValue("enriched", result.getEnrichedValuesJson()).addValue("candidates", result.getCandidateDetailsJson())
                     .addValue("versions", versions(run)).addValue("created", Timestamp.from(result.getCreatedAt()));
-            jdbc.update("insert into " + table + " (id,batch_id,run_id,finding_id,source_row_number,target_ordinal,original_target,target_type,target_match_status,match_reason,match_method,application_display,application_name_status,owner_resolution_status,application_resolution_status,enriched_values,candidate_details,cmdb_versions_used,created_at) "
-                    + "values (:id,:batch,:run,:finding,:row,:ordinal,:target,:type,:status,:reason,:method,:display,:appStatus,:ownerStatus,:applicationStatus,:enriched,:candidates,:versions,:created)", p);
+            byTable.computeIfAbsent(table, ignored -> new java.util.ArrayList<>()).add(p);
         }
+        String sql = "insert into %s (id,batch_id,run_id,finding_id,source_row_number,target_ordinal,original_target,target_type,target_match_status,match_reason,match_method,application_display,application_name_status,owner_resolution_status,application_resolution_status,enriched_values,candidate_details,cmdb_versions_used,created_at) "
+                + "values (:id,:batch,:run,:finding,:row,:ordinal,:target,:type,:status,:reason,:method,:display,:appStatus,:ownerStatus,:applicationStatus,:enriched,:candidates,:versions,:created)";
+        byTable.forEach((table, parameters) -> jdbc.batchUpdate(sql.formatted(table), parameters.toArray(SqlParameterSource[]::new)));
+    }
+
+    /** Links the imported row's enrichment trace to the current report-specific finding identity. */
+    public int linkFinding(ReportType reportType, UUID batchId, int sourceRowNumber, UUID findingId) {
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("findingId", findingId)
+                .addValue("batchId", batchId)
+                .addValue("sourceRowNumber", sourceRowNumber);
+        return jdbc.update("update " + reportType.name() + "_enrichment_lineage set finding_id=:findingId "
+                + "where batch_id=:batchId and source_row_number=:sourceRowNumber", parameters);
+    }
+
+    public int[] linkFindings(ReportType reportType, UUID batchId, Map<Integer, UUID> findingBySourceRow) {
+        if (findingBySourceRow.isEmpty()) return new int[0];
+        List<Object[]> args = findingBySourceRow.entrySet().stream()
+                .map(entry -> new Object[]{entry.getValue(), batchId, entry.getKey()}).toList();
+        return jdbc.getJdbcTemplate().batchUpdate("update " + reportType.name()
+                + "_enrichment_lineage set finding_id=? where batch_id=? and source_row_number=?", args);
     }
 
     public long count() {
@@ -98,7 +120,7 @@ public class ReportRecordEnrichmentRepository {
                 rs.getString("enriched_values"),rs.getString("candidate_details"),created==null?Instant.EPOCH:created.toInstant());
     }
 
-    private static String table(EnrichmentRun run){return run.getReportType()+"_enrichment_lineage";}
+    private static String table(EnrichmentRun run){return ReportType.valueOf(run.getReportType()).name()+"_enrichment_lineage";}
     private String versions(EnrichmentRun r){
         try {return tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(Map.of(
                 "server",value(r.getServerVersionId()),"network",value(r.getNetworkVersionId()),"gcp",value(r.getGcpVersionId()),

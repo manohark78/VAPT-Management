@@ -2,7 +2,7 @@ package com.company.vapt.finding;
 
 import com.company.vapt.finding.entity.Finding;
 import com.company.vapt.finding.entity.FindingEvent;
-import com.company.vapt.finding.entity.FindingObservation;
+import com.company.vapt.finding.entity.FindingSnapshotValues;
 import com.company.vapt.finding.repository.FindingEventRepository;
 import com.company.vapt.finding.repository.ReportFindingRepository;
 import com.company.vapt.ingestion.entity.ImportBatch;
@@ -57,16 +57,21 @@ class ReportFindingPersistenceRepositoryTest {
         ReportType type = ReportType.appsec_findings_pt;
         UUID id = UUID.randomUUID();
         UUID firstBatch = batch(type).getId(), secondBatch = batch(type).getId();
+        UUID firstEnrichmentRun = UUID.randomUUID(), secondEnrichmentRun = UUID.randomUUID();
         Finding finding = finding(type, id, "REC-777");
-        findings.applyBatch(type, firstBatch, finding, snapshot("High", "before"), "BASELINE", null);
+        findings.applyBatch(type, firstBatch, finding, snapshot("High", "before"), "BASELINE", firstEnrichmentRun);
         Finding loaded = findings.findByIdentityIn(type, List.of("REC-777")).getFirst();
-        findings.applyBatch(type, secondBatch, loaded, snapshot("Critical", "after"), "CARRIED", null);
+        findings.applyBatch(type, secondBatch, loaded, snapshot("Critical", "after"), "CARRIED", secondEnrichmentRun);
 
         assertThat(jdbc.queryForObject("select record_id from appsec_findings_pt_finding where id=?", String.class, id)).isEqualTo("REC-777");
         assertThat(jdbc.queryForObject("select uid from appsec_findings_pt_finding where id=?", String.class, id)).isNull();
         assertThat(jdbc.queryForObject("select risk_rating from appsec_findings_pt_finding where id=?", String.class, id)).isEqualTo("Critical");
         assertThat(jdbc.queryForObject("select count(*) from appsec_findings_pt_batch_presence where finding_id=?", Integer.class, id)).isEqualTo(2);
         assertThat(jdbc.queryForObject("select count(*) from appsec_findings_pt_finding_change where finding_id=? and field_name='risk_rating'", Integer.class, id)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select enrichment_run_id from appsec_findings_pt_finding where id=?", UUID.class, id))
+                .isEqualTo(secondEnrichmentRun);
+        assertThat(jdbc.queryForObject("select new_value from appsec_findings_pt_finding_change where finding_id=? and field_name='enrichment_run_id'",
+                String.class, id)).isEqualTo(secondEnrichmentRun.toString());
     }
 
     @Test
@@ -99,8 +104,8 @@ class ReportFindingPersistenceRepositoryTest {
 
     private static String hash() { return UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", ""); }
 
-    private FindingObservation.SnapshotValues snapshot(String risk, String source) {
-        return new FindingObservation.SnapshotValues("{\"Targets\":\"host\",\"Primary Owner\":\"Owner\",\"Title\":\"Title\"}",
+    private FindingSnapshotValues snapshot(String risk, String source) {
+        return new FindingSnapshotValues("{\"Targets\":\"host\",\"Primary Owner\":\"Owner\",\"Title\":\"Title\"}",
                 risk, "8.0", null, "High", null, null, source, "host", "Synthetic finding", "App",
                 null, "App", "Prod", "Owner", "APP-1", null, null, "owner@example.test", null, null, null,
                 null, null, null, null);

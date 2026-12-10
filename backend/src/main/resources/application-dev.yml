@@ -1,13 +1,22 @@
 spring:
   datasource:
-    url: jdbc:h2:file:./data/vaptdb;DB_CLOSE_DELAY=-1
+    url: jdbc:h2:file:./data/vaptdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE;MODE=PostgreSQL
     driver-class-name: org.h2.Driver
     username: sa
     password: ""
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 60000
+      max-lifetime: 1800000
   jpa:
     database-platform: org.hibernate.dialect.H2Dialect
     show-sql: false
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 500
   flyway:
+    locations: classpath:db/migration/h2
     clean-disabled: true
   h2:
     console:
@@ -19,3 +28,13 @@ logging:
     com.company.vapt: INFO
     org.springframework.security: INFO
     org.flywaydb: INFO
+
+vapt:
+  performance:
+    enrichment:
+      h2-threads: 2
+      h2-chunk-size: 1000
+    jdbc:
+      h2-batch-size: 500
+  reconciliation:
+    batch-size: 1000  # Increased from 250 for better performance

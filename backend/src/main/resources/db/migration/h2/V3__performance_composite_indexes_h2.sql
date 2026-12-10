@@ -1,0 +1,25 @@
+-- Composite indexes for frequent filtered dashboards and snapshot timelines (H2).
+CREATE INDEX idx_internal_va_finding_dashboard_perf ON internal_va_finding(lifecycle_state, risk_rating, updated_at);
+CREATE INDEX idx_internal_va_finding_last_seen_perf ON internal_va_finding(last_seen_batch_id, lifecycle_state);
+CREATE INDEX idx_internal_va_recon_batch_timeline_perf ON internal_va_reconciliation(batch_id, event_type, occurred_at);
+CREATE INDEX idx_internal_va_presence_lookup_perf ON internal_va_batch_presence(finding_id, batch_id, classification);
+CREATE INDEX idx_gcp_va_finding_dashboard_perf ON gcp_va_finding(lifecycle_state, risk_rating, updated_at);
+CREATE INDEX idx_gcp_va_finding_last_seen_perf ON gcp_va_finding(last_seen_batch_id, lifecycle_state);
+CREATE INDEX idx_gcp_va_recon_batch_timeline_perf ON gcp_va_reconciliation(batch_id, event_type, occurred_at);
+CREATE INDEX idx_gcp_va_presence_lookup_perf ON gcp_va_batch_presence(finding_id, batch_id, classification);
+CREATE INDEX idx_wiz_va_finding_dashboard_perf ON wiz_va_finding(lifecycle_state, risk_rating, updated_at);
+CREATE INDEX idx_wiz_va_finding_last_seen_perf ON wiz_va_finding(last_seen_batch_id, lifecycle_state);
+CREATE INDEX idx_wiz_va_recon_batch_timeline_perf ON wiz_va_reconciliation(batch_id, event_type, occurred_at);
+CREATE INDEX idx_wiz_va_presence_lookup_perf ON wiz_va_batch_presence(finding_id, batch_id, classification);
+CREATE INDEX idx_verizon_network_pt_finding_dashboard_perf ON verizon_network_pt_finding(lifecycle_state, risk_rating, updated_at);
+CREATE INDEX idx_verizon_network_pt_finding_last_seen_perf ON verizon_network_pt_finding(last_seen_batch_id, lifecycle_state);
+CREATE INDEX idx_verizon_network_pt_recon_batch_timeline_perf ON verizon_network_pt_reconciliation(batch_id, event_type, occurred_at);
+CREATE INDEX idx_verizon_network_pt_presence_lookup_perf ON verizon_network_pt_batch_presence(finding_id, batch_id, classification);
+CREATE INDEX idx_verizon_gcp_pt_finding_dashboard_perf ON verizon_gcp_pt_finding(lifecycle_state, risk_rating, updated_at);
+CREATE INDEX idx_verizon_gcp_pt_finding_last_seen_perf ON verizon_gcp_pt_finding(last_seen_batch_id, lifecycle_state);
+CREATE INDEX idx_verizon_gcp_pt_recon_batch_timeline_perf ON verizon_gcp_pt_reconciliation(batch_id, event_type, occurred_at);
+CREATE INDEX idx_verizon_gcp_pt_presence_lookup_perf ON verizon_gcp_pt_batch_presence(finding_id, batch_id, classification);
+CREATE INDEX idx_appsec_findings_pt_finding_dashboard_perf ON appsec_findings_pt_finding(lifecycle_state, risk_rating, updated_at);
+CREATE INDEX idx_appsec_findings_pt_finding_last_seen_perf ON appsec_findings_pt_finding(last_seen_batch_id, lifecycle_state);
+CREATE INDEX idx_appsec_findings_pt_recon_batch_timeline_perf ON appsec_findings_pt_reconciliation(batch_id, event_type, occurred_at);
+CREATE INDEX idx_appsec_findings_pt_presence_lookup_perf ON appsec_findings_pt_batch_presence(finding_id, batch_id, classification);

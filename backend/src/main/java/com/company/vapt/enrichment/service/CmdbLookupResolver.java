@@ -191,9 +191,9 @@ public class CmdbLookupResolver {
     public record TargetInput(String target, String targetType) { }
     public record TargetMatch(MatchSet match, String matchMethod) { }
     public record MatchSet(String status, long candidateCount, Candidate uniqueCandidate, List<Candidate> candidates) {
-        static MatchSet unmatched() { return new MatchSet("UNMATCHED", 0, null, List.of()); }
-        static MatchSet matched(Candidate candidate) { return new MatchSet("MATCHED", 1, candidate, List.of(candidate)); }
-        static MatchSet ambiguous(long count, List<Candidate> candidates) {
+        public static MatchSet unmatched() { return new MatchSet("UNMATCHED", 0, null, List.of()); }
+        public static MatchSet matched(Candidate candidate) { return new MatchSet("MATCHED", 1, candidate, List.of(candidate)); }
+        public static MatchSet ambiguous(long count, List<Candidate> candidates) {
             return new MatchSet("AMBIGUOUS", count, null, List.copyOf(candidates));
         }
     }

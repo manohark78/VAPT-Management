@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ReactECharts from 'echarts-for-react';
 import { ApiResponse, request } from '../../api/httpClient';
 import { ReportSection } from './ReportSectionPage';
+import { reportApiPath } from './reportApi';
 
 interface DashboardSummary {
   reportSectionId: string; asOf: string; openFindings: number; closedFindings: number;
@@ -10,6 +11,7 @@ interface DashboardSummary {
   riskScores: Record<string, number>; severities: Record<string, number>; remediation: Record<string, number>;
   assets: Record<string, number>; publicFacingApplications: Record<string, number>;
 }
+interface FullDashboardResponse { dashboard: DashboardSummary; reconciliation: ReconciliationData }
 interface Filters { risk: string; environment: string; asset: string; publicFacing: string; application: string }
 const EMPTY_FILTERS: Filters = { risk: '', environment: '', asset: '', publicFacing: '', application: '' };
 const CHART_PALETTE = ['#007aa3', '#0a2240', '#00a6ca', '#fcd800', '#0d9488', '#334e68', '#d97706', '#5c7089'];
@@ -34,9 +36,9 @@ function CountsBar({ title, values, filter, onFilter, filterLabel }: { title: st
   </article>;
 }
 
-function Donut({ title, values }: { title: string; values: Record<string, number> }) {
+function Donut({ title, values, description }: { title: string; values: Record<string, number>; description?: string }) {
   const entries = Object.entries(values); const total = entries.reduce((sum, [, count]) => sum + count, 0);
-  return <article className="report-card dashboard-card"><h3>{title}</h3><ReactECharts style={{ height: 265 }} opts={{ renderer: 'canvas' }} option={{
+  return <article className="report-card dashboard-card"><h3>{title}</h3>{description && <p className="muted">{description}</p>}<ReactECharts style={{ height: 265 }} opts={{ renderer: 'canvas' }} option={{
     color: CHART_PALETTE,
     tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)', backgroundColor: '#0a2240', borderWidth: 0, textStyle: { color: '#ffffff', fontSize: 12 } },
     legend: { bottom: 0, textStyle: { color: '#334e68', fontSize: 12 } },
@@ -50,28 +52,31 @@ interface ReconciliationData { versions: { id: string; completedAt: string; labe
   trend: { id: string; label: string; acceptedRows: number }[];
   comparison: { newFindings: number; carriedFindings: number; resolvedFindings: number | null; pendingReview: number | null; returnedFindings: number; reopenedFindings: number; identityField: string } | null;
   entries: ReconciliationEntry[]; totalIdentities: number; page: number; totalPages: number; requiredSnapshots: number }
-function Reconciliation({ sectionId }: { sectionId: string }) {
+function Reconciliation({ sectionId, initialData }: { sectionId: string; initialData: ReconciliationData | null }) {
   const [data, setData] = useState<ReconciliationData>({ versions: [], trend: [], comparison: null, entries: [], totalIdentities: 0, page: 0, totalPages: 0, requiredSnapshots: 4 });
   const [selected, setSelected] = useState(['', '', '', '']); const [error, setError] = useState(''); const [page, setPage] = useState(0);
+  const requestController = useRef<AbortController | null>(null);
   const load = useCallback(async (ids: string[], nextPage = 0) => {
+    requestController.current?.abort();
+    const controller = new AbortController();
+    requestController.current = controller;
     try {
       const params = new URLSearchParams(); ids.forEach((id, index) => { if (id) params.set(`snapshot${index + 1}`, id); });
       params.set('page', String(nextPage)); params.set('size', '25');
-      const response = await request<ApiResponse<ReconciliationData>>(`/api/reports/sections/${sectionId}/dashboard/reconciliation?${params}`);
+      const response = await request<ApiResponse<ReconciliationData>>(`${reportApiPath(sectionId, 'dashboard/reconciliation')}?${params}`, { signal: controller.signal });
       const next = response.data || { versions: [], trend: [], comparison: null, entries: [], totalIdentities: 0, page: 0, totalPages: 0, requiredSnapshots: 4 }; setData(next); setError('');
-    } catch { setError('Report reconciliation data is unavailable.'); }
+    } catch { if (!controller.signal.aborted) setError('Report reconciliation data is unavailable.'); }
   }, [sectionId]);
-  useEffect(() => { let cancelled = false; void (async () => {
-    try {
-      const response = await request<ApiResponse<ReconciliationData>>(`/api/reports/sections/${sectionId}/dashboard/reconciliation`);
-      const initial = response.data || { versions: [], trend: [], comparison: null, entries: [], totalIdentities: 0, page: 0, totalPages: 0, requiredSnapshots: 4 };
-      if (cancelled) return;
-      setData(initial);
-      if (initial.versions.length >= 4) {
-        const ids = initial.versions.slice(-4).map(version => version.id); setSelected(ids); await load(ids);
-      }
-    } catch { if (!cancelled) setError('Report reconciliation data is unavailable.'); }
-  })(); return () => { cancelled = true; }; }, [sectionId, load]);
+  useEffect(() => () => requestController.current?.abort(), [sectionId]);
+  useEffect(() => {
+    requestController.current?.abort();
+    if (!initialData) return;
+    setData(initialData);
+    const ids = initialData.versions.filter(version => version.completeSnapshot).slice(-4).map(version => version.id);
+    setSelected([...ids, ...Array(Math.max(0, 4 - ids.length)).fill('')]);
+    setPage(0);
+    setError('');
+  }, [initialData]);
   const changeSnapshot = (index: number, value: string) => {
     const next = [...selected]; next[index] = value; setSelected(next); setPage(0);
     if (next.every(Boolean) && new Set(next).size === 4) void load(next, 0);
@@ -91,20 +96,20 @@ function Reconciliation({ sectionId }: { sectionId: string }) {
       const before = selected.slice(0, index).filter(Boolean).every(value => position > data.versions.findIndex(item => item.id === value));
       const after = selected.slice(index + 1).filter(Boolean).every(value => position < data.versions.findIndex(item => item.id === value));
       return before && after && (!selected.some((other, otherIndex) => otherIndex !== index && other === version.id));
-    }).map(version => <option key={version.id} value={version.id}>{version.label}</option>)}</select></label>)}
+    }).filter(version => version.completeSnapshot).map(version => <option key={version.id} value={version.id}>{version.label}</option>)}</select></label>)}
   </div></header>{error && <div role="alert" className="inline-error">{error}</div>}
-    {data.comparison && <div className="dashboard-recon-metrics">{[['New', data.comparison.newFindings], ['Carried', data.comparison.carriedFindings], ['Resolved (approved)', data.comparison.resolvedFindings], ['Awaiting review', data.comparison.pendingReview], ['Returned', data.comparison.returnedFindings], ['Reopened', data.comparison.reopenedFindings]].map(([label, value]) => <div key={String(label)}><span>{label}</span><strong>{value === null ? '—' : Number(value).toLocaleString()}</strong></div>)}</div>}
-    {data.trend.length > 0 ? <><h4>Accepted report rows by snapshot</h4><ReactECharts option={option} style={{ height: 270 }} notMerge /></> : <p className="muted">No committed report versions are available.</p>}
-    {data.comparison?.resolvedFindings === null && <p className="muted">A partial fourth snapshot cannot resolve findings.</p>}
+    {data.comparison && <div className="dashboard-recon-metrics">{[['New', data.comparison.newFindings], ['Carried', data.comparison.carriedFindings], ['Resolved', data.comparison.resolvedFindings], ['Returned', data.comparison.returnedFindings], ['Reopened', data.comparison.reopenedFindings]].map(([label, value]) => <div key={String(label)}><span>{label}</span><strong>{value === null ? '—' : Number(value).toLocaleString()}</strong></div>)}</div>}
+    {data.trend.length > 0 ? <><h4>Accepted report rows per upload</h4><p className="muted">Each point is the accepted source-row count for one committed upload. New uploads are full snapshots; current dashboard totals count reconciled open findings. Rejected or unmatched source rows can make these measures differ.</p><ReactECharts option={option} style={{ height: 270 }} notMerge /></> : <p className="muted">No committed report versions are available.</p>}
     {data.comparison && <div className="comparison-table-wrap"><table className="history-table"><thead><tr><th>{data.comparison.identityField}</th><th>Presence</th><th>Changed fields</th></tr></thead><tbody>{data.entries.map(entry => <tr key={entry.identity}><td>{entry.identity}</td><td>{entry.present.map((exists, index) => `W${index + 1}: ${exists ? 'present' : 'absent'}`).join(' · ')}</td><td>{entry.changedFields.length ? entry.changedFields.map(field => <details key={field}><summary>{field}</summary><ol>{entry.fieldHistory[field]?.map((value, index) => <li key={index}>Snapshot {index + 1}: {value || '—'}</li>)}</ol></details>) : 'No field changes'}</td></tr>)}</tbody></table>
       <div className="dashboard-version-selectors"><button disabled={page <= 0} onClick={() => { const next = page - 1; setPage(next); void load(selected, next); }}>Previous</button><span>Page {page + 1} of {Math.max(1, data.totalPages)} · {data.totalIdentities} identities</span><button disabled={page + 1 >= data.totalPages} onClick={() => { const next = page + 1; setPage(next); void load(selected, next); }}>Next</button></div></div>}
   </article>;
 }
 
-export const ReportDashboard: React.FC<{ section: ReportSection }> = ({ section }) => {
+export const ReportDashboard: React.FC<{ section: ReportSection; refreshKey?: number }> = ({ section, refreshKey = 0 }) => {
   const [summary, setSummary] = useState<DashboardSummary | null>(null); const [error, setError] = useState('');
+  const [reconciliation, setReconciliation] = useState<ReconciliationData | null>(null);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
-  const load = useCallback(async (next: Filters) => {
+  const load = useCallback(async (next: Filters, signal: AbortSignal) => {
     try {
       const params = new URLSearchParams();
       if (next.risk) params.set('riskRating', next.risk);
@@ -112,18 +117,25 @@ export const ReportDashboard: React.FC<{ section: ReportSection }> = ({ section 
       if (next.asset) params.set('asset', next.asset);
       if (next.publicFacing) params.set('publicFacing', next.publicFacing);
       if (next.application) params.set('application', next.application);
-      const response = await request<ApiResponse<DashboardSummary>>(`/api/reports/sections/${section.id}/dashboard?${params}`);
-      setSummary(response.data || null); setError('');
-    } catch { setError('Dashboard data could not be loaded.'); }
+      const response = await request<ApiResponse<FullDashboardResponse>>(`${reportApiPath(section.id, 'dashboard/full')}?${params}`, { signal });
+      setSummary(response.data?.dashboard || null);
+      setReconciliation(response.data?.reconciliation || null);
+      setError('');
+    } catch { if (!signal.aborted) { setError('Dashboard data could not be loaded.'); setReconciliation(null); } }
   }, [section.id]);
-  useEffect(() => { void load(filters); }, [load, filters]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(filters, controller.signal);
+    return () => controller.abort();
+  }, [load, filters, refreshKey]);
   const update = (key: keyof Filters, value: string) => setFilters(current => ({ ...current, [key]: value }));
-  const appSec = section.id === 'APPSEC_FINDINGS_PT'; const internal = section.id === 'INTERNAL_VA_BRINQA';
+  const appSec = section.id === 'appsec-findings-pt'; const internal = section.id === 'internal-va';
   return <div className="report-dashboard">{error && <div role="alert" className="inline-error">{error}</div>}
     {summary && <div className="metric-grid"><div><span>Open findings</span><strong>{summary.openFindings.toLocaleString()}</strong></div><div><span>Closed findings</span><strong>{summary.closedFindings.toLocaleString()}</strong></div><div><span>Snapshot as of (UTC)</span><strong>{new Date(summary.asOf).toLocaleString()}</strong></div></div>}
-    <Reconciliation sectionId={section.id} />
+    <Reconciliation sectionId={section.id} initialData={reconciliation} />
     {appSec ? <Donut title="Severity" values={summary?.severities || {}} /> : <>
-      <Donut title="Compliance status" values={summary?.complianceStatus || {}} />
+      <Donut title="Source compliance status" values={summary?.complianceStatus || {}}
+        description="Latest imported Compliance Status values for open findings; this chart does not calculate SLA due dates." />
       <CountsBar title="Risk Rating" values={summary?.riskRating || {}} filter={filters.risk} filterLabel="risk rating" onFilter={value => update('risk', value)} />
       <CountsBar title="System Environment" values={summary?.environments || {}} filter={filters.environment} filterLabel="environment" onFilter={value => update('environment', value)} />
       <CountsBar title="Application" values={summary?.applications || {}} filter={filters.application} filterLabel="application" onFilter={value => update('application', value)} />

@@ -8,6 +8,7 @@ import { ExecutiveDashboardPage } from '../../features/reports/ExecutiveDashboar
 import { AdminUsersPage } from '../../features/user/AdminUsersPage';
 import { ActivateAccountPage } from '../../features/auth/ActivateAccountPage';
 import { ChangePasswordDialog } from '../../features/auth/ChangePasswordDialog';
+import { APPSEC_REPORT_ID, isReportType, REPORT_SECTIONS } from '../../features/reports/reportTypes';
 
 interface ShellProps {
   children?: React.ReactNode;
@@ -23,7 +24,7 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
   const [health, setHealth] = useState<string>('Checking...');
   const [activeSection, setActiveSection] = useState<string>(() => {
     const section = new URLSearchParams(window.location.search).get('section');
-    return ['GDP_VA_REPORT','INTERNAL_VA_BRINQA','WIZ','APPSEC_FINDINGS_PT','VERIZON_26_NETWORK_PT','PT_VERIZON_GCP'].includes(section || '') ? section! : 'REPORT_SECTIONS';
+    return isReportType(section) ? section : 'REPORT_SECTIONS';
   });
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -38,23 +39,47 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    const timeout = window.setTimeout(() => controller.abort(), 10_000);
+
     // Materialize the CSRF cookie before any later state-changing request.
     // Login is exempt from CSRF, so without this bootstrap the first uploads,
     // CMDB confirmations and admin actions are rejected with HTTP 403.
-    request<ApiResponse<string>>('/api/auth/csrf')
-      .catch(() => undefined)
-      .finally(() => {
-        request<HealthStatus>('/actuator/health')
-          .then((data) => setHealth(data.status))
-          .catch(() => setHealth('OFFLINE'));
-        request<ApiResponse<AuthUser>>('/api/auth/me')
-          .then((res) => {
-            if (res.success && res.data) setCurrentUser(res.data);
-            else setCurrentUser(null);
-          })
-          .catch(() => setCurrentUser(null))
-          .finally(() => setAuthChecking(false));
-      });
+    const initialize = async () => {
+      try {
+        try {
+          await request<ApiResponse<string>>('/api/auth/csrf', { signal: controller.signal });
+        } catch (error) {
+          if (controller.signal.aborted) throw error;
+          // Preserve the existing offline/login fallback when CSRF bootstrap fails quickly.
+        }
+        if (controller.signal.aborted) throw new Error('Authentication bootstrap timed out');
+
+        const [healthResult, authResult] = await Promise.allSettled([
+          request<HealthStatus>('/actuator/health', { signal: controller.signal }),
+          request<ApiResponse<AuthUser>>('/api/auth/me', { signal: controller.signal }),
+        ]);
+        if (!active) return;
+        setHealth(healthResult.status === 'fulfilled' ? healthResult.value.status : 'OFFLINE');
+        const auth = authResult.status === 'fulfilled' ? authResult.value : null;
+        setCurrentUser(auth?.success && auth.data ? auth.data : null);
+      } catch {
+        if (!active) return;
+        setHealth('OFFLINE');
+        setCurrentUser(null);
+      } finally {
+        window.clearTimeout(timeout);
+        if (active) setAuthChecking(false);
+      }
+    };
+
+    void initialize();
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
   }, []);
 
   const handleLogout = async () => {
@@ -81,17 +106,10 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
     return <LoginForm onLoginSuccess={(user) => setCurrentUser(user)} />;
   }
 
-  const reportSections = [
-    { id: 'GDP_VA_REPORT', name: 'GCP VA Findings' },
-    { id: 'INTERNAL_VA_BRINQA', name: 'Internal VA Findings' },
-    { id: 'WIZ', name: 'Wiz VA Findings' },
-    { id: 'APPSEC_FINDINGS_PT', name: 'AppSec PT Findings' },
-    { id: 'VERIZON_26_NETWORK_PT', name: 'Verizon Network PT Findings' },
-    { id: 'PT_VERIZON_GCP', name: 'Verizon GCP PT Findings' },
-  ];
+  const reportSections = REPORT_SECTIONS;
   const reportGroups = [
-    { label: 'Vulnerability Assessment (VA)', ids: ['GDP_VA_REPORT', 'INTERNAL_VA_BRINQA', 'WIZ'] },
-    { label: 'Penetration Testing (PT)', ids: ['APPSEC_FINDINGS_PT', 'VERIZON_26_NETWORK_PT', 'PT_VERIZON_GCP'] },
+    { label: 'Vulnerability Assessment (VA)', ids: ['gcp-va', 'internal-va', 'wiz-va'] },
+    { label: 'Penetration Testing (PT)', ids: [APPSEC_REPORT_ID, 'verizon-network-pt', 'verizon-gcp-pt'] },
   ];
 
   const selectedReportSection = reportSections.find((section) => section.id === activeSection);

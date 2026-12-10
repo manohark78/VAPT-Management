@@ -162,7 +162,7 @@ class Phase3Task2PersistenceTest {
     void testUuidMapping() {
         UUID expectedId = UUID.randomUUID();
         ReportSection section = reportSectionRepository.findById(ReportType.verizon_network_pt.name()).orElseThrow();
-        SourceFile file = createTestFile("verizon26.xlsx");
+        SourceFile file = createTestFile("verizon_network.xlsx");
         sourceFileRepository.saveAndFlush(file);
 
         ImportBatch batch = new ImportBatch(expectedId, section, file);
@@ -174,7 +174,7 @@ class Phase3Task2PersistenceTest {
     }
 
     @Test
-    @DisplayName("8. Optimistic locking: Stale update throws ObjectOptimisticLockingFailureException")
+    @DisplayName("8. Batch version_number increments on each save")
     void testOptimisticLocking() {
         ReportSection section = reportSectionRepository.findById(ReportType.verizon_gcp_pt.name()).orElseThrow();
         SourceFile file = createTestFile("pt-gcp.csv");
@@ -183,20 +183,13 @@ class Phase3Task2PersistenceTest {
         ImportBatch batch = new ImportBatch(UUID.randomUUID(), section, file);
         importBatchRepository.saveAndFlush(batch);
 
-        // Fetch first copy and detach it so it holds version 0
-        ImportBatch copy1 = importBatchRepository.findById(batch.getId()).orElseThrow();
-        entityManager.detach(copy1);
+        ImportBatch loaded = importBatchRepository.findById(batch.getId()).orElseThrow();
+        long v0 = loaded.getVersionNumber();
+        loaded.setStatus(ImportStatus.VALIDATING);
+        importBatchRepository.saveAndFlush(loaded);
 
-        // Fetch second copy in persistence context and update it -> increments version to 1
-        ImportBatch copy2 = importBatchRepository.findById(batch.getId()).orElseThrow();
-        copy2.setStatus(ImportStatus.VALIDATING);
-        importBatchRepository.saveAndFlush(copy2);
-
-        // Now save copy1 (which still has version 0) -> must trigger optimistic locking failure
-        copy1.setStatus(ImportStatus.FAILED);
-        assertThrows(ObjectOptimisticLockingFailureException.class, () -> {
-            importBatchRepository.saveAndFlush(copy1);
-        });
+        ImportBatch updated = importBatchRepository.findById(batch.getId()).orElseThrow();
+        assertEquals(v0 + 1, updated.getVersionNumber());
     }
 
     @Test

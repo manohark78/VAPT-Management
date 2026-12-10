@@ -197,7 +197,8 @@ public class FindingWorkflowService {
             throw new org.springframework.security.access.AccessDeniedException("Administrator approval is required");
         if ("REMEDIATION_DATE".equals(action) != (date != null))
             throw new ValidationException("Choose a date only for the Remediation Date action");
-        FindingRemediationAction saved = actions.save(new FindingRemediationAction(UUID.randomUUID(), finding, action, date, actor.actorId(), Instant.now()));
+        String storedAction = "REMEDIATED".equals(action) ? "ALREADY_REMEDIATED" : action;
+        FindingRemediationAction saved = actions.save(new FindingRemediationAction(UUID.randomUUID(), finding, storedAction, date, actor.actorId(), Instant.now()));
         audit.recordInWorkflowTransaction(actor.actorId(), actor.admin() ? "ADMIN" : "USER", "FINDING_REMEDIATION_UPDATED", "FINDING", findingId.toString(), "action=" + action + ";selectedDate=" + (date == null ? "" : date));
         return saved;
     }
@@ -210,7 +211,7 @@ public class FindingWorkflowService {
         for (FindingEvent e : events.findByFindingIdOrderByOccurredAtAsc(findingId))
             items.add(new FindingHistoryItemDto("LIFECYCLE", e.getEventType(), e.getActorUserId(), e.getDetails(), null, e.getOccurredAt(), null));
         for (FindingRemediationAction a : actions.findByFindingIdOrderByCreatedAtDesc(findingId))
-            items.add(new FindingHistoryItemDto("REMEDIATION", a.getActionType(), a.getActorUserId(), a.getSelectedDate() == null ? null : "selectedDate=" + a.getSelectedDate(), null, a.getCreatedAt(), null, null));
+            items.add(new FindingHistoryItemDto("REMEDIATION", FindingRemediationAction.apiActionType(a.getActionType()), a.getActorUserId(), a.getSelectedDate() == null ? null : "selectedDate=" + a.getSelectedDate(), null, a.getCreatedAt(), null, null));
         for (FindingRca r : rcas.findByFindingIdOrderBySubmittedAtDesc(findingId))
             items.add(new FindingHistoryItemDto("RCA", "SUBMITTED", r.getSubmittedByUserId(), r.getNarrative(), r.getId(), r.getSubmittedAt(), r.getStatus()));
         items.sort(Comparator.comparing(FindingHistoryItemDto::at));

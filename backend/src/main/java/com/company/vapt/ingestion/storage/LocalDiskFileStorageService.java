@@ -101,7 +101,7 @@ public class LocalDiskFileStorageService implements FileStorageService {
                 totalBytesWritten += bytesRead;
 
                 if (totalBytesWritten > properties.getMaxFileSizeBytes()) {
-                    throw new ValidationException(String.format("File size exceeds maximum permitted limit (%d MB)", properties.getMaxFileSizeBytes() / (1024 * 1024)));
+                    throw new ValidationException(String.format("File size exceeds maximum permitted limit (%d MB)", properties.getMaxFileSizeBytes() / 1_000_000));
                 }
 
                 out.write(buffer, 0, bytesRead);

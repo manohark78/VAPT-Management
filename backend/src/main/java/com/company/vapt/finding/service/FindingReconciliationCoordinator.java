@@ -38,6 +38,8 @@ public class FindingReconciliationCoordinator {
         this.audit = audit;
     }
 
+    // Create the initial cursor transactionally; the worker then commits each chunk
+    // independently so later failures can resume from the last completed checkpoint.
     @Transactional
     public FindingReconciliationRun start(UUID batchId, String sectionId, String actor) {
         ImportBatch batch = batches.lockById(batchId)

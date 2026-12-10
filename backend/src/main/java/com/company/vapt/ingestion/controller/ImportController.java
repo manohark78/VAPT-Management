@@ -104,7 +104,6 @@ public class ImportController {
     public ResponseEntity<ApiResponse<ImportBatchDto>> uploadImport(
             @PathVariable("reportType") String sectionId,
             @RequestParam("file") MultipartFile file,
-            @RequestParam(defaultValue = "false") boolean completeSnapshot,
             Authentication authentication) {
 
         Instant startedAt = Instant.now();
@@ -115,7 +114,7 @@ public class ImportController {
                     "Import processing is at capacity. Retry after an active import finishes.");
         }
         try {
-            ResponseEntity<ApiResponse<ImportBatchDto>> response = uploadImportInternal(sectionId, file, completeSnapshot, authentication);
+            ResponseEntity<ApiResponse<ImportBatchDto>> response = uploadImportInternal(sectionId, file, authentication);
             ImportBatchDto uploadedBatch = response.getBody() != null ? response.getBody().getData() : null;
             if (uploadedBatch != null && "FAILED".equals(uploadedBatch.status())) {
                 result = "FAILURE";
@@ -137,7 +136,7 @@ public class ImportController {
     }
 
     private ResponseEntity<ApiResponse<ImportBatchDto>> uploadImportInternal(
-            String sectionId, MultipartFile file, boolean completeSnapshot, Authentication authentication) {
+            String sectionId, MultipartFile file, Authentication authentication) {
 
         String correlationId = correlationId();
 
@@ -179,7 +178,7 @@ public class ImportController {
         // transaction has completed (including commit) before this call returns.
         ImportBatch batch;
         try {
-            batch = importBatchService.createBatch(resolvedSectionId, storedFile, completeSnapshot);
+            batch = importBatchService.createBatch(resolvedSectionId, storedFile);
         } catch (Exception e) {
             // Database work rolled back; remove the physical file to avoid an orphan.
             log.error("operation=upload.batch_creation event=completed status=FAILED reportType={} correlationId={} errorType={}",

@@ -38,9 +38,14 @@ public class SourceFileRepository {
     public void deleteById(UUID id) { /* Batch-owned metadata is deleted with its batch. */ }
     private static SourceFile toFile(UUID id, String name, String path, long size, String hash, String owner, String diagnostics) {
         String ext = name != null && name.lastIndexOf('.') >= 0 ? name.substring(name.lastIndexOf('.') + 1) : "";
-        java.util.regex.Matcher matcher = diagnostics == null ? java.util.regex.Pattern.compile("$").matcher("")
-                : java.util.regex.Pattern.compile("\\\"detectedContentType\\\"\\s*:\\s*\\\"([A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+)\\\"").matcher(diagnostics);
-        String mime = matcher.find() ? matcher.group(1) : java.net.URLConnection.guessContentTypeFromName(name);
+        String mime = null;
+        if (diagnostics != null) {
+            java.util.regex.Matcher matcher = java.util.regex.Pattern
+                    .compile("\\\"detectedContentType\\\"\\s*:\\s*\\\"([A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+)\\\"")
+                    .matcher(diagnostics);
+            if (matcher.find()) mime = matcher.group(1);
+        }
+        if (mime == null) mime = java.net.URLConnection.guessContentTypeFromName(name);
         return new SourceFile(id, name, path, size, mime == null ? "application/octet-stream" : mime, ext, hash, owner);
     }
 }

@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Reads transient staged rows. No raw rows are stored in the legacy report_import_record table. */
+/** Reads transient report rows from the report-specific staging table, cleared after reconciliation. */
 @Repository
 public class ReportImportRecordRepository {
     private final JdbcTemplate jdbc;
@@ -32,19 +32,21 @@ public class ReportImportRecordRepository {
     }
 
     public List<ReportImportRecord> findByImportBatchIdOrderBySourceRowNumber(UUID batchId) {
-        ReportType type = reportType(batchId);
+        ImportBatch batch = batch(batchId);
+        ReportType type = reportType(batch);
         return jdbc.query("select * from " + stage(type) + " where batch_id=? order by source_row_number",
-                (rs, n) -> map(rs, batchId), batchId);
+                (rs, n) -> map(rs, batch), batchId);
     }
 
     public List<ReportImportRecord> findByImportBatchIdAndSourceRowNumberGreaterThanOrderBySourceRowNumberAsc(
             UUID batchId, int sourceRowNumber, Pageable page) {
-        ReportType type = reportType(batchId);
+        ImportBatch batch = batch(batchId);
+        ReportType type = reportType(batch);
         String sql = "select * from " + stage(type) + " where batch_id=? and source_row_number>? order by source_row_number";
         if (page.isPaged()) sql += " limit ? offset ?";
         return page.isPaged()
-                ? jdbc.query(sql, (rs, n) -> map(rs, batchId), batchId, sourceRowNumber, page.getPageSize(), page.getOffset())
-                : jdbc.query(sql, (rs, n) -> map(rs, batchId), batchId, sourceRowNumber);
+                ? jdbc.query(sql, (rs, n) -> map(rs, batch), batchId, sourceRowNumber, page.getPageSize(), page.getOffset())
+                : jdbc.query(sql, (rs, n) -> map(rs, batch), batchId, sourceRowNumber);
     }
 
     public List<Object[]> countIdentities(UUID batchId, Collection<String> identities) {
@@ -71,10 +73,11 @@ public class ReportImportRecordRepository {
     }
 
     public Optional<ReportImportRecord> findFirstByImportBatchIdAndSourceIdentity(UUID batchId, String identity) {
-        ReportType type = reportType(batchId);
+        ImportBatch batch = batch(batchId);
+        ReportType type = reportType(batch);
         String column = type.getStageIdentityColumn();
         return jdbc.query("select * from " + stage(type) + " where batch_id=? and " + column + "=? order by source_row_number limit 1",
-                (rs, n) -> map(rs, batchId), batchId, identity).stream().findFirst();
+                (rs, n) -> map(rs, batch), batchId, identity).stream().findFirst();
     }
 
     public int deleteAllForBatch(UUID batchId) {
@@ -103,13 +106,20 @@ public class ReportImportRecordRepository {
         return total;
     }
 
-    private ReportImportRecord map(ResultSet rs, UUID batchId) throws SQLException {
+    private ReportImportRecord map(ResultSet rs, ImportBatch batch) throws SQLException {
         int row = rs.getInt("source_row_number");
-        ImportBatch batch = batches.findById(batchId).orElseThrow(() -> new IllegalStateException("Staged row has no import batch"));
-        ReportType type = ReportType.valueOf(batch.getReportSection().getId());
+        ReportType type = reportType(batch);
         String identity = rs.getString(type.getStageIdentityColumn());
-        return ReportImportRecord.restore(ReportImportRecord.sourceId(batchId, row), batch, row, identity,
+        return ReportImportRecord.restore(ReportImportRecord.sourceId(batch.getId(), row), batch, row, identity,
                 rs.getString("source_values"));
+    }
+
+    private ImportBatch batch(UUID batchId) {
+        return batches.findById(batchId).orElseThrow(() -> new IllegalStateException("Staged row has no import batch"));
+    }
+
+    private static ReportType reportType(ImportBatch batch) {
+        return ReportType.valueOf(batch.getReportSection().getId());
     }
 
     private ReportType reportType(UUID batchId) {

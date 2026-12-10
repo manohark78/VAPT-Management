@@ -5,6 +5,8 @@ import com.company.vapt.finding.entity.Finding;
 import com.company.vapt.common.observability.PerformanceTimer;
 import com.company.vapt.finding.entity.FindingReconciliationRun;
 import com.company.vapt.finding.repository.FindingReconciliationRunRepository;
+import com.company.vapt.ingestion.service.ImportBatchService;
+import com.company.vapt.ingestion.entity.ImportBatch;
 import com.company.vapt.ingestion.service.ImportProcessingException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,6 +14,9 @@ import org.slf4j.MDC;
 import com.company.vapt.common.logging.SanitizedLogException;
 import org.springframework.stereotype.Service;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Service
 public class FindingReconciliationService {
@@ -20,27 +25,57 @@ public class FindingReconciliationService {
     private final FindingReconciliationWorker worker;
     private final FindingReconciliationRunRepository runs;
     private final PerformanceTimer performanceTimer;
+    private final ImportBatchService batches;
+    private final UniversalDashboardCache dashboardCache;
+    private final ConcurrentMap<String, ReentrantLock> reportLocks = new ConcurrentHashMap<>();
     public FindingReconciliationService(FindingReconciliationCoordinator coordinator,
             FindingReconciliationWorker worker, FindingReconciliationRunRepository runs,
-            PerformanceTimer performanceTimer) {
+            PerformanceTimer performanceTimer, ImportBatchService batches,
+            UniversalDashboardCache dashboardCache) {
         this.coordinator = coordinator; this.worker = worker;
         this.runs = runs; this.performanceTimer = performanceTimer;
+        this.batches = batches; this.dashboardCache = dashboardCache;
     }
-    public FindingReconciliationWorker.ReconciliationResult reconcileNewImport(
+    public PublishedReconciliation reconcileAndActivate(
             UUID batchId, String sectionId, String actor) {
-        FindingReconciliationRun run = coordinator.start(batchId, sectionId, actor);
-        return processUntilComplete(run.getId());
+        ReentrantLock lock = reportLocks.computeIfAbsent(sectionId, ignored -> new ReentrantLock(true));
+        lock.lock();
+        try {
+            FindingReconciliationRun run = coordinator.start(batchId, sectionId, actor);
+            FindingReconciliationWorker.ReconciliationResult result = processUntilComplete(run.getId());
+            ImportBatch committed = batches.commitAndActivate(batchId);
+            dashboardCache.invalidate(sectionId);
+            return new PublishedReconciliation(result, committed);
+        } finally {
+            lock.unlock();
+        }
     }
 
     /** Resumes the persisted cursor of an import whose reconciliation chunk failed. */
-    public FindingReconciliationWorker.ReconciliationResult resumeImport(UUID batchId) {
+    public PublishedReconciliation resumeAndActivate(UUID batchId) {
         FindingReconciliationRun run = runs.findFirstByImportBatchIdOrderByStartedAtDesc(batchId)
                 .orElseThrow(() -> new IllegalArgumentException("No reconciliation run exists for this import"));
-        if ("COMPLETED".equals(run.getStatus())) return result(run, true);
-        if (!"RUNNING".equals(run.getStatus()))
-            throw new IllegalStateException("Only a reconciliation with a durable RUNNING checkpoint can be resumed");
-        return processUntilComplete(run.getId());
+        String sectionId = run.getReportSection().getId();
+        ReentrantLock lock = reportLocks.computeIfAbsent(sectionId, ignored -> new ReentrantLock(true));
+        lock.lock();
+        try {
+            if ("COMPLETED".equals(run.getStatus())) {
+                ImportBatch committed = batches.commitAndActivate(batchId);
+                dashboardCache.invalidate(sectionId);
+                return new PublishedReconciliation(result(run, true), committed);
+            }
+            if (!"RUNNING".equals(run.getStatus()))
+                throw new IllegalStateException("Only a reconciliation with a durable RUNNING checkpoint can be resumed");
+            FindingReconciliationWorker.ReconciliationResult result = processUntilComplete(run.getId());
+            ImportBatch committed = batches.commitAndActivate(batchId);
+            dashboardCache.invalidate(sectionId);
+            return new PublishedReconciliation(result, committed);
+        } finally {
+            lock.unlock();
+        }
     }
+
+    public record PublishedReconciliation(FindingReconciliationWorker.ReconciliationResult result, ImportBatch batch) { }
 
     private FindingReconciliationWorker.ReconciliationResult processUntilComplete(UUID runId) {
         FindingReconciliationRun run = runs.findById(runId).orElseThrow();

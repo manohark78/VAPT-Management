@@ -1,53 +1,34 @@
-# PostgreSQL profile setup
+# PostgreSQL setup and migrations
 
-The application keeps H2 as the default local development database. PostgreSQL is selected explicitly with the `postgresql` or `prod` Spring profile.
+The application keeps dialect-specific migrations in:
 
-## Environment variables
+- H2: `backend/src/main/resources/db/migration/h2/`
+- PostgreSQL: `backend/src/main/resources/db/migration/postgresql/`
 
-Set these variables in the shell or your IDE run configuration. Do not commit credentials:
+Both sets currently contain V1–V4 for the redesigned schema. V1 creates the current report-specific schema. V2 adds normalized CMDB lookup storage and uses PostgreSQL's `gen_random_uuid()`. V3 adds composite indexes. V4 creates archive tables and combined read views. PostgreSQL keeps the H2 schema shape while using PostgreSQL-native SQL where behavior differs.
 
-- `VAPT_DB_URL` — for example `jdbc:postgresql://localhost:5432/vapt_management`
-- `VAPT_DB_USERNAME` — database user
-- `VAPT_DB_PASSWORD` — database password
+## Configure a PostgreSQL test database
 
-Run the backend with the PostgreSQL profile:
+Create a disposable, empty database and provide:
 
-```bash
-# Windows PowerShell
-$env:VAPT_DB_URL="jdbc:postgresql://localhost:5432/vapt_management"
-$env:VAPT_DB_USERNAME="vapt_app"
-$env:VAPT_DB_PASSWORD="<set-a-local-secret>"
-$env:SPRING_PROFILES_ACTIVE="postgresql"
-
-# From backend/
-mvn spring-boot:run
+```powershell
+$env:SPRING_PROFILES_ACTIVE = 'postgresql'
+$env:VAPT_DB_URL = 'jdbc:postgresql://localhost:5432/vapt_test'
+$env:VAPT_DB_USERNAME = 'vapt_test'
+$env:VAPT_DB_PASSWORD = 'replace-with-test-password'
+$env:VAPT_FLYWAY_TARGET = '4'
 ```
 
-For production, activate `prod`. `application-prod.yml` imports the same required PostgreSQL datasource configuration. It has no H2 fallback. If the URL, username, or password is missing, startup fails rather than silently creating or selecting an H2 database.
+Then start the backend from `backend` with `mvn spring-boot:run`. Flyway creates the V1–V4 schema and Hibernate validates entity mappings. Keep PostgreSQL data outside this test database until the migration and compatibility checks pass.
 
-H2 development defaults Flyway to V23 to match the current entity schema. The PostgreSQL profile requires an explicit `VAPT_FLYWAY_TARGET`; it has no implicit migration target. On a disposable empty PostgreSQL test database, set `VAPT_FLYWAY_TARGET=23` to test the current schema, then unset it after the test. V17 creates the six observation tables without copying data, and the default observation route remains `legacy`; migrations do not perform backfill or cutover.
+To run the PostgreSQL integration test, set `VAPT_PG_TEST=true`, `VAPT_PG_TEST_URL`, `VAPT_PG_TEST_USERNAME`, and `VAPT_PG_TEST_PASSWORD`, then run:
 
-## Migration strategy
+```powershell
+mvn -Dtest=PostgreSqlCompatibilityIntegrationTest test
+```
 
-- Existing H2 migrations under `src/main/resources/db/migration/` remain unchanged. This protects checksums in existing local databases.
-- PostgreSQL uses the parallel `src/main/resources/db/migration-postgresql/` history. It contains the same versioned migrations with PostgreSQL's `TEXT` type in place of H2's `CLOB` type.
-- When adding a migration, add the corresponding PostgreSQL version in both locations. Keep all other SQL equivalent unless a genuine database-specific difference is required.
-- Run `python scripts/verify-postgresql-migrations.py` from `backend/` to detect drift in the current migration copies.
-- Never edit a migration that has already been applied. Add a new forward migration instead.
+The H2/PostgreSQL migration parity check is also covered by `ObservationMigrationSafetyTest`. The standalone checker is `backend/scripts/verify-postgresql-migrations.py`.
 
-## Validation before production
+## Existing databases
 
-1. Start with a disposable, empty PostgreSQL database and run the application using `postgresql`.
-2. Confirm Flyway applies the complete migration history and Hibernate `ddl-auto=validate` succeeds.
-3. Run the PostgreSQL integration suite on UAT/server with `VAPT_PG_TEST=true`:
-   ```powershell
-   $env:VAPT_PG_TEST="true"
-   $env:VAPT_PG_TEST_URL="jdbc:postgresql://localhost:5432/vapt_test"
-   $env:VAPT_PG_TEST_USERNAME="vapt_app"
-   $env:VAPT_PG_TEST_PASSWORD="<set-a-local-secret>"
-   mvn test -Dtest=PostgreSqlCompatibilityIntegrationTest
-   ```
-4. Test an existing H2 database separately to verify its Flyway checksums and demo data remain intact.
-5. Back up both PostgreSQL and the uploaded source-file directory; test restoring them together.
-
-H2's PostgreSQL compatibility mode is not a substitute for these tests. This repository checkpoint contains the PostgreSQL profile and migration path, but a real PostgreSQL migration run is still required before calling the profile production-verified.
+The earlier V1–V23 schema used a different table layout. The current V1 is a new schema baseline, not a continuation of that history. Do not point it at a database carrying the old V1–V23 Flyway history, and do not run `flyway repair` to suppress checksum errors. Converting existing findings and audit data requires a separately designed, backed-up data migration. For development testing, use a fresh disposable database.

@@ -18,6 +18,9 @@ public class FindingRemediationAction {
         this.id=id; this.finding=finding; this.actionType=actionType; this.selectedDate=selectedDate; this.actorUserId=actor; this.createdAt=createdAt;
     }
     public void setRemediationOwner(String owner){this.remediationOwner=owner;}
+    public static String apiActionType(String storedActionType) {
+        return "ALREADY_REMEDIATED".equals(storedActionType) ? "REMEDIATED" : storedActionType;
+    }
     public String getRemediationOwner(){return remediationOwner;}
     public UUID getId(){return id;} public Finding getFinding(){return finding;} public String getActionType(){return actionType;}
     public LocalDate getSelectedDate(){return selectedDate;} public String getActorUserId(){return actorUserId;} public Instant getCreatedAt(){return createdAt;}

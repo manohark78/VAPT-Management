@@ -101,7 +101,6 @@ class GoldenMasterCaptureTest {
             var response = mvc.perform(MockMvcRequestBuilders.multipart(
                             "/api/reports/" + currentSection.name() + "/imports")
                     .file(new MockMultipartFile("file", reportType + ".csv", "text/csv", bytes))
-                    .param("completeSnapshot", "false")
                     .with(SecurityMockMvcRequestPostProcessors.user(ADMIN).roles("ADMIN"))
                     .with(csrf()))
                     .andExpect(status().isCreated())

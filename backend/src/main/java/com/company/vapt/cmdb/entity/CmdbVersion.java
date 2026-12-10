@@ -37,7 +37,17 @@ public class CmdbVersion {
     protected CmdbVersion() { }
     public CmdbVersion(UUID id, String datasetKey, String filename, String storagePath, String checksum, long sizeBytes, String user) {
         this.id=id; this.datasetKey=datasetKey; this.originalFilename=filename; this.storagePath=storagePath;
-        this.checksum=checksum; this.fileSize=sizeBytes; this.hashLock=checksum; this.uploadedBy=user; this.status="INSPECTING"; this.createdAt=Instant.now();
+        this.checksum=checksum; this.fileSize=sizeBytes; this.hashLock=scopedHashLock(datasetKey, checksum); this.uploadedBy=user; this.status="INSPECTING"; this.createdAt=Instant.now();
+    }
+    public static String scopedHashLock(String datasetKey, String checksum) {
+        if (checksum == null) return null;
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] bytes = digest.digest((datasetKey + ":" + checksum).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(bytes);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
     public void complete(int sheet, String name, int header, String mapping, String profile, long total, long processed) {
         sheetIndex=sheet; sheetName=name; headerRow=header; mappingJson=mapping; profileJson=profile;

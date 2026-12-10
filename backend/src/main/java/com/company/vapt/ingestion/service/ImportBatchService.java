@@ -128,17 +128,11 @@ public class ImportBatchService {
      */
     @Transactional
     public ImportBatch createBatch(ReportType sectionId, StoredFile storedFile) {
-        return createBatch(sectionId, storedFile, false);
-    }
-
-    @Transactional
-    public ImportBatch createBatch(ReportType sectionId, StoredFile storedFile, boolean completeSnapshot) {
         if (storedFile == null) {
             throw new ValidationException("Stored file must not be null");
         }
         SourceFile savedSourceFile = sourceFileRepository.save(storedFile.toEntity());
         ImportBatch batch = createBatch(sectionId, savedSourceFile);
-        batch.setCompleteSnapshot(completeSnapshot);
         batch = importBatchRepository.save(batch);
         recordAudit(batch, resolveAuditActor(savedSourceFile.getUploadedBy()),
                 "SOURCE_FILE_UPLOADED", "SOURCE_FILE", savedSourceFile.getId().toString(),

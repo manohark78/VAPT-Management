@@ -1,6 +1,25 @@
 # VAPT Management – Implementation Progress
 
-Updated: 2026-11-30
+Updated: 2026-12-10 (current status addendum; chronological entries retain their original dates)
+
+## Current implementation status — 2026-12-10
+
+This file preserves the chronological implementation record below; older phase notes are historical and may describe an earlier schema, incomplete slice, or superseded reconciliation policy. Current policy: uploads explicitly declare full vs partial (default partial); only full reports auto-resolve absent prior identities. The chart is one point per upload, not monthly aggregation. For current decisions, see `HANDOFF.md` and `BUGS.md`.
+
+- Current-schema Flyway V1–V4 migrations exist separately for H2 and PostgreSQL. They do not continue the earlier V1–V23 schema chain. PostgreSQL application-level migration/runtime validation remains pending.
+- Enrichment uses incremental run-scoped caching, batched CMDB record loads, and JDBC batch writes. Full-cache priming is not part of the active path.
+- Workspace and history reads use bounded JDBC projections; comment hierarchy reads are paginated. Dashboard filters are normalized and shared by dashboard aggregations.
+- The chart shows accepted rows upload-to-upload, one point per committed file, and is distinct from current finding totals. It is not grouped by month.
+- Count review of `logs/vapt-application.log`: a 510-row Internal VA upload reconciled 480 carried + 30 new identities and 20 prior identities absent from that file. Those 20 resolve only if the upload is declared full; if it is filtered partial, they remain unchanged. Dashboard compliance is source data, not calculated SLA; the UI says “Source compliance status.”
+- Uploads provide a full-report checkbox and default to partial. Reconciliation only auto-closes absent prior UIDs/Record Ids for a declared full report. Partial files are excluded from four-snapshot comparison. Multiple partial files are separate imports today; a logical report-set/finalize workflow remains a recommended follow-up.
+- A 500-row CSV in the supplied log took 8.72 seconds overall; enrichment and reconciliation were about 0.71 seconds each. The 7.07-second parser timer also included staging callbacks, and the STAGING stage timer omitted most of that work. Instrumentation now separates parser work, row-callback time, row preparation, and JDBC batch time, and keeps the complete STAGING interval. There is no measured basis yet to promise 3–5 minutes for large datasets.
+- Report upload defaults now align at 750,000,000 bytes (750 MB) in multipart and local storage (760,000,000-byte request envelope); the upload dialog displays 750 MB. Import history already had a generic resume action for `RECONCILING` across report types; it now shows its running state and disables repeat clicks. After a hard process stop, atomic reconciliation rolls back and retry replays from the durable initial checkpoint.
+- Follow-up timing review: the attached log has no 600-row import. The 500-row run spent 3.14 s in SERVER_MATCH (3.85 s total enrichment), compared with 0.64 s SERVER_MATCH (1.25 s enrichment) for 510 rows. CMDB lookup indexes were being built lazily during the first report import. Index construction now runs before CMDB activation and records duration/row count, removing that cold-start work from subsequent report uploads. No backend compile or tests were run because Maven is unavailable and the user will test after implementation.
+- Report-specific archive tables and combined read views exist. Retention now uses correlated `NOT EXISTS` to protect RCA-linked events without nullable `NOT IN` behavior.
+- Failed XLSX/PPTX export-audit writes and failed enrichment-status fallbacks now emit structured errors instead of disappearing into empty catch blocks. The CSRF bootstrap is bounded and abortable; dashboard requests are cancelled on filter changes/unmount.
+- Static logic review confirmed two open design gaps: failed ingestion/enrichment has no retry route, and reconciliation holds one transaction for up to two hours, so its per-chunk progress is not durable until the full operation commits. Review before changing transaction boundaries because current reads could expose partial findings if chunks committed independently.
+- Reconciliation checkpoint decoding now emits a structured error when stored JSON is malformed; semantic checkpoint invariants are still not validated.
+- A 50k/500k benchmark, archive execution check, and live PostgreSQL run were not performed in this documentation pass.
 
 ## UI Redesign Workstream (TransUnion CIBIL–inspired Enterprise Theme) — 2026-11-30
 
@@ -214,7 +233,7 @@ Implemented in this continuation:
 
 - First-ever committed report snapshots now classify valid findings as `BASELINE`; later first-seen identities remain `NEW`. Baseline row totals are persisted separately on reconciliation runs and included in reconciliation stage audit details.
 - H2 and PostgreSQL V18 migrations add the baseline counter and allow `BASELINE` classifications on the legacy observation table, six dedicated observation tables, and finding events.
-- Integration coverage now asserts report-section-specific baselines and that a partial snapshot never creates missing markers. Existing complete-snapshot / administrator-close / reopen coverage remains in place.
+- Historical integration coverage asserted complete/partial behavior and administrator-confirmed closure. The manual-review rule is superseded by automatic closure for full reports; partial reports continue to leave absent identities unchanged. The user will update/run tests after implementation.
 - Integration cleanup now clears all six physical observation tables, and those lifecycle assertions read via the section-routed repository.
 
 Not yet implemented or verified:
@@ -267,7 +286,7 @@ This checkpoint supersedes earlier “not yet implemented” statements above wh
 ### Phase 7 — reconciliation and four-snapshot comparison
 
 - Reconciliation now persists source-row and missing-finding keyset cursors and counters. Each worker call handles at most one configured source or missing chunk (maximum 1,000 rows) in its own transaction. On failure the batch stays `RECONCILING`, staged rows and the prior active batch remain intact, and an ADMIN-only retry endpoint resumes the saved run.
-- Complete snapshots may create missing markers; partial snapshots do not. Missing markers remain pending until the existing administrative closure workflow approves closure. Approved closure records `RESOLVED`; returned identities are classified separately, and reappearing closed identities are `REOPENED`.
+- Historical implementation note (superseded): missing markers previously waited for administrator closure. Current policy automatically closes/resolves a prior open identity absent from the latest report; returned identities remain distinct and reappearing closed identities are `REOPENED`.
 - The comparison API accepts exactly four distinct committed snapshots in chronological order from the same report section. SQL performs the scoped pivot/count/page work and returns bounded rows with source/enrichment values for field-history display. Comparison rows are ordered by stable identity; oversized requested pages are clamped to the final page.
 - Found and fixed a missing `source_rows` CTE closing delimiter during static SQL review. Automated reconciliation tests were added/updated but not run because Maven and the wrapper are unavailable. SQL dialect/runtime behavior, failure-and-resume integration, concurrency and manual comparison UAT remain unverified. Phase 7 is implemented in source but not accepted.
 
@@ -303,7 +322,7 @@ This checkpoint supersedes earlier “not yet implemented” statements above wh
 
 1. Restore Maven/wrapper availability and run the backend suite against disposable H2; reproduce/fix the ApplicationContext issue and exercise the newly added migrations and reconciliation/index resume behavior.
 2. Run paired clean H2 and real PostgreSQL migration/repository suites using disposable databases only; keep the valuable H2 at V16 until approved.
-3. Exercise reconciliation failure/retry, complete/partial snapshot safety, four-snapshot field changes, and scope authorization with integration data.
+3. Exercise reconciliation failure/retry, automatic resolution for identities absent from the latest report, four-snapshot field changes, and scope authorization with integration data.
 4. Only after Phase 1–5 acceptance, rehearse V17–V19 copy, interruption/restart, parity and rollback on a clone; do not cut over the developer H2.
 5. Generate synthetic report and CMDB fixtures, measure 10K/100K/300K–400K performance and PostgreSQL plans, then run the second-laptop and backup/restore drills.
 
@@ -328,7 +347,7 @@ The labels below describe code presence only. Database, backend automated, brows
 | P6: cutover and rollback mechanism | Implemented in source | `legacy` is the default; `dual` reads legacy and mirrors writes; `section` reads the dedicated table and continues mirrored writes so rollback switches to `dual`. The backfill runner needs an explicit profile and enabled flag. No cutover is enabled or should be attempted against the developer database. |
 | P6 exit: dedicated imports preserve historical links and recoverability | Requires external environment or final validation | No disposable-database migration/backfill/fault-injection/rollback rehearsal. |
 | P7: BASELINE/NEW/CARRIED/RESOLVED/REOPENED | Implemented in source | Worker and workflow use these classifications/events; backend sequence tests are not run. |
-| P7: partial/failed snapshots cannot resolve | Implemented in source | Only complete snapshots enqueue missing markers; closure remains admin-controlled. Integration evidence is pending. |
+| P7: absence from a report resolves prior finding | Implemented in source | Full uploads auto-close missing identities with presence and lifecycle events; partial uploads preserve missing identities. Runtime evidence is pending. |
 | P7: durable resumable reconciliation, bounded short transactions | Implemented in source | V21 cursor/phase, one bounded chunk per worker transaction and admin retry endpoint/UI exist; fault-injection/resume execution pending. |
 | P7: four ordered snapshots, same report type/scope | Implemented in source | Section-specific version list validates four unique chronological IDs; SQL includes current user scope. Database/API tests pending. |
 | P7: source/enrichment field-level change history | Implemented in source | Four-snapshot query compares stored source/enrichment columns and `enrichment_run_id`; historical rows lacking an exact run reference remain distinguishable as null. |
@@ -454,7 +473,7 @@ The developer has superseded the prior H2 preservation policy: the old local H2 
 - The prior empty plain-H2 migration check had also applied V1–V23 successfully. These are migration-only checks; neither invoked Spring Boot or Hibernate.
 - `ObservationMigrationSafetyTest` now asserts the V23 H2 default and that V22 creates the table named by the entity. Test source was not run because Maven/wrapper are unavailable. `git diff --check` and Logback XML parsing passed in this increment.
 - The ApplicationContext failure is not yet verified as resolved: once Maven is available, run the backend startup/integration suite with the default dev profile, confirm Flyway reaches V23 and Hibernate validates `cmdb_lookup_index_progress`, then verify observation reads still use `finding_observation` (legacy mode). If `VAPT_FLYWAY_TARGET=16` is explicitly set in the developer environment, remove it or set it to 23 for current-entity startup.
-6. Exercise Phase 7 synthetic lifecycle sequences, partial/complete snapshots, failure/retry checkpoints, four same-section snapshots, field history, and scope boundaries on disposable DBs.
+6. Exercise Phase 7 synthetic lifecycle sequences, full vs partial missing-identity behavior, failure/retry checkpoints, four same-section snapshots, field history, and scope boundaries on disposable DBs.
 7. Run Phase 8 synthetic workloads at 10K, 100K, and 300K–400K; capture correctness, throughput, stage timings, API p95/p99, heap/GC, DB/index size, disk, query plans, and bounded concurrency. Tune only from these results.
 8. Run Phase 9 fresh-clone/second-machine setup and paired database-plus-upload backup/restore drills. Complete GitHub secret/data review and preserve evidence/results.
 9. Update acceptance status only from inspected output and developer UAT. Production readiness remains unclaimed until the entire consolidated cycle passes.
@@ -508,3 +527,18 @@ The developer has superseded the prior H2 preservation policy: the old local H2 
 - `Finding` is a read-only union view of the six current-finding tables for compatibility reads; all finding writes go through the report-specific JDBC repository. `FindingObservation` and `ReportImportRecord` are no longer mapped JPA entities.
 - Verification: `mvn -DskipTests test-compile` passed; fresh `VaptApplicationTests` against `jdbc:h2:mem:vapt_test` passed 8/8 with V1 applied and Hibernate validation enabled; focused stage/finding/lineage/event tests passed 7/7; one full GCP/internal/AppSec upload→enrichment→reconciliation integration test passed; four focused upload cases (all-six path through report fixtures, AppSec Record Id, duplicate UID, and 600-row transient-stage cleanup) passed 4/4. GoldenMasterCaptureTest was not run.
 - Remaining dependency: `FindingWorkspaceService`, `SectionObservationRepository`, and parts of dashboards, exports, four-snapshot comparison, field history, and API history still query legacy observation/shared table names. This slice is implemented, but the entire backend is not yet ready for Phase 2 approval. Continue converting those read consumers in the next increment. V1 is unchanged; no frontend changes, staging, or commits were made.
+
+### Backend read-side and validation follow-up — 2026-12-07
+
+- Supersedes the read-side dependency note above. Renamed the migrated reader to `FindingReadRepository`; workspace, dashboards, comment grouping, current findings, point-in-time history, and field history now use canonical per-report finding/presence/change/remediation storage. Exports consume the migrated read path. CMDB and enrichment read-side paths use the approved inventory, diagnostics, and lineage structures.
+- Fixed resolution as-of logic for the four-snapshot chart and chronological missing-batch selection. Added a direct H2 SQL test that derives all six chart metrics from per-report presence and reconciliation events.
+- Latest full command: `mvn test -Dtest=!GoldenMasterCaptureTest` passed 177 tests, 0 failures, 0 errors, and 3 skipped. The immediately preceding clean run compiled 147 production and 35 test sources and passed all existing tests. Focused four-snapshot/migration tests passed 5/5 after the final test addition.
+- Fresh H2 Spring contexts applied the single V1 baseline and passed Hibernate validation; entity/schema compatibility passed. Both application configurations retain the approved Flyway root+vendor locations and `ddl-auto: validate`. V1 is unchanged. Golden capture was not executed.
+- Production source scan has no active shared observation/backfill/report-row persistence references. PostgreSQL execution is unverified because no disposable instance is available; the integration checks were skipped. Frontend code remains untouched and is out of this backend phase. Phase 2 is still awaiting review; do not start Phase 3.
+# Latest runtime evidence — interrupted 150k-row upload (2026-12-10)
+
+- The supplied H2 log records a 144,205,995-byte Internal VA CSV: 150,000 parsed/valid rows, zero rejected; parsing took 53.1 s and staging 65.6 s.
+- Enrichment processed 23,000 rows in 92 chunks of 250 over 383.5 s (~60 rows/s). `SERVER_MATCH` took 369.4 s. The app was stopped before enrichment completed; reconciliation did not begin. Linear extrapolation suggests roughly 35 minutes to process the remaining rows at the observed rate, but this is not a benchmark.
+- The H2 database closed while enrichment fetched the next staged chunk. Failure status and cleanup also could not persist. Batch recovery state is unverified; enrichment retry/checkpoint support remains an open implementation item. See `HANDOFF.md` and `BUGS.md`.
+- No source performance fix or verification is claimed from this log review. User handles testing after optimization; large-report throughput and PostgreSQL runtime remain unverified.
+

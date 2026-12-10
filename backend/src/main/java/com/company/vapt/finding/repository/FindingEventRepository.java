@@ -32,35 +32,44 @@ public class FindingEventRepository {
     }
 
     public FindingEvent save(FindingEvent event) {
-        String table=table(event.getFinding().getReportSection().getId());
-        jdbc.update("insert into "+table+" (id,finding_id,batch_id,event_type,occurred_at,actor_user_id,details,old_state,new_state) values (?,?,?,?,?,?,?,?,?)",
-                event.getId(),event.getFinding().getId(),event.getImportBatch().getId(),FindingEventType.fromStorage(event.getEventType()).name(),
-                Timestamp.from(event.getOccurredAt()),event.getActorUserId(),event.getDetails(),null,null);
+        saveAll(List.of(event));
         return event;
     }
-    public List<FindingEvent> saveAll(Collection<FindingEvent> events) { return events.stream().map(this::save).toList(); }
+    public List<FindingEvent> saveAll(Collection<FindingEvent> events) {
+        java.util.Map<String, List<Object[]>> byTable = new java.util.LinkedHashMap<>();
+        for (FindingEvent event : events) {
+            String table = table(event.getFinding().getReportSection().getId());
+            byTable.computeIfAbsent(table, ignored -> new ArrayList<>()).add(new Object[]{
+                    event.getId(), event.getFinding().getId(), event.getImportBatch().getId(),
+                    FindingEventType.fromStorage(event.getEventType()).name(), Timestamp.from(event.getOccurredAt()),
+                    event.getActorUserId(), event.getDetails(), null, null});
+        }
+        byTable.forEach((table, rows) -> jdbc.batchUpdate("insert into " + table
+                + " (id,finding_id,batch_id,event_type,occurred_at,actor_user_id,details,old_state,new_state) values (?,?,?,?,?,?,?,?,?)", rows));
+        return List.copyOf(events);
+    }
 
     public List<FindingEvent> findByFindingIdOrderByOccurredAtAsc(UUID findingId) {
         List<FindingEvent> all=new ArrayList<>();
-        for(ReportType type:ReportType.values()) all.addAll(query(type,"select * from "+table(type)+" where finding_id=? order by occurred_at asc",findingId));
+        for(ReportType type:ReportType.values()) all.addAll(query(type,"select * from "+readTable(type)+" where finding_id=? order by occurred_at asc",findingId));
         return all;
     }
     public long countByImportBatchId(UUID batchId) {
         var batch=batches.findById(batchId).orElse(null); if(batch==null)return 0;
-        return jdbc.queryForObject("select count(*) from "+table(batch.getReportSection().getId())+" where batch_id=?",Long.class,batchId);
+        return jdbc.queryForObject("select count(*) from "+readTable(batch.getReportSection().getId())+" where batch_id=?",Long.class,batchId);
     }
     public List<FindingEvent> findByFindingIdInAndEventTypeIn(Collection<UUID> findingIds,Collection<String> types) {
         if(findingIds.isEmpty()||types.isEmpty())return List.of();
         List<FindingEvent> all=new ArrayList<>();
         for(ReportType type:ReportType.values()) {
             MapSqlParameterSource p=new MapSqlParameterSource().addValue("ids",findingIds).addValue("types",types);
-            all.addAll(named.query("select * from "+table(type)+" where finding_id in (:ids) and event_type in (:types)",p,(rs,n)->map(rs,type)));
+            all.addAll(named.query("select * from "+readTable(type)+" where finding_id in (:ids) and event_type in (:types)",p,(rs,n)->map(rs,type)));
         }
         return all;
     }
     public List<FindingEvent> findByFindingIdAndEventTypeOrderByOccurredAtDesc(UUID findingId,String eventType) {
         List<FindingEvent> all=new ArrayList<>();
-        for(ReportType type:ReportType.values())all.addAll(query(type,"select * from "+table(type)+" where finding_id=? and event_type=? order by occurred_at desc",findingId,eventType));
+        for(ReportType type:ReportType.values())all.addAll(query(type,"select * from "+readTable(type)+" where finding_id=? and event_type=? order by occurred_at desc",findingId,eventType));
         return all.stream().sorted(java.util.Comparator.comparing(FindingEvent::getOccurredAt).reversed()).toList();
     }
 
@@ -77,4 +86,6 @@ public class FindingEventRepository {
     }
     private static String table(String reportType){return ReportType.valueOf(reportType).name()+"_reconciliation";}
     private static String table(ReportType type){return type.name()+"_reconciliation";}
+    private static String readTable(ReportType type){return type.name()+"_reconciliation_all";}
+    private static String readTable(String reportType){return ReportType.valueOf(reportType).name()+"_reconciliation_all";}
 }

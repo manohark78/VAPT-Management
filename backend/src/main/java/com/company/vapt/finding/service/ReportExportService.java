@@ -18,11 +18,16 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import com.company.vapt.common.logging.CorrelationIdFilter;
 import java.io.OutputStream;
 import java.util.*;
 
 @Service
 public class ReportExportService {
+    private static final Logger log=LoggerFactory.getLogger(ReportExportService.class);
     private static final int CHUNK=1000;
     private final FindingWorkspaceService workspace; private final FindingCommentRepository comments;
     private final AuditService audit; private final PerformanceTimer timer; private final ReportSectionRegistry sections;
@@ -141,9 +146,19 @@ public class ReportExportService {
           }
         } catch(java.io.IOException | RuntimeException failure) {
             timer.recordDuration("export.xlsx.total",section,"FAILURE",java.time.Duration.ofNanos(Math.max(0,System.nanoTime()-started)));
-            try { audit.record(actor.actorId(),actor.admin()?"ADMIN":"USER","REPORT_EXPORT_XLSX_FAILED","REPORT_SECTION",section,"failureType="+failure.getClass().getSimpleName()); } catch(Exception ignored) { }
+            try {
+                audit.record(actor.actorId(),actor.admin()?"ADMIN":"USER","REPORT_EXPORT_XLSX_FAILED","REPORT_SECTION",section,"failureType="+failure.getClass().getSimpleName());
+            } catch(Exception auditFailure) {
+                log.error("operation=report.export_audit event=failed status=FAILURE format=XLSX section={} action=REPORT_EXPORT_XLSX_FAILED correlationId={} failureType={}",
+                        section, correlationId(), auditFailure.getClass().getSimpleName());
+            }
             throw failure;
         }
+    }
+
+    private String correlationId() {
+        String id=MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY);
+        return id==null?"SYSTEM":id;
     }
 
     private long writeComments(String section,FindingWorkspaceService.UserContext actor,Sheet sheet,Filters filter) {

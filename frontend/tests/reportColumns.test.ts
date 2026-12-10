@@ -24,10 +24,10 @@ test('final output columns retain the exact approved order and counts', () => {
 });
 
 test('each supported report type selects its correct column definition', () => {
-  assert.equal(reportColumnsForSection('INTERNAL_VA_BRINQA'), INTERNAL_COLUMNS);
-  assert.equal(reportColumnsForSection('GDP_VA_REPORT'), GENERAL_COLUMNS);
-  assert.equal(reportColumnsForSection('WIZ'), GENERAL_COLUMNS);
-  assert.equal(reportColumnsForSection('VERIZON_26_NETWORK_PT'), GENERAL_COLUMNS);
-  assert.equal(reportColumnsForSection('PT_VERIZON_GCP'), GENERAL_COLUMNS);
-  assert.equal(reportColumnsForSection('APPSEC_FINDINGS_PT'), APPSEC_COLUMNS);
+  assert.equal(reportColumnsForSection('internal-va'), INTERNAL_COLUMNS);
+  assert.equal(reportColumnsForSection('gcp-va'), GENERAL_COLUMNS);
+  assert.equal(reportColumnsForSection('wiz-va'), GENERAL_COLUMNS);
+  assert.equal(reportColumnsForSection('verizon-network-pt'), GENERAL_COLUMNS);
+  assert.equal(reportColumnsForSection('verizon-gcp-pt'), GENERAL_COLUMNS);
+  assert.equal(reportColumnsForSection('appsec-findings-pt'), APPSEC_COLUMNS);
 });

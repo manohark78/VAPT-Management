@@ -39,18 +39,27 @@ import java.util.UUID;
 public class FindingWorkspaceController {
     private final FindingWorkspaceService workspace; private final FindingWorkflowService workflow;
     private final ReportReconciliationService reconciliation;
-    public FindingWorkspaceController(FindingWorkspaceService workspace, FindingWorkflowService workflow,
-            ReportReconciliationService reconciliation) { this.workspace=workspace; this.workflow=workflow; this.reconciliation=reconciliation; }
+    private final com.company.vapt.finding.service.UnifiedDashboardService unifiedDashboard;
 
-@GetMapping("/api/reports/{reportType}/dashboard")
-    public ResponseEntity<ApiResponse<DashboardDto>> dashboard(@PathVariable("reportType") String sectionId,Authentication auth,
-            @RequestParam(required=false) String application,@RequestParam(required=false) String appTag,
-            @RequestParam(required=false) String riskRating,@RequestParam(required=false) String compliance,
-            @RequestParam(required=false) String environment,@RequestParam(required=false) String asset,
-            @RequestParam(required=false) String publicFacing) {
-        return ResponseEntity.ok(ApiResponse.ok(workspace.dashboard(sectionId,auth,application,appTag,riskRating,compliance,environment,asset,publicFacing),correlation()));
+    public FindingWorkspaceController(FindingWorkspaceService workspace, FindingWorkflowService workflow,
+            ReportReconciliationService reconciliation,
+            com.company.vapt.finding.service.UnifiedDashboardService unifiedDashboard) {
+        this.workspace=workspace; this.workflow=workflow; this.reconciliation=reconciliation;
+        this.unifiedDashboard=unifiedDashboard;
     }
-@GetMapping("/api/reports/{reportType}/dashboard/reconciliation")
+
+    @GetMapping("/api/reports/{reportType}/dashboard/full")
+    public ResponseEntity<ApiResponse<FullDashboardDto>> fullDashboard(
+            @PathVariable("reportType") String sectionId, Authentication auth,
+            @RequestParam(required=false) String application, @RequestParam(required=false) String appTag,
+            @RequestParam(required=false) String riskRating, @RequestParam(required=false) String compliance,
+            @RequestParam(required=false) String environment, @RequestParam(required=false) String asset,
+            @RequestParam(required=false) String publicFacing) {
+        return ResponseEntity.ok(ApiResponse.ok(unifiedDashboard.getFullDashboard(sectionId, auth, application,
+                appTag, riskRating, compliance, environment, asset, publicFacing), correlation()));
+    }
+
+    @GetMapping("/api/reports/{reportType}/dashboard/reconciliation")
     public ResponseEntity<ApiResponse<ReportReconciliationService.Reconciliation>> reconciliation(
             @PathVariable("reportType") String sectionId, @RequestParam(required=false) UUID snapshot1,
             @RequestParam(required=false) UUID snapshot2, @RequestParam(required=false) UUID snapshot3,
@@ -133,7 +142,8 @@ public class FindingWorkspaceController {
     @PostMapping("/api/findings/{findingId}/remediation")
     public ResponseEntity<ApiResponse<RemediationDto>> remediation(@PathVariable UUID findingId,Authentication auth,@Valid @RequestBody RemediationRequest request) {
         FindingRemediationAction a=workflow.updateRemediation(findingId,request.action(),request.selectedDate(),auth);
-        return ResponseEntity.ok(ApiResponse.ok(new RemediationDto(a.getId(),findingId,a.getActionType(),a.getSelectedDate(),a.getActorUserId(),a.getCreatedAt()),correlation()));
+        return ResponseEntity.ok(ApiResponse.ok(new RemediationDto(a.getId(),findingId,
+                FindingRemediationAction.apiActionType(a.getActionType()),a.getSelectedDate(),a.getActorUserId(),a.getCreatedAt()),correlation()));
     }
     @GetMapping("/api/findings/{findingId}/history")
     public ResponseEntity<ApiResponse<List<FindingHistoryItemDto>>> findingHistory(@PathVariable UUID findingId,Authentication auth) {

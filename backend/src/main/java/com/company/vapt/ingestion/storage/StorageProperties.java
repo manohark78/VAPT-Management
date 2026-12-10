@@ -24,10 +24,8 @@ public class StorageProperties {
      */
     private Set<String> allowedExtensions = Set.of(".csv", ".xlsx", ".xls");
 
-    /**
-     * Maximum allowed file size in bytes (default 50 MB).
-     */
-    private long maxFileSizeBytes = 50 * 1024 * 1024;
+    /** Maximum allowed report file size in bytes (default 750 MB). */
+    private long maxFileSizeBytes = 750_000_000L;
 
     public String getRootDir() {
         return rootDir;

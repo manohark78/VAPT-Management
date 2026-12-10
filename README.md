@@ -12,14 +12,28 @@ A modular monolith for managing vulnerability assessment reports, CMDB datasets,
 Prerequisites: Java 21, Maven, Node.js 26, and npm 11. The Maven wrapper files are not present in the current working copy, so install Maven and use `mvn`.
 
 1. Set `VAPT_ADMIN_INITIAL_PASSWORD` in your shell before the first backend startup. The application does not contain a default administrator password.
-2. **Migration safety:** H2 development defaults Flyway to V23 so Flyway creates the complete schema required by the current entities (including V22 `cmdb_lookup_index_progress`). V17 is schema-only and observation reads still default to `legacy`; schema creation does not run backfill or cutover. H2 contents are disposable test data, but preserve `data/storage/uploads` when recreating the database. The PostgreSQL profile has no implicit migration target and requires `VAPT_FLYWAY_TARGET` explicitly.
+2. **Migration safety:** The redesigned schema is defined by four versioned migrations with separate H2 and PostgreSQL SQL under `db/migration/{vendor}`: V1 creates the current schema, V2 adds normalized CMDB lookup storage, V3 adds performance indexes, and V4 adds archive tables and union views. The default target is V4. The former V1–V23 schema is not part of this migration chain; a database created from that schema needs an explicit data conversion before using the redesigned schema. Do not use Flyway `repair` to hide that schema difference. See [PostgreSQL migration setup](POSTGRESQL-SETUP.md).
 3. From `backend`, run `mvn spring-boot:run` against that disposable database. H2 remains the local development database by default.
 4. From `frontend`, run `npm ci` and then `npm run dev`.
 5. Open `http://localhost:3000`.
 
 The Vite development server proxies API calls to the backend at `http://localhost:8080`. When the backend is started from its directory as above, local H2 data and uploaded files default to `backend/data/` and are intentionally excluded from source control.
 
-For PostgreSQL setup, use [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md). For a new laptop setup and safe database/upload transfer, use [SECOND-LAPTOP-SETUP.md](SECOND-LAPTOP-SETUP.md). Six-table cutover and rollback rules are in [OBSERVATION-CUTOVER-ROLLBACK.md](OBSERVATION-CUTOVER-ROLLBACK.md).
+For PostgreSQL setup, use [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md). Current implementation status and validation boundaries are in [HANDOFF.md](HANDOFF.md) and [BUGS.md](BUGS.md).
+
+## Performance configuration
+
+The backend logs slow operations when these configurable limits are exceeded (milliseconds):
+
+- `VAPT_PERFORMANCE_ENRICHMENT_THRESHOLD_MS` (default `180000`)
+- `VAPT_PERFORMANCE_DASHBOARD_THRESHOLD_MS` (default `2000`)
+- `VAPT_PERFORMANCE_DATA_PAGE_THRESHOLD_MS` (default `1000`)
+- `VAPT_PERFORMANCE_COMMENTS_THRESHOLD_MS` (default `1500`)
+- `VAPT_PERFORMANCE_MONITORING_ENABLED` (default `true`)
+
+Historical lineage archival defaults to 365 days and runs monthly. Configure `VAPT_ARCHIVAL_ENABLED`, `VAPT_ARCHIVAL_RETENTION_DAYS`, and `VAPT_ARCHIVAL_CRON`; see the [archival runbook](backend/docs/runbooks/finding-archival.md). PostgreSQL pool sizing uses `VAPT_DB_POOL_MAX_SIZE`, `VAPT_DB_POOL_MIN_IDLE`, `VAPT_DB_CONNECTION_TIMEOUT_MS`, `VAPT_DB_VALIDATION_TIMEOUT_MS`, and `VAPT_DB_MAX_LIFETIME_MS`.
+
+For the requested post-implementation checks, use the [performance validation guide](backend/docs/performance-validation.md).
 
 ## Verification
 
@@ -27,8 +41,6 @@ For PostgreSQL setup, use [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md). For a new 
 - Frontend production build: `npm run build` from `frontend`.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md), [PRD.md](PRD.md), [IMPLEMENTATION.md](IMPLEMENTATION.md), and [HANDOFF.md](HANDOFF.md) for design, requirements, implementation status, and manual UAT notes.
-
-Before a GitHub release, follow [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) and run its clean-tree safety check from a release worktree.
 
 ## Sensitive data
 

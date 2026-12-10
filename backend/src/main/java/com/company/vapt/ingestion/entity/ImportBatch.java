@@ -55,6 +55,7 @@ public class ImportBatch {
         this.sourceFile = sourceFile;
         this.status = ImportStatus.RECEIVED;
         this.active = false;
+        this.completeSnapshot = true;
         this.activeSectionId = null;
         this.totalRows = 0;
         this.acceptedRows = 0;

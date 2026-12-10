@@ -1298,22 +1298,6 @@ pre,
   resize: vertical;
 }
 
-.snapshot-option {
-  display: grid !important;
-  grid-template-columns: 20px 1fr;
-  align-items: center;
-  padding: 0.7rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-subtle);
-}
-
-.snapshot-option small {
-  grid-column: 2;
-  color: var(--color-text-muted);
-  font-weight: 400;
-}
-
 .remediation-action-picker {
   display: grid;
   gap: 0.45rem;
@@ -1435,6 +1419,36 @@ pre,
   color: var(--color-primary);
   padding: 0.2rem 0.1rem;
   font: inherit;
+  font-weight: 600;
+}
+
+/* Stage Details Styling */
+.stage-details-container {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.stage-details-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.stage-details-header strong {
+  flex: 1;
+  color: var(--color-navy-900);
+  font-size: var(--text-base);
+}
+
+.stage-details-header .text-button {
+  flex-shrink: 0;
   font-weight: 600;
 }
 

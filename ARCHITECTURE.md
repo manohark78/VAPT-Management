@@ -1,10 +1,10 @@
 # VAPT Management Platform — Architecture
 
-**Document status:** As-built architecture, verified 2026-11-16; the implementation-status addendum below is authoritative  
+**Document status:** Historical as-built architecture with current implementation addendum dated 2026-12-10  
 **Architecture style:** Modular monolith, layered backend, React SPA frontend  
 **Primary runtime:** Java 21 LTS + Spring Boot 4.1.2 (current project version)  
 **Database (current testing phase):** H2, file-backed for local development; in-memory for automated tests  
-**Future database target:** PostgreSQL (migration after the H2 testing phase)  
+**Additional database target:** PostgreSQL (dialect-specific current-schema migrations exist; live validation is pending)  
 **Runtime network policy:** No external third-party API, SaaS, telemetry or CDN dependency.
 
 ---
@@ -379,13 +379,14 @@ For each incoming observation:
 4. If present and open, append an observation and keep `EXISTING_OPEN`.
 5. If present and closed, append an observation, transition to `REOPENED`, and require RCA.
 6. If prior remediation/false-positive action exists but the finding remains in the new report, flag `RETURNED_UNRESOLVED` according to the agreed policy.
-7. After processing the batch, compare previous snapshot membership with the complete incoming set. Only a batch declared complete can produce `MISSING_FROM_COMPLETE_SNAPSHOT` closure decisions.
+7. An upload declared full is an authoritative snapshot. After processing it, compare previous membership with the incoming set; a prior open identity absent from that report is closed/resolved and recorded as `MISSING_FROM_COMPLETE_SNAPSHOT` with lifecycle events. For a partial/filtered upload, do not infer closure from absence.
+8. Four-snapshot lifecycle comparison accepts full reports only. Partial files remain visible as individual accepted-row trend points but are not valid snapshot comparison baselines until a logical report-set workflow combines them.
 
 ```mermaid
 stateDiagram-v2
     [*] --> NEW
     NEW --> OPEN
-    OPEN --> CLOSED: confirmed remediation / complete snapshot policy
+    OPEN --> CLOSED: absent from next full report / confirmed remediation
     CLOSED --> REOPENED: same source identity appears again
     REOPENED --> OPEN: RCA accepted / work resumed
     OPEN --> RETURNED_UNRESOLVED: prior action but still present
@@ -610,6 +611,19 @@ Add a protected admin diagnostics page after the core operations are stable. It 
 9. Consider materialised/aggregate snapshot tables only if query timings demonstrate need.
 10. Run concurrent user and large-import tests; monitor connection pool saturation and lock contention.
 
+### 12.1 Implemented performance paths
+
+- Enrichment memoizes distinct target, owner, and application batch lookup results for a single pinned enrichment run and retains bulk-loaded CMDB rows for reuse across chunks. Cache statistics are emitted at run completion. Enrichment lineage writes use JDBC batch updates.
+- H2 and PostgreSQL Flyway V3 migrations add report-specific dashboard, last-seen, event timeline, and presence indexes. Existing scope and reconciliation indexes remain in place.
+- Finding data and point-in-time history endpoints use bounded SQL projections with database pagination. Comment hierarchy queries aggregate and page in SQL.
+- Dashboard aggregates share normalized filter and authorization-scope values, and the consistency validator logs when grouped populations disagree.
+- The report dashboard's initial summary and four-snapshot comparison are served by one endpoint. Snapshot changes continue to use the bounded comparison endpoint.
+- `PerformanceTimer` emits configurable warnings when enrichment, dashboard, data-page, or comment operations exceed their thresholds. Metrics remain available from Actuator.
+- On the configured retention schedule, old reconciliation events, field changes, and batch-presence rows are copied to archive tables and removed from active lineage tables in one transaction. Read views union current and archived rows; administrators can inspect archive pages through the archive API.
+- PostgreSQL configuration sets HikariCP pool limits and pgjdbc prepared-statement and batch-insert options. Actual plans and throughput still require deployment-specific validation.
+
+See `backend/docs/performance-validation.md` and `backend/docs/runbooks/finding-archival.md` before validating these paths.
+
 ---
 
 ## 13. Security architecture and threat considerations
@@ -673,3 +687,12 @@ Version selection must be made at project bootstrap from supported releases comp
 - The original TransUnion CIBIL SVG asset was not found in the workspace. Place the approved file at `frontend/public/assets/transunion-cibil-logo.svg`; the login page already references `/assets/transunion-cibil-logo.svg` and provides meaningful alt text. Do not substitute or recreate the logo.
 
 The previous local H2 100,000-finding timings remain historical measurements, not production guarantees: upload/enrichment/reconciliation 234,782 ms; first and last 100-row pages 869 ms; dashboard aggregation 2,137 ms; XLSX export 105,461 ms (11,477,918 bytes). This audit did not rerun that scale scenario.
+
+## Current optimization and migration status — 2026-12-10
+
+- The active schema is the redesigned V1 baseline plus dialect-specific V2–V4 H2/PostgreSQL migrations. This is a fresh-schema path, not an in-place conversion from the former V1–V23 layout.
+- Enrichment memoizes target and field lookup results incrementally for each run and reuses bulk-loaded CMDB records. Full-inventory priming is not part of the active enrichment path.
+- Finding workspace reads use bounded SQL projections, comments hierarchy reads are paged in SQL, and the combined dashboard endpoint supplies the initial summary and four-snapshot comparison.
+- “Accepted report rows per upload” counts imported rows without dashboard filters; dashboard totals count current findings. A partial upload is a file-level extract, not a finalized combined snapshot. The two measures should not be expected to match.
+- Archive migrations create report-specific tables and combined history views. Retention keeps RCA-referenced events active using correlated `NOT EXISTS` checks.
+- Performance targets and live PostgreSQL behavior remain unmeasured; see `backend/docs/performance-validation.md`.

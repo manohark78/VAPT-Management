@@ -1,7 +1,7 @@
 package com.company.vapt.postgresql;
 
 import com.company.vapt.cmdb.service.CmdbManagementService;
-import com.company.vapt.finding.repository.SectionObservationRepository;
+import com.company.vapt.finding.repository.FindingReadRepository;
 import com.company.vapt.finding.repository.FindingRemediationActionRepository;
 import com.company.vapt.finding.service.FindingWorkflowService;
 import com.company.vapt.finding.service.FindingWorkspaceService;
@@ -42,7 +42,7 @@ class PostgreSqlCompatibilityIntegrationTest {
 
     @Autowired MockMvc mvc;
     @Autowired CmdbManagementService cmdb;
-    @Autowired SectionObservationRepository observations;
+    @Autowired FindingReadRepository findingReads;
     @Autowired FindingRemediationActionRepository remediations;
     @Autowired FindingWorkspaceService workspace;
     @Autowired FindingWorkflowService workflow;
@@ -73,18 +73,18 @@ class PostgreSqlCompatibilityIntegrationTest {
                 .andExpect(jsonPath("$.data.status").value("COMMITTED"));
 
         // Exercise native SQL queries with null and non-null parameters on PostgreSQL
-        var pageAll = observations.findCurrentPage("internal_va", true, 1L,
+        var pageAll = findingReads.findCurrentPage("internal_va", true, 1L,
                 null, null, null, null, null, null, null, null, "observedAt", "desc", PageRequest.of(0, 25));
         assertFalse(pageAll.isEmpty());
         assertEquals(longDetails, pageAll.getContent().get(0).results(), "large TEXT value must round-trip without truncation");
         assertNotNull(pageAll.getContent().get(0).findingId(), "UUID finding key must round-trip");
         assertNotNull(pageAll.getContent().get(0).observedAt(), "Instant timestamp must round-trip");
 
-        var pivotAll = observations.pivotGroups("internal_va", true, 1L,
+        var pivotAll = findingReads.pivotGroups("internal_va", true, 1L,
                 null, null, null, null, null, null, null, null, PageRequest.of(0, 25));
         assertFalse(pivotAll.isEmpty());
 
-        var ips = observations.commentIpGroups("internal_va", true, 1L, PageRequest.of(0, 25));
+        var ips = findingReads.commentIpGroups("internal_va", true, 1L, PageRequest.of(0, 25));
         assertFalse(ips.isEmpty());
 
         UUID findingId = pageAll.getContent().get(0).findingId();
@@ -94,11 +94,11 @@ class PostgreSqlCompatibilityIntegrationTest {
         assertNotNull(summary);
 
         // Comment create, edit, revision history, and soft delete
-        var observation = pageAll.getContent().get(0);
-        assertNotNull(observation.appTag(), "report row must have its derived AppTag for the Comments API");
+        var reportRow = pageAll.getContent().get(0);
+        assertNotNull(reportRow.appTag(), "report row must have its derived AppTag for the Comments API");
         String commentBody = JsonMapper.builder().build().writeValueAsString(Map.of(
-                "ipAddress", observation.ipAddress(), "applicationName", observation.applicationName(),
-                "appTag", observation.appTag(), "findingId", findingId, "text", "Initial PG comment"));
+                "ipAddress", reportRow.ipAddress(), "applicationName", reportRow.applicationName(),
+                "appTag", reportRow.appTag(), "findingId", findingId, "text", "Initial PG comment"));
         mvc.perform(post("/api/reports/internal_va/comments").with(csrf())
                         .contentType("application/json").content(commentBody))
                 .andExpect(status().isCreated());

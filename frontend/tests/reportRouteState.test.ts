@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { buildReportRouteParams, parseReportRoute } from '../src/features/reports/reportRouteState.ts';
 import type { ReportFilters, ReportTab } from '../src/features/reports/reportRouteState.ts';
 
-const section = 'WIZ';
+const section = 'wiz-va';
 const filters: ReportFilters = {
   ip: '10.0.0.7', application: 'Portal', appTag: 'Widget', riskRating: 'High',
   severity: '', compliance: '', environment: 'Prod', query: '',
@@ -15,7 +15,7 @@ function url(tab: ReportTab, comments: { ip: string | null; application: string 
 }
 
 test('Comments defaults to the IP list and restores each selected hierarchy level', () => {
-  const initial = parseReportRoute(new URLSearchParams('section=WIZ&tab=Comments'), section, true);
+  const initial = parseReportRoute(new URLSearchParams('section=wiz-va&tab=Comments'), section, true);
   assert.equal(initial.tab, 'Comments');
   assert.deepEqual(initial.comments, { ip: null, application: null, appTag: null, page: 0 });
 
@@ -62,14 +62,14 @@ test('route parser rejects stale section context and disables AppSec Comments', 
   assert.equal(otherSection.filters.ip, '');
 
   const switchedSection = parseReportRoute(
-    new URLSearchParams('section=INTERNAL_VA_BRINQA&tab=Comments&cIp=10.0.0.7&cApplication=Portal&cAppTag=Widget'),
-    'INTERNAL_VA_BRINQA', true,
+    new URLSearchParams('section=internal-va&tab=Comments&cIp=10.0.0.7&cApplication=Portal&cAppTag=Widget'),
+    'internal-va', true,
   );
   assert.deepEqual(switchedSection.comments, { ip: '10.0.0.7', application: 'Portal', appTag: 'Widget', page: 0 });
-  const cleanSection = parseReportRoute(new URLSearchParams('section=INTERNAL_VA_BRINQA&tab=Dashboard'), 'INTERNAL_VA_BRINQA', true);
+  const cleanSection = parseReportRoute(new URLSearchParams('section=internal-va&tab=Dashboard'), 'internal-va', true);
   assert.deepEqual(cleanSection.comments, { ip: null, application: null, appTag: null, page: 0 });
 
-  const appSec = parseReportRoute(new URLSearchParams('section=APPSEC_FINDINGS_PT&tab=Comments&cIp=10.0.0.7'), 'APPSEC_FINDINGS_PT', false);
+  const appSec = parseReportRoute(new URLSearchParams('section=appsec-findings-pt&tab=Comments&cIp=10.0.0.7'), 'appsec-findings-pt', false);
   assert.equal(appSec.tab, 'Dashboard');
   assert.equal(appSec.comments.ip, null);
 });
