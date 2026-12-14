@@ -1,0 +1,52 @@
+UID,Display name,Type,Risk Score,Risk Rating,Compliance Status,Date Created (UTC),First found (UTC),Last found (UTC),Reintroduced date,Results,Targets,Severity
+WIZ-001,Synthetic finding WIZ number 1,Vulnerability,1,Critical,Compliant,2026-01-01T00:00:00Z,2026-01-01T00:00:00Z,2026-01-01T00:00:00Z,,Synthetic finding WIZ number 1,SERVER01,High
+WIZ-002,Synthetic finding WIZ number 2,Vulnerability,2,High,Compliant,2026-01-02T00:00:00Z,2026-01-02T00:00:00Z,2026-01-02T00:00:00Z,,Synthetic finding WIZ number 2,server02.company.com,High
+WIZ-003,Synthetic finding WIZ number 3,Vulnerability,3,Medium,Compliant,2026-01-03T00:00:00Z,2026-01-03T00:00:00Z,2026-01-03T00:00:00Z,,Synthetic finding WIZ number 3,server03.company.com.,High
+WIZ-004,Synthetic finding WIZ number 4,Vulnerability,4,Low,Compliant,2026-01-04T00:00:00Z,2026-01-04T00:00:00Z,2026-01-04T00:00:00Z,,Synthetic finding WIZ number 4,server04.company-a.com,High
+WIZ-005,Synthetic finding WIZ number 5,Vulnerability,5,Critical,Compliant,2026-01-05T00:00:00Z,2026-01-05T00:00:00Z,2026-01-05T00:00:00Z,,Synthetic finding WIZ number 5,ambig-host,High
+WIZ-006,Synthetic finding WIZ number 6,Vulnerability,6,High,Compliant,2026-01-06T00:00:00Z,2026-01-06T00:00:00Z,2026-01-06T00:00:00Z,,Synthetic finding WIZ number 6,missing-owner-host,High
+WIZ-007,Plain vulnerability name for AppTag,Vulnerability,7,Medium,Compliant,2026-01-07T00:00:00Z,2026-01-07T00:00:00Z,2026-01-07T00:00:00Z,,Plain vulnerability name for AppTag,gcp-host-07,High
+WIZ-008,CVE-2025-0001: Remote code execution issue,Vulnerability,8,Low,Compliant,2026-01-08T00:00:00Z,2026-01-08T00:00:00Z,2026-01-08T00:00:00Z,,CVE-2025-0001: Remote code execution issue,gcp-host-08,High
+WIZ-009,Microsoft CVE-2025-0002: update required,Vulnerability,9,Critical,Compliant,2026-01-09T00:00:00Z,2026-01-09T00:00:00Z,2026-01-09T00:00:00Z,,Microsoft CVE-2025-0002: update required,gcp-host-09,High
+WIZ-010,Vendor CVE 2025: Memory corruption,Vulnerability,10,High,Compliant,2026-01-10T00:00:00Z,2026-01-10T00:00:00Z,2026-01-10T00:00:00Z,,Vendor CVE 2025: Memory corruption,gcp-host-10,High
+WIZ-011,Cisco CVE-2025-0003: privilege escalation,Vulnerability,11,Medium,Compliant,2026-01-11T00:00:00Z,2026-01-11T00:00:00Z,2026-01-11T00:00:00Z,,Cisco CVE-2025-0003: privilege escalation,gcp-host-11,High
+WIZ-012,Vendor: ordinary issue without marker,Vulnerability,12,Low,Compliant,2026-01-12T00:00:00Z,2026-01-12T00:00:00Z,2026-01-12T00:00:00Z,,Vendor: ordinary issue without marker,gcp-host-12,High
+WIZ-013,Synthetic finding WIZ number 13,Vulnerability,13,Critical,Compliant,2026-01-13T00:00:00Z,2026-01-13T00:00:00Z,2026-01-13T00:00:00Z,,Synthetic finding WIZ number 13,gcp-host-13,High
+WIZ-014,Synthetic finding WIZ number 14,Vulnerability,14,High,Compliant,2026-01-14T00:00:00Z,2026-01-14T00:00:00Z,2026-01-14T00:00:00Z,,Synthetic finding WIZ number 14,gcp-host-14,High
+WIZ-015,Synthetic finding WIZ number 15,Vulnerability,15,Medium,Compliant,2026-01-15T00:00:00Z,2026-01-15T00:00:00Z,2026-01-15T00:00:00Z,,Synthetic finding WIZ number 15,gcp-host-15,High
+WIZ-016,Synthetic finding WIZ number 16,Vulnerability,16,Low,Compliant,2026-01-16T00:00:00Z,2026-01-16T00:00:00Z,2026-01-16T00:00:00Z,,Synthetic finding WIZ number 16,gcp-host-16,High
+WIZ-017,Synthetic finding WIZ number 17,Vulnerability,17,Critical,Compliant,2026-01-17T00:00:00Z,2026-01-17T00:00:00Z,2026-01-17T00:00:00Z,,Synthetic finding WIZ number 17,gcp-host-17,High
+WIZ-018,Synthetic finding WIZ number 18,Vulnerability,18,High,Compliant,2026-01-18T00:00:00Z,2026-01-18T00:00:00Z,2026-01-18T00:00:00Z,,Synthetic finding WIZ number 18,gcp-host-18,High
+WIZ-019,Synthetic finding WIZ number 19,Vulnerability,19,Medium,Compliant,2026-01-19T00:00:00Z,2026-01-19T00:00:00Z,2026-01-19T00:00:00Z,,Synthetic finding WIZ number 19,gcp-host-19,High
+WIZ-020,Synthetic finding WIZ number 20,Vulnerability,20,Low,Compliant,2026-01-20T00:00:00Z,2026-01-20T00:00:00Z,2026-01-20T00:00:00Z,,Synthetic finding WIZ number 20,gcp-host-20,High
+WIZ-021,Synthetic finding WIZ number 21,Vulnerability,21,Critical,Compliant,2026-01-21T00:00:00Z,2026-01-21T00:00:00Z,2026-01-21T00:00:00Z,,Synthetic finding WIZ number 21,gcp-host-21,High
+WIZ-022,Synthetic finding WIZ number 22,Vulnerability,22,High,Compliant,2026-01-22T00:00:00Z,2026-01-22T00:00:00Z,2026-01-22T00:00:00Z,,Synthetic finding WIZ number 22,gcp-host-22,High
+WIZ-023,Synthetic finding WIZ number 23,Vulnerability,23,Medium,Compliant,2026-01-23T00:00:00Z,2026-01-23T00:00:00Z,2026-01-23T00:00:00Z,,Synthetic finding WIZ number 23,gcp-host-23,High
+WIZ-024,Synthetic finding WIZ number 24,Vulnerability,24,Low,Compliant,2026-01-24T00:00:00Z,2026-01-24T00:00:00Z,2026-01-24T00:00:00Z,,Synthetic finding WIZ number 24,gcp-host-24,High
+WIZ-025,Synthetic finding WIZ number 25,Vulnerability,25,Critical,Compliant,2026-01-25T00:00:00Z,2026-01-25T00:00:00Z,2026-01-25T00:00:00Z,,Synthetic finding WIZ number 25,gcp-host-25,High
+WIZ-026,Synthetic finding WIZ number 26,Vulnerability,26,High,Compliant,2026-01-26T00:00:00Z,2026-01-26T00:00:00Z,2026-01-26T00:00:00Z,,Synthetic finding WIZ number 26,gcp-host-26,High
+WIZ-027,Synthetic finding WIZ number 27,Vulnerability,27,Medium,Compliant,2026-01-27T00:00:00Z,2026-01-27T00:00:00Z,2026-01-27T00:00:00Z,,Synthetic finding WIZ number 27,gcp-host-27,High
+WIZ-028,Synthetic finding WIZ number 28,Vulnerability,28,Low,Compliant,2026-01-28T00:00:00Z,2026-01-28T00:00:00Z,2026-01-28T00:00:00Z,,Synthetic finding WIZ number 28,gcp-host-28,High
+WIZ-029,Synthetic finding WIZ number 29,Vulnerability,29,Critical,Compliant,2026-01-01T00:00:00Z,2026-01-01T00:00:00Z,2026-01-01T00:00:00Z,,Synthetic finding WIZ number 29,gcp-host-29,High
+WIZ-030,Synthetic finding WIZ number 30,Vulnerability,30,High,Compliant,2026-01-02T00:00:00Z,2026-01-02T00:00:00Z,2026-01-02T00:00:00Z,,Synthetic finding WIZ number 30,gcp-host-30,High
+WIZ-031,Synthetic finding WIZ number 31,Vulnerability,31,Medium,Compliant,2026-01-03T00:00:00Z,2026-01-03T00:00:00Z,2026-01-03T00:00:00Z,,Synthetic finding WIZ number 31,gcp-host-31,High
+WIZ-032,Synthetic finding WIZ number 32,Vulnerability,32,Low,Compliant,2026-01-04T00:00:00Z,2026-01-04T00:00:00Z,2026-01-04T00:00:00Z,,Synthetic finding WIZ number 32,gcp-host-32,High
+WIZ-033,Synthetic finding WIZ number 33,Vulnerability,33,Critical,Compliant,2026-01-05T00:00:00Z,2026-01-05T00:00:00Z,2026-01-05T00:00:00Z,,Synthetic finding WIZ number 33,gcp-host-33,High
+WIZ-034,Synthetic finding WIZ number 34,Vulnerability,34,High,Compliant,2026-01-06T00:00:00Z,2026-01-06T00:00:00Z,2026-01-06T00:00:00Z,,Synthetic finding WIZ number 34,gcp-host-34,High
+WIZ-035,Synthetic finding WIZ number 35,Vulnerability,35,Medium,Compliant,2026-01-07T00:00:00Z,2026-01-07T00:00:00Z,2026-01-07T00:00:00Z,,Synthetic finding WIZ number 35,gcp-host-35,High
+WIZ-036,Synthetic finding WIZ number 36,Vulnerability,36,Low,Compliant,2026-01-08T00:00:00Z,2026-01-08T00:00:00Z,2026-01-08T00:00:00Z,,Synthetic finding WIZ number 36,gcp-host-36,High
+WIZ-037,Synthetic finding WIZ number 37,Vulnerability,37,Critical,Compliant,2026-01-09T00:00:00Z,2026-01-09T00:00:00Z,2026-01-09T00:00:00Z,,Synthetic finding WIZ number 37,gcp-host-37,High
+WIZ-038,Synthetic finding WIZ number 38,Vulnerability,38,High,Compliant,2026-01-10T00:00:00Z,2026-01-10T00:00:00Z,2026-01-10T00:00:00Z,,Synthetic finding WIZ number 38,gcp-host-38,High
+WIZ-039,Synthetic finding WIZ number 39,Vulnerability,39,Medium,Compliant,2026-01-11T00:00:00Z,2026-01-11T00:00:00Z,2026-01-11T00:00:00Z,,Synthetic finding WIZ number 39,gcp-host-39,High
+WIZ-040,Synthetic finding WIZ number 40,Vulnerability,40,Low,Compliant,2026-01-12T00:00:00Z,2026-01-12T00:00:00Z,2026-01-12T00:00:00Z,,Synthetic finding WIZ number 40,gcp-host-40,High
+WIZ-041,Synthetic finding WIZ number 41,Vulnerability,41,Critical,Compliant,2026-01-13T00:00:00Z,2026-01-13T00:00:00Z,2026-01-13T00:00:00Z,,Synthetic finding WIZ number 41,gcp-host-41,High
+WIZ-042,Synthetic finding WIZ number 42,Vulnerability,42,High,Compliant,2026-01-14T00:00:00Z,2026-01-14T00:00:00Z,2026-01-14T00:00:00Z,,Synthetic finding WIZ number 42,gcp-host-42,High
+WIZ-043,Synthetic finding WIZ number 43,Vulnerability,43,Medium,Compliant,2026-01-15T00:00:00Z,2026-01-15T00:00:00Z,2026-01-15T00:00:00Z,,Synthetic finding WIZ number 43,gcp-host-43,High
+WIZ-044,Synthetic finding WIZ number 44,Vulnerability,44,Low,Compliant,2026-01-16T00:00:00Z,2026-01-16T00:00:00Z,2026-01-16T00:00:00Z,,Synthetic finding WIZ number 44,gcp-host-44,High
+WIZ-045,Synthetic finding WIZ number 45,Vulnerability,45,Critical,Compliant,2026-01-17T00:00:00Z,2026-01-17T00:00:00Z,2026-01-17T00:00:00Z,,Synthetic finding WIZ number 45,gcp-host-45,High
+WIZ-046,Synthetic finding WIZ number 46,Vulnerability,46,High,Compliant,2026-01-18T00:00:00Z,2026-01-18T00:00:00Z,2026-01-18T00:00:00Z,,Synthetic finding WIZ number 46,gcp-host-46,High
+WIZ-047,Synthetic finding WIZ number 47,Vulnerability,47,Medium,Compliant,2026-01-19T00:00:00Z,2026-01-19T00:00:00Z,2026-01-19T00:00:00Z,,Synthetic finding WIZ number 47,gcp-host-47,High
+0000123,Synthetic finding WIZ number 48,Vulnerability,48,Low,Compliant,2026-01-20T00:00:00Z,2026-01-20T00:00:00Z,2026-01-20T00:00:00Z,,Synthetic finding WIZ number 48,gcp-host-48,High
+WIZ-049,Synthetic finding WIZ number 49,Vulnerability,49,Critical,Compliant,2026-01-21T00:00:00Z,2026-01-21T00:00:00Z,2026-01-21T00:00:00Z,,Synthetic finding WIZ number 49,gcp-host-49,High
+WIZ-050,Synthetic finding WIZ number 50,Vulnerability,50,High,Compliant,2026-01-22T00:00:00Z,2026-01-22T00:00:00Z,2026-01-22T00:00:00Z,,Synthetic finding WIZ number 50,gcp-host-50,High
+

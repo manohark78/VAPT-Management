@@ -754,6 +754,10 @@ pre,
   gap: 0.85rem;
 }
 
+.report-dashboard > .metric-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .metric-grid > div {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -845,6 +849,137 @@ pre,
 .drop-zone.is-dragging {
   background: var(--color-primary-soft);
   border-color: var(--color-primary);
+}
+
+.upload-date-field,
+.upload-complete-field {
+  color: var(--color-text-main);
+  display: flex;
+  gap: 0.55rem;
+}
+
+.upload-date-field {
+  flex-direction: column;
+  width: min(100%, 22rem);
+  font-weight: 600;
+}
+
+.upload-date-field input {
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 0.65rem;
+  background: white;
+  color: var(--color-text-main);
+}
+
+.upload-complete-field {
+  align-items: flex-start;
+  margin: 0.4rem 0;
+}
+
+.upload-complete-field input,
+.history-complete-filter input {
+  margin-top: 0.2rem;
+  accent-color: var(--color-primary);
+}
+
+.upload-complete-field span {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.upload-complete-field small {
+  color: var(--color-text-muted);
+}
+
+.history-complete-filter {
+  display: inline-flex;
+  gap: 0.45rem;
+  align-items: center;
+  margin-top: 0.8rem;
+  color: var(--color-text-secondary);
+}
+
+.import-type-badge {
+  display: inline-flex;
+  border-radius: 999px;
+  padding: 0.18rem 0.55rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.import-type-badge.complete {
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+}
+
+.import-type-badge.partial {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.import-progress-banner {
+  display: grid;
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--color-border-strong);
+  border-left: 4px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.import-progress-banner.is-paused {
+  border-left-color: var(--color-warning);
+  background: var(--color-warning-bg);
+}
+
+.import-progress-heading,
+.import-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.import-progress-heading > div {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.import-progress-heading strong {
+  color: var(--color-navy-900);
+  text-transform: capitalize;
+}
+
+.import-progress-heading span,
+.import-progress-meta {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.import-progress-banner progress {
+  width: 100%;
+  height: 0.65rem;
+  accent-color: var(--color-primary);
+}
+
+.import-progress-meta {
+  flex-wrap: wrap;
+}
+
+.report-tabs button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+@media (max-width: 640px) {
+  .import-progress-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }
 
 .upload-progress {
@@ -1128,6 +1263,25 @@ pre,
 
 .mapped-findings-table th:first-child,
 .mapped-findings-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--color-surface);
+  box-shadow: 2px 0 6px rgba(10, 34, 64, 0.08);
+}
+
+.mapped-findings-table thead th:first-child {
+  z-index: 6;
+  background: var(--color-surface-subtle);
+  box-shadow: 2px 2px 6px rgba(10, 34, 64, 0.12);
+}
+
+.mapped-findings-table tbody tr:hover td:first-child {
+  background: var(--color-surface-hover);
+}
+
+.mapped-findings-table th:first-child,
+.mapped-findings-table td:first-child {
   min-width: 210px;
   max-width: 280px;
 }
@@ -1160,6 +1314,40 @@ pre,
 .mapped-findings-table .data-col-targets {
   min-width: 250px;
   max-width: 360px;
+}
+
+.mapped-findings-table td.truncatable {
+  min-width: 250px;
+  max-width: 360px;
+}
+
+.truncate-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.truncate-text.expanded {
+  display: block;
+  overflow: visible;
+}
+
+.expand-toggle {
+  border: 0;
+  padding: 0;
+  margin-top: 0.3rem;
+  color: var(--color-primary);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-xs);
+  text-decoration: underline;
+}
+
+.expand-toggle:hover {
+  color: var(--color-primary-dark);
 }
 
 .mapped-findings-table .data-col-uid,
@@ -1744,6 +1932,10 @@ pre,
 }
 
 @media (max-width: 720px) {
+  .report-dashboard > .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .app-header {
     padding: 0.6rem 1rem;
   }

@@ -1,0 +1,59 @@
+Synthetic vulnerability report
+Source,Internal VA
+Generated,2026-01-01
+Scope,TEST.INVALID
+Record count,50
+
+UID,Display name,Type,Risk Score,Risk Rating,Compliance Status,Date Created (UTC),First found (UTC),Last found (UTC),Reintroduced date,Results,Targets,Severity
+IVA-001,Synthetic finding IVA number 1,Vulnerability,1,Critical,Compliant,2026-01-01T00:00:00Z,2026-01-01T00:00:00Z,2026-01-01T00:00:00Z,,Synthetic finding IVA number 1,server-host-01,High
+IVA-002,Synthetic finding IVA number 2,Vulnerability,2,High,Compliant,2026-01-02T00:00:00Z,2026-01-02T00:00:00Z,2026-01-02T00:00:00Z,,Synthetic finding IVA number 2,server-host-02,High
+IVA-003,Synthetic finding IVA number 3,Vulnerability,3,Medium,Compliant,2026-01-03T00:00:00Z,2026-01-03T00:00:00Z,2026-01-03T00:00:00Z,,Synthetic finding IVA number 3,server-host-03,High
+IVA-004,Synthetic finding IVA number 4,Vulnerability,4,Low,Compliant,2026-01-04T00:00:00Z,2026-01-04T00:00:00Z,2026-01-04T00:00:00Z,,Synthetic finding IVA number 4,server-host-04,High
+IVA-005,Synthetic finding IVA number 5,Vulnerability,5,Critical,Compliant,2026-01-05T00:00:00Z,2026-01-05T00:00:00Z,2026-01-05T00:00:00Z,,Synthetic finding IVA number 5,server-host-05,High
+IVA-006,Synthetic finding IVA number 6,Vulnerability,6,High,Compliant,2026-01-06T00:00:00Z,2026-01-06T00:00:00Z,2026-01-06T00:00:00Z,,Synthetic finding IVA number 6,server-host-06,High
+IVA-007,Synthetic finding IVA number 7,Vulnerability,7,Medium,Compliant,2026-01-07T00:00:00Z,2026-01-07T00:00:00Z,2026-01-07T00:00:00Z,,Synthetic finding IVA number 7,server-host-07,High
+IVA-008,Synthetic finding IVA number 8,Vulnerability,8,Low,Compliant,2026-01-08T00:00:00Z,2026-01-08T00:00:00Z,2026-01-08T00:00:00Z,,Synthetic finding IVA number 8,server-host-08,High
+IVA-009,Synthetic finding IVA number 9,Vulnerability,9,Critical,Compliant,2026-01-09T00:00:00Z,2026-01-09T00:00:00Z,2026-01-09T00:00:00Z,,Synthetic finding IVA number 9,server-host-09,High
+IVA-010,Synthetic finding IVA number 10,Vulnerability,10,High,Compliant,2026-01-10T00:00:00Z,2026-01-10T00:00:00Z,2026-01-10T00:00:00Z,,Synthetic finding IVA number 10,server-host-10,High
+IVA-011,Synthetic finding IVA number 11,Vulnerability,11,Medium,Compliant,2026-01-11T00:00:00Z,2026-01-11T00:00:00Z,2026-01-11T00:00:00Z,,Synthetic finding IVA number 11,server-host-11,High
+IVA-012,Synthetic finding IVA number 12,Vulnerability,12,Low,Compliant,2026-01-12T00:00:00Z,2026-01-12T00:00:00Z,2026-01-12T00:00:00Z,,Synthetic finding IVA number 12,server-host-12,High
+IVA-013,Synthetic finding IVA number 13,Vulnerability,13,Critical,Compliant,2026-01-13T00:00:00Z,2026-01-13T00:00:00Z,2026-01-13T00:00:00Z,,Synthetic finding IVA number 13,server-host-13,High
+IVA-014,Synthetic finding IVA number 14,Vulnerability,14,High,Compliant,2026-01-14T00:00:00Z,2026-01-14T00:00:00Z,2026-01-14T00:00:00Z,,Synthetic finding IVA number 14,server-host-14,High
+IVA-015,Synthetic finding IVA number 15,Vulnerability,15,Medium,Compliant,2026-01-15T00:00:00Z,2026-01-15T00:00:00Z,2026-01-15T00:00:00Z,,Synthetic finding IVA number 15,server-host-15,High
+IVA-016,Synthetic finding IVA number 16,Vulnerability,16,Low,Compliant,2026-01-16T00:00:00Z,2026-01-16T00:00:00Z,2026-01-16T00:00:00Z,,Synthetic finding IVA number 16,server-host-16,High
+IVA-017,Synthetic finding IVA number 17,Vulnerability,17,Critical,Compliant,2026-01-17T00:00:00Z,2026-01-17T00:00:00Z,2026-01-17T00:00:00Z,,Synthetic finding IVA number 17,server-host-17,High
+IVA-018,Synthetic finding IVA number 18,Vulnerability,18,High,Compliant,2026-01-18T00:00:00Z,2026-01-18T00:00:00Z,2026-01-18T00:00:00Z,,Synthetic finding IVA number 18,server-host-18,High
+IVA-019,Synthetic finding IVA number 19,Vulnerability,19,Medium,Compliant,2026-01-19T00:00:00Z,2026-01-19T00:00:00Z,2026-01-19T00:00:00Z,,Synthetic finding IVA number 19,server-host-19,High
+IVA-020,Synthetic finding IVA number 20,Vulnerability,20,Low,Compliant,2026-01-20T00:00:00Z,2026-01-20T00:00:00Z,2026-01-20T00:00:00Z,,Synthetic finding IVA number 20,server-host-20,High
+IVA-021,Synthetic finding IVA number 21,Vulnerability,21,Critical,Compliant,2026-01-21T00:00:00Z,2026-01-21T00:00:00Z,2026-01-21T00:00:00Z,,Synthetic finding IVA number 21,server-host-21,High
+IVA-022,Synthetic finding IVA number 22,Vulnerability,22,High,Compliant,2026-01-22T00:00:00Z,2026-01-22T00:00:00Z,2026-01-22T00:00:00Z,,Synthetic finding IVA number 22,server-host-22,High
+IVA-023,Synthetic finding IVA number 23,Vulnerability,23,Medium,Compliant,2026-01-23T00:00:00Z,2026-01-23T00:00:00Z,2026-01-23T00:00:00Z,,Synthetic finding IVA number 23,server-host-23,High
+IVA-024,Synthetic finding IVA number 24,Vulnerability,24,Low,Compliant,2026-01-24T00:00:00Z,2026-01-24T00:00:00Z,2026-01-24T00:00:00Z,,Synthetic finding IVA number 24,server-host-24,High
+IVA-025,Synthetic finding IVA number 25,Vulnerability,25,Critical,Compliant,2026-01-25T00:00:00Z,2026-01-25T00:00:00Z,2026-01-25T00:00:00Z,,Synthetic finding IVA number 25,server-host-25,High
+IVA-026,Synthetic finding IVA number 26,Vulnerability,26,High,Compliant,2026-01-26T00:00:00Z,2026-01-26T00:00:00Z,2026-01-26T00:00:00Z,,Synthetic finding IVA number 26,server-host-26,High
+IVA-027,Synthetic finding IVA number 27,Vulnerability,27,Medium,Compliant,2026-01-27T00:00:00Z,2026-01-27T00:00:00Z,2026-01-27T00:00:00Z,,Synthetic finding IVA number 27,server-host-27,High
+IVA-028,Synthetic finding IVA number 28,Vulnerability,28,Low,Compliant,2026-01-28T00:00:00Z,2026-01-28T00:00:00Z,2026-01-28T00:00:00Z,,Synthetic finding IVA number 28,server-host-28,High
+IVA-029,Synthetic finding IVA number 29,Vulnerability,29,Critical,Compliant,2026-01-01T00:00:00Z,2026-01-01T00:00:00Z,2026-01-01T00:00:00Z,,Synthetic finding IVA number 29,server-host-29,High
+IVA-030,Synthetic finding IVA number 30,Vulnerability,30,High,Compliant,2026-01-02T00:00:00Z,2026-01-02T00:00:00Z,2026-01-02T00:00:00Z,,Synthetic finding IVA number 30,server-host-30,High
+IVA-031,Synthetic finding IVA number 31,Vulnerability,31,Medium,Compliant,2026-01-03T00:00:00Z,2026-01-03T00:00:00Z,2026-01-03T00:00:00Z,,Synthetic finding IVA number 31,server-host-31,High
+IVA-032,Synthetic finding IVA number 32,Vulnerability,32,Low,Compliant,2026-01-04T00:00:00Z,2026-01-04T00:00:00Z,2026-01-04T00:00:00Z,,Synthetic finding IVA number 32,server-host-32,High
+IVA-033,Synthetic finding IVA number 33,Vulnerability,33,Critical,Compliant,2026-01-05T00:00:00Z,2026-01-05T00:00:00Z,2026-01-05T00:00:00Z,,Synthetic finding IVA number 33,server-host-33,High
+IVA-034,Synthetic finding IVA number 34,Vulnerability,34,High,Compliant,2026-01-06T00:00:00Z,2026-01-06T00:00:00Z,2026-01-06T00:00:00Z,,Synthetic finding IVA number 34,server-host-34,High
+IVA-035,Synthetic finding IVA number 35,Vulnerability,35,Medium,Compliant,2026-01-07T00:00:00Z,2026-01-07T00:00:00Z,2026-01-07T00:00:00Z,,Synthetic finding IVA number 35,server-host-35,High
+IVA-036,Synthetic finding IVA number 36,Vulnerability,36,Low,Compliant,2026-01-08T00:00:00Z,2026-01-08T00:00:00Z,2026-01-08T00:00:00Z,,Synthetic finding IVA number 36,server-host-36,High
+IVA-037,Synthetic finding IVA number 37,Vulnerability,37,Critical,Compliant,2026-01-09T00:00:00Z,2026-01-09T00:00:00Z,2026-01-09T00:00:00Z,,Synthetic finding IVA number 37,server-host-37,High
+IVA-038,Synthetic finding IVA number 38,Vulnerability,38,High,Compliant,2026-01-10T00:00:00Z,2026-01-10T00:00:00Z,2026-01-10T00:00:00Z,,Synthetic finding IVA number 38,server-host-38,High
+IVA-039,Synthetic finding IVA number 39,Vulnerability,39,Medium,Compliant,2026-01-11T00:00:00Z,2026-01-11T00:00:00Z,2026-01-11T00:00:00Z,,Synthetic finding IVA number 39,server-host-39,High
+IVA-040,Synthetic finding IVA number 40,Vulnerability,40,Low,Compliant,2026-01-12T00:00:00Z,2026-01-12T00:00:00Z,2026-01-12T00:00:00Z,,Synthetic finding IVA number 40,server-host-40,High
+IVA-041,Synthetic finding IVA number 41,Vulnerability,41,Critical,Compliant,2026-01-13T00:00:00Z,2026-01-13T00:00:00Z,2026-01-13T00:00:00Z,,Synthetic finding IVA number 41,server-host-41,High
+IVA-042,Synthetic finding IVA number 42,Vulnerability,42,High,Compliant,2026-01-14T00:00:00Z,2026-01-14T00:00:00Z,2026-01-14T00:00:00Z,,Synthetic finding IVA number 42,server-host-42,High
+IVA-043,Synthetic finding IVA number 43,Vulnerability,43,Medium,Compliant,2026-01-15T00:00:00Z,2026-01-15T00:00:00Z,2026-01-15T00:00:00Z,,Synthetic finding IVA number 43,server-host-43,High
+IVA-044,Synthetic finding IVA number 44,Vulnerability,44,Low,Compliant,2026-01-16T00:00:00Z,2026-01-16T00:00:00Z,2026-01-16T00:00:00Z,,Synthetic finding IVA number 44,server-host-44,High
+IVA-045,Synthetic finding IVA number 45,Vulnerability,45,Critical,Compliant,2026-01-17T00:00:00Z,2026-01-17T00:00:00Z,2026-01-17T00:00:00Z,,Synthetic finding IVA number 45,server-host-45,High
+IVA-046,Synthetic finding IVA number 46,Vulnerability,46,High,Compliant,2026-01-18T00:00:00Z,2026-01-18T00:00:00Z,2026-01-18T00:00:00Z,,Synthetic finding IVA number 46,server-host-46,High
+IVA-047,Synthetic finding IVA number 47,Vulnerability,47,Medium,Compliant,2026-01-19T00:00:00Z,2026-01-19T00:00:00Z,2026-01-19T00:00:00Z,,Synthetic finding IVA number 47,server-host-47,High
+IVA-048,Synthetic finding IVA number 48,Vulnerability,48,Low,Compliant,2026-01-20T00:00:00Z,2026-01-20T00:00:00Z,2026-01-20T00:00:00Z,,Synthetic finding IVA number 48,server-host-48,High
+IVA-049,Synthetic finding IVA number 49,Vulnerability,49,Critical,Compliant,2026-01-21T00:00:00Z,2026-01-21T00:00:00Z,2026-01-21T00:00:00Z,,Synthetic finding IVA number 49,server-host-49,High
+IVA-050,Synthetic finding IVA number 50,Vulnerability,50,High,Compliant,2026-01-22T00:00:00Z,2026-01-22T00:00:00Z,2026-01-22T00:00:00Z,,Synthetic finding IVA number 50,server-host-50,High
+,"Total rows",50,,,,,,,,,,
+

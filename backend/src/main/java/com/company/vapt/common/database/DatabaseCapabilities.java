@@ -11,13 +11,17 @@ import java.sql.Connection;
 import java.util.Locale;
 
 /**
- * Auto-detects the active database engine (H2 vs PostgreSQL) and provides
- * adaptive concurrency, chunking, and JDBC batching parameters for all report types.
+ * Auto-detects the active database engine and provides adaptive concurrency,
+ * chunking, and JDBC batching parameters for all report types.
+ * 
+ * Note: H2 support has been removed. This class now primarily supports PostgreSQL
+ * but retains legacy configuration properties for backward compatibility.
  */
 @Component
 public class DatabaseCapabilities {
 
     public enum DatabaseType {
+        @Deprecated // H2 has been removed from the project
         H2,
         POSTGRESQL
     }
@@ -25,14 +29,14 @@ public class DatabaseCapabilities {
     private static final Logger log = LoggerFactory.getLogger(DatabaseCapabilities.class);
 
     private final DataSource dataSource;
-    private final int h2Threads;
+    private final int h2Threads;  // Legacy property, kept for backward compatibility
     private final int postgresThreads;
-    private final int h2ChunkSize;
+    private final int h2ChunkSize;  // Legacy property, kept for backward compatibility
     private final int postgresChunkSize;
-    private final int h2BatchSize;
+    private final int h2BatchSize;  // Legacy property, kept for backward compatibility
     private final int postgresBatchSize;
 
-    private volatile DatabaseType type = DatabaseType.H2;
+    private volatile DatabaseType type = DatabaseType.POSTGRESQL;  // Default to PostgreSQL
 
     public DatabaseCapabilities(
             DataSource dataSource,
@@ -61,12 +65,11 @@ public class DatabaseCapabilities {
                 this.type = DatabaseType.H2;
             }
         } catch (Exception e) {
-            log.warn("Unable to inspect DataSource metadata; defaulting to H2 capabilities: {}", e.getMessage());
-            this.type = DatabaseType.H2;
+            log.warn("Unable to inspect DataSource metadata; defaulting to PostgreSQL capabilities: {}", e.getMessage());
+            this.type = DatabaseType.POSTGRESQL;
         }
-        log.info("Detected {} - applying {} optimizations (enrichmentThreads={}, chunkSize={}, jdbcBatchSize={})",
+        log.info("Database detected: {} - Applying optimizations (enrichmentThreads={}, chunkSize={}, jdbcBatchSize={})",
                 type,
-                type == DatabaseType.POSTGRESQL ? "PostgreSQL high-throughput" : "H2 bounded-I/O",
                 getOptimalEnrichmentThreads(),
                 getOptimalChunkSize(),
                 getOptimalJdbcBatchSize());

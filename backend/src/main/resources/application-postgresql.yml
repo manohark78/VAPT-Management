@@ -22,11 +22,8 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration/postgresql
-    target: ${VAPT_FLYWAY_TARGET:4}
+    target: ${VAPT_FLYWAY_TARGET:latest}
     clean-disabled: true
-  h2:
-    console:
-      enabled: false
 
 logging:
   level:

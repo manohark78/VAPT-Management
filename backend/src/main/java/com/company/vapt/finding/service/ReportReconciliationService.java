@@ -63,13 +63,19 @@ public class ReportReconciliationService {
         ReportType section = sections.resolve(sectionKey);
         FindingWorkspaceService.UserContext user = workspace.context(auth);
         List<ImportBatch> committed = batches.getCommittedVersions(section).stream()
-                .filter(batch -> batch.getCompletedAt() != null)
-                .sorted(Comparator.comparing(ImportBatch::getCompletedAt).thenComparing(ImportBatch::getId)).toList();
-        List<Version> versions = committed.stream().map(batch -> new Version(batch.getId(), batch.getCreatedAt(),
-                batch.getCompletedAt(), VERSION_LABEL.format(batch.getCompletedAt()), batch.isCompleteSnapshot())).toList();
+                .filter(batch -> batch.getCompletedAt() != null).toList();
+        List<Version> versions = committed.stream().map(batch -> {
+            java.time.LocalDate date = batch.getReportDate() != null ? batch.getReportDate()
+                    : batch.getCompletedAt().atZone(ZoneOffset.UTC).toLocalDate();
+            return new Version(batch.getId(), batch.getCreatedAt(), batch.getCompletedAt(),
+                    date + " · " + VERSION_LABEL.format(batch.getCompletedAt()), batch.isCompleteSnapshot());
+        }).toList();
         List<TrendPoint> trend = committed.stream().skip(Math.max(0, committed.size() - 8L))
-                .map(batch -> new TrendPoint(batch.getId(), VERSION_LABEL.format(batch.getCompletedAt()),
-                        batch.getCompletedAt(), batch.getAcceptedRows())).toList();
+                .map(batch -> {
+                    java.time.LocalDate reportDate = batch.getReportDate() != null ? batch.getReportDate()
+                            : batch.getCompletedAt().atZone(ZoneOffset.UTC).toLocalDate();
+                    return new TrendPoint(batch.getId(), reportDate.toString(), batch.getCompletedAt(), batch.getAcceptedRows());
+                }).toList();
         if (selectedIds == null || selectedIds.isEmpty())
             return new Reconciliation(versions, trend, null, List.of(), 0, 0, 0, 4);
         if (selectedIds.size() != 4 || new HashSet<>(selectedIds).size() != 4)

@@ -79,7 +79,7 @@ public class FindingReconciliationWorker {
     }
 
     @Transactional
-    public ReconciliationResult process(UUID runId) {
+    public ReconciliationResult process(UUID runId, Set<String> duplicateIdentities) {
         FindingReconciliationRun run = runs.findById(runId).orElseThrow();
         UUID batchId = run.getImportBatch().getId();
         String sectionId = run.getReportSection().getId();
@@ -117,15 +117,9 @@ public class FindingReconciliationWorker {
             Set<String> identities = new HashSet<>();
             sourceChunk.stream().map(ReportImportRecord::getSourceIdentity)
                     .filter(value -> value != null && !value.isBlank()).forEach(identities::add);
-            Map<String, Long> countByIdentity = new HashMap<>();
-            if (!identities.isEmpty()) {
-                for (Object[] row : reportRecords.countIdentities(batchId, identities)) {
-                    countByIdentity.put(Objects.toString(row[0]), ((Number) row[1]).longValue());
-                }
-            }
             Set<String> validIdentities = new HashSet<>();
             for (String identity : identities) {
-                if (countByIdentity.getOrDefault(identity, 0L) == 1L) validIdentities.add(identity);
+                if (!duplicateIdentities.contains(identity)) validIdentities.add(identity);
             }
 
             Map<String, List<Finding>> candidatesByIdentity = new HashMap<>();
@@ -160,15 +154,16 @@ public class FindingReconciliationWorker {
             for (ReportImportRecord source : sourceChunk) {
                 processed++;
                 String identity = source.getSourceIdentity();
+                String identityIssue = identityIssue(identity, duplicateIdentities);
                 String classification;
                 String issue = null;
                 Finding selected = null;
-                if (identity == null || identity.isBlank()) {
+                if ("MISSING_UID".equals(identityIssue)) {
                     classification = "UNMATCHED_IDENTITY";
                     issue = "MISSING_UID";
                     rowOutcomes.put(Integer.toString(source.getSourceRowNumber()), issue);
                     unmatchedRows++;
-                } else if (countByIdentity.getOrDefault(identity, 0L) > 1L) {
+                } else if ("DUPLICATE_UID".equals(identityIssue)) {
                     classification = "UNMATCHED_IDENTITY";
                     issue = "DUPLICATE_UID";
                     rowOutcomes.put(Integer.toString(source.getSourceRowNumber()), issue);
@@ -207,7 +202,7 @@ public class FindingReconciliationWorker {
             }
             com.company.vapt.report.domain.ReportType reportType = com.company.vapt.report.domain.ReportType.valueOf(sectionId);
             currentFindings.applyBatch(reportType, batchId, findingWrites);
-            enrichments.linkFindings(reportType, batchId, findingBySourceRow);
+            if (enrichmentRunId != null) enrichments.linkFindings(reportType, enrichmentRunId, batchId, findingBySourceRow);
             if (!rowOutcomes.isEmpty()) batches.mergeDiagnostics(batchId, Map.of("rowOutcomes", rowOutcomes));
             events.saveAll(eventChunk);
             entityManager.flush();
@@ -305,6 +300,11 @@ public class FindingReconciliationWorker {
         performanceTimer.recordDuration("finding.reconciliation", "RECONCILING", "SUCCESS",
                 java.time.Duration.ofNanos(Math.max(0, System.nanoTime() - started)));
         return result(completed, true);
+    }
+
+    static String identityIssue(String identity, Set<String> duplicateIdentities) {
+        if (identity == null || identity.isBlank()) return "MISSING_UID";
+        return duplicateIdentities.contains(identity) ? "DUPLICATE_UID" : null;
     }
 
     private long elapsedMillis(long startedNanos) {

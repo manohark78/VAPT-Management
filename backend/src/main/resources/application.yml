@@ -3,9 +3,6 @@ spring:
     name: vapt-management
   profiles:
     default: dev
-  h2:
-    console:
-      enabled: false
   jpa:
     open-in-view: false
     hibernate:
@@ -17,8 +14,8 @@ spring:
         order_inserts: true
   flyway:
     enabled: true
-    locations: classpath:db/migration/{vendor}
-    target: ${VAPT_FLYWAY_TARGET:4}
+    locations: classpath:db/migration/postgresql
+    target: ${VAPT_FLYWAY_TARGET:latest}
     clean-disabled: true
   servlet:
     multipart:

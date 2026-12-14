@@ -12,9 +12,9 @@ import java.util.Set;
  * Centralized state machine defining permitted lifecycle transitions for report import batches.
  * 
  * Permitted Lifecycle:
- * RECEIVED -> VALIDATING -> STAGING -> ENRICHING -> RECONCILING -> COMMITTED
- * Any non-terminal state -> FAILED or CANCELLED
- * Terminal states: COMMITTED, FAILED, CANCELLED
+ * RECEIVED -> VALIDATING -> STAGING -> (STAGED_PARTIAL | ENRICHING -> RECONCILING -> COMMITTED)
+ * Any processing state -> FAILED or CANCELLED
+ * Terminal states: STAGED_PARTIAL, MERGED, COMMITTED, FAILED, CANCELLED
  */
 @Component
 public class ImportStateMachine {
@@ -26,12 +26,14 @@ public class ImportStateMachine {
 
         map.put(ImportStatus.RECEIVED, EnumSet.of(ImportStatus.VALIDATING, ImportStatus.FAILED, ImportStatus.CANCELLED));
         map.put(ImportStatus.VALIDATING, EnumSet.of(ImportStatus.STAGING, ImportStatus.FAILED, ImportStatus.CANCELLED));
-        map.put(ImportStatus.STAGING, EnumSet.of(ImportStatus.ENRICHING, ImportStatus.FAILED, ImportStatus.CANCELLED));
+        map.put(ImportStatus.STAGING, EnumSet.of(ImportStatus.ENRICHING, ImportStatus.STAGED_PARTIAL, ImportStatus.FAILED, ImportStatus.CANCELLED));
         map.put(ImportStatus.ENRICHING, EnumSet.of(ImportStatus.RECONCILING, ImportStatus.FAILED, ImportStatus.CANCELLED));
         map.put(ImportStatus.RECONCILING, EnumSet.of(ImportStatus.COMMITTED, ImportStatus.FAILED, ImportStatus.CANCELLED));
 
         // Terminal states cannot transition to any other state
         map.put(ImportStatus.COMMITTED, Collections.emptySet());
+        map.put(ImportStatus.STAGED_PARTIAL, Collections.emptySet());
+        map.put(ImportStatus.MERGED, Collections.emptySet());
         map.put(ImportStatus.FAILED, Collections.emptySet());
         map.put(ImportStatus.CANCELLED, Collections.emptySet());
 
@@ -94,7 +96,7 @@ public class ImportStateMachine {
             case STAGING -> ImportStatus.ENRICHING;
             case ENRICHING -> ImportStatus.RECONCILING;
             case RECONCILING -> ImportStatus.COMMITTED;
-            case COMMITTED, FAILED, CANCELLED -> null;
+            case STAGED_PARTIAL, MERGED, COMMITTED, FAILED, CANCELLED -> null;
         };
     }
 }

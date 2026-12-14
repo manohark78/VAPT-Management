@@ -13,6 +13,7 @@ import com.company.vapt.cmdb.storage.CmdbFileStorageService;
 import com.company.vapt.cmdb.storage.CmdbFileStorageService.StoredCmdbFile;
 import com.company.vapt.common.exception.ResourceNotFoundException;
 import com.company.vapt.common.exception.ValidationException;
+import com.company.vapt.common.exception.ConflictException;
 import org.apache.commons.csv.*;
 import org.apache.poi.ss.usermodel.*;
 import org.springframework.data.domain.*;
@@ -26,6 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.*;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.function.Consumer;
 
@@ -34,16 +36,17 @@ import java.util.function.Consumer;
 public class CmdbManagementService {
     private static final int SCAN_ROWS=100, PREVIEW_ROWS=25, CHUNK_SIZE=250, MAX_COLUMNS=512;
     private final CmdbVersionRepository versions;
+    private final CmdbDatasetUploadLockRepository datasetUploadLocks;
     private final CmdbRecordRepository records; private final CmdbRecordPersistenceService recordWriter;
     private final CmdbFileStorageService storage; private final AuditService audit;
     private final CmdbVersionTransactionService versionTransactions;
     private final CmdbLookupIndexService lookupIndexService;
     private final CmdbWorkbookReader workbookReader=new CmdbWorkbookReader();
     private final tools.jackson.databind.ObjectMapper json=JsonMapper.builder().build();
-    public CmdbManagementService(CmdbVersionRepository versions,CmdbRecordRepository records,
+    public CmdbManagementService(CmdbVersionRepository versions,CmdbDatasetUploadLockRepository datasetUploadLocks,CmdbRecordRepository records,
             CmdbRecordPersistenceService recordWriter,CmdbFileStorageService storage,AuditService audit,
             CmdbVersionTransactionService versionTransactions,CmdbLookupIndexService lookupIndexService){
-        this.versions=versions;this.records=records;this.recordWriter=recordWriter;this.storage=storage;this.audit=audit;
+        this.versions=versions;this.datasetUploadLocks=datasetUploadLocks;this.records=records;this.recordWriter=recordWriter;this.storage=storage;this.audit=audit;
         this.versionTransactions=versionTransactions;this.lookupIndexService=lookupIndexService;
     }
 
@@ -61,7 +64,19 @@ public class CmdbManagementService {
 
     @Transactional
     public Map<String,Object> beginUpload(String datasetKey,MultipartFile file,String actor){
+        return beginUpload(datasetKey,file,LocalDate.now(),actor);
+    }
+
+    @Transactional
+    public Map<String,Object> beginUpload(String datasetKey,MultipartFile file,LocalDate effectiveDate,String actor){
+        if(effectiveDate==null)throw new ValidationException("Effective date is required");
+        if(effectiveDate.isAfter(LocalDate.now()))throw new ValidationException("Effective date cannot be in the future");
         CmdbDatasetType type=type(datasetKey);
+        datasetUploadLocks.lock(type.name());
+        if(!versions.findByDatasetKeyAndStatusIn(type.name(),List.of("INSPECTING","PROCESSING")).isEmpty())
+            throw new ConflictException("CMDB_UPLOAD_IN_PROGRESS", "Another upload is already in progress for " + type.displayName() + ". Please wait for it to complete.");
+        if(versions.findByDatasetKeyAndEffectiveDateAndStatus(type.name(),effectiveDate,"READY").isPresent())
+            throw new ValidationException("A CMDB version for " + effectiveDate + " already exists for this dataset. Each version must have a unique effective date.");
         StoredCmdbFile stored=storage.store(type.name(),file);
         if (versions.existsByHashLock(CmdbVersion.scopedHashLock(type.name(), stored.checksum()))) {
             storage.delete(stored.storagePath());
@@ -70,7 +85,7 @@ public class CmdbManagementService {
         if(TransactionSynchronizationManager.isSynchronizationActive())TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
             @Override public void afterCompletion(int status){if(status!=STATUS_COMMITTED)storage.delete(stored.storagePath());}
         });
-        CmdbVersion version=new CmdbVersion(UUID.randomUUID(),type.name(),stored.filename(),stored.storagePath(),stored.checksum(),stored.sizeBytes(),actor);
+        CmdbVersion version=new CmdbVersion(UUID.randomUUID(),type.name(),stored.filename(),stored.storagePath(),stored.checksum(),stored.sizeBytes(),actor,effectiveDate);
         try {
             versions.saveAndFlush(version);
             Inspection inspection=inspect(version, type, stored.extension());
@@ -196,7 +211,7 @@ public class CmdbManagementService {
     @SuppressWarnings("unchecked") private List<Map<String,Object>> readInspectionCandidates(String value){Object rows=readInspection(value).get("candidates");return rows instanceof List<?> list?(List<Map<String,Object>>)list:List.of();}
     private List<Map<String,Object>> readWorksheets(String value){Object rows=readInspection(value).get("worksheets");if(!(rows instanceof List<?> list))return List.of();return list.stream().filter(Map.class::isInstance).map(x->(Map<String,Object>)x).toList();}
     private String write(Object value){try{return json.writeValueAsString(value);}catch(Exception e){throw new IllegalStateException("Could not serialize CMDB metadata");}}
-    private Map<String,Object> versionDto(CmdbVersion v){if(v==null)return null;Map<String,Object> m=new LinkedHashMap<>();m.put("id",v.getId());m.put("datasetId",v.getDatasetKey());m.put("fileName",v.getOriginalFilename());m.put("status",v.getStatus());m.put("active",v.isActive());m.put("recordCount",v.getProcessedRows());m.put("totalRows",v.getTotalRows());m.put("rejectedRows",v.getRejectedRows());m.put("sheetName",v.getSheetName());m.put("headerRow",v.getHeaderRow());m.put("createdAt",v.getCreatedAt());m.put("completedAt",v.getCompletedAt());m.put("mapping",v.getMappingJson());m.put("profile",v.getProfileJson());m.put("diagnostics",v.getDiagnosticsJson());return m;}
+    private Map<String,Object> versionDto(CmdbVersion v){if(v==null)return null;Map<String,Object> m=new LinkedHashMap<>();m.put("id",v.getId());m.put("datasetId",v.getDatasetKey());m.put("fileName",v.getOriginalFilename());m.put("status",v.getStatus());m.put("active",v.isActive());m.put("recordCount",v.getProcessedRows());m.put("totalRows",v.getTotalRows());m.put("rejectedRows",v.getRejectedRows());m.put("sheetName",v.getSheetName());m.put("headerRow",v.getHeaderRow());m.put("createdAt",v.getCreatedAt());m.put("effectiveDate",v.getEffectiveDate());m.put("completedAt",v.getCompletedAt());m.put("mapping",v.getMappingJson());m.put("profile",v.getProfileJson());m.put("diagnostics",v.getDiagnosticsJson());return m;}
     private CmdbDatasetType type(String key){try{return CmdbDatasetType.valueOf(key.trim().toUpperCase(Locale.ROOT));}catch(Exception e){throw new ValidationException("Unknown CMDB dataset");}}
     private String extension(String filename){return filename.substring(filename.lastIndexOf('.')).toLowerCase(Locale.ROOT);}
     private List<String> strings(Object obj){if(obj instanceof List<?> l)return l.stream().map(Objects::toString).toList();return List.of();}
