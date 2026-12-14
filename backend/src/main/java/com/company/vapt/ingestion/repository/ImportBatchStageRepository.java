@@ -15,7 +15,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
-import java.sql.Statement;
 
 /** Persists a stage timeline beside its report-specific import batch. */
 @Repository
@@ -28,7 +27,9 @@ public class ImportBatchStageRepository {
         String stageTable = table.replace("_batch", "_batch_stage");
         KeyHolder keys = new GeneratedKeyHolder();
         jdbc.update((Connection con) -> {
-            PreparedStatement ps = con.prepareStatement("insert into " + stageTable + " (batch_id,stage,status,duration_ms,started_at,completed_at,details) values (?,?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS);
+            // PostgreSQL may return every inserted column for RETURN_GENERATED_KEYS when no column is specified.
+            // KeyHolder.getKey() requires exactly one column, so explicitly request the identity column.
+            PreparedStatement ps = con.prepareStatement("insert into " + stageTable + " (batch_id,stage,status,duration_ms,started_at,completed_at,details) values (?,?,?,?,?,?,?)", new String[]{"id"});
             ps.setObject(1, stage.getBatchId()); ps.setString(2, stage.getStage()); ps.setString(3, stage.getStatus().name());
             ps.setLong(4, stage.getDurationMs()); ps.setTimestamp(5, Timestamp.from(stage.getStartedAt()));
             ps.setTimestamp(6, Timestamp.from(stage.getCompletedAt())); ps.setString(7, stage.getDetails());

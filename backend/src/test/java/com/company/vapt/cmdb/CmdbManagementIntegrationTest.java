@@ -28,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.*;
 import java.nio.file.*;
+import java.time.LocalDate;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -234,6 +235,30 @@ class CmdbManagementIntegrationTest {
         @SuppressWarnings("unchecked") List<Map<String, Object>> cs = (List<Map<String, Object>>) draft.get("candidates");
         Map<String, Object> c = cs.get(0);
         assertThrows(com.company.vapt.common.exception.ValidationException.class, () -> service.confirm(UUID.fromString(draft.get("id").toString()), ((Number) c.get("sheetIndex")).intValue(), ((Number) c.get("headerRow")).intValue(), Map.of("Host", 0, "IP Address", 1), "admin"));
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void rejectsDuplicateEffectiveDateForSameDataset() {
+        var first = importCsv("APPLICATION_INVENTORY", "ApplicationId,Plan Application Owner 1\nDATE-1,Owner\n");
+        assertEquals("READY", first.get("status"));
+        assertThrows(ValidationException.class, () -> service.beginUpload("APPLICATION_INVENTORY",
+                csv("ApplicationId,Plan Application Owner 1\nDATE-2,Owner\n"), LocalDate.now(), "admin"));
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void secondUploadForDatasetWithAnUnconfirmedDraftReturnsConflict() throws Exception {
+        mvc.perform(multipart("/api/admin/cmdb/datasets/APPLICATION_INVENTORY/uploads")
+                        .file(csv("ApplicationId,Plan Application Owner 1\nLOCK-1,Owner\n"))
+                        .param("effectiveDate", LocalDate.now().toString()).with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("INSPECTING"));
+
+        mvc.perform(multipart("/api/admin/cmdb/datasets/APPLICATION_INVENTORY/uploads")
+                        .file(csv("ApplicationId,Plan Application Owner 1\nLOCK-2,Owner\n"))
+                        .param("effectiveDate", LocalDate.now().toString()).with(csrf()))
+                .andExpect(status().isConflict());
     }
 
     @Test

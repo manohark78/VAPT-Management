@@ -13,6 +13,8 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.*;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
 
 @RestController
 @RequestMapping("/api/admin/cmdb")
@@ -30,8 +32,10 @@ public class CmdbController {
     }
 
     @PostMapping(value = "/datasets/{datasetId}/uploads", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<ApiResponse<Map<String, Object>>> upload(@PathVariable String datasetId, @RequestParam("file") MultipartFile file, Authentication auth) {
-        return created(service.beginUpload(datasetId, file, auth.getName()));
+    public ResponseEntity<ApiResponse<Map<String, Object>>> upload(@PathVariable String datasetId, @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "effectiveDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate effectiveDate, Authentication auth) {
+        if (effectiveDate != null && effectiveDate.isAfter(LocalDate.now())) throw new com.company.vapt.common.exception.ValidationException("Effective date cannot be in the future");
+        return created(service.beginUpload(datasetId, file, effectiveDate == null ? LocalDate.now() : effectiveDate, auth.getName()));
     }
 
     @GetMapping("/uploads/{uploadId}")

@@ -90,7 +90,33 @@ public class ReportIngestionService {
             int duplicateRows = recordPersistenceService.scrubDuplicateRows(batchId);
             if (duplicateRows > 0) log.info("operation=report.validation event=duplicate_identity_rows status=RECORDED batchId={} reportType={} outcome=DUPLICATE_UID rows={} sourcePayloadStored=false",
                     batchId, sectionId, duplicateRows);
+            if (!createdBatch.isCompleteSnapshot()) {
+                importBatchService.updateImportCounts(batchId, counters.total, counters.accepted, 0);
+                log.info("operation=report.staging event=completed status=WAITING_FOR_COMPLETE batchId={} reportType={} reportDate={} acceptedRows={}",
+                        batchId, sectionId, createdBatch.getReportDate(), counters.accepted);
+                complete(batchId, "STAGING", ImportStatus.STAGED_PARTIAL, stageStartedNanos.get(),
+                        "Partial report staged; findings remain unchanged until a complete report is uploaded");
+                return importBatchService.getBatch(batchId);
+            }
+
+            List<ImportBatch> stagedPartials = importBatchService.findStagedPartials(sectionId.name(), createdBatch.getReportDate());
+            List<UUID> partialIds = stagedPartials.stream().map(ImportBatch::getId).toList();
+            int baseTotalRows = counters.total;
+            int baseAcceptedRows = counters.accepted;
+            int appendedRows = recordPersistenceService.appendPartialBatches(batchId, partialIds,
+                    appended -> importBatchService.updateImportCounts(batchId, baseTotalRows + appended,
+                            baseAcceptedRows + appended, 0));
+            counters.total += appendedRows;
+            counters.accepted += appendedRows;
             importBatchService.updateImportCounts(batchId, counters.total, counters.accepted, 0);
+            if (counters.accepted == 0) {
+                throw new ImportProcessingException("STAGING", "NO_ACCEPTED_ROWS", "The complete report and its staged partials contain no accepted rows.");
+            }
+            if (!partialIds.isEmpty()) {
+                importBatchService.recordMultiPartMerge(batchId, partialIds, appendedRows);
+                log.info("operation=report.multipart event=merged status=STARTED batchId={} reportType={} reportDate={} partialBatches={} appendedRows={}",
+                        batchId, sectionId, createdBatch.getReportDate(), partialIds.size(), appendedRows);
+            }
             log.info("operation=report.validation event=completed status=SUCCESS batchId={} reportType={} rowsParsed={} validRows={} rejectedRows={} skippedRows={}",
                     batchId, sectionId, counters.total, counters.accepted,
                     Math.max(0, counters.total - counters.accepted), 0);
@@ -123,6 +149,7 @@ public class ReportIngestionService {
                             + ";existingOpen=" + result.existingOpen()
                             + ";unmatchedIdentity=" + result.unmatchedIdentity());
             ImportBatch committed = published.batch();
+            finalizeMergedPartials(batchId);
             try {
                 recordPersistenceService.deleteBatchRows(batchId);
             } catch (Exception cleanupFailure) {
@@ -177,6 +204,7 @@ public class ReportIngestionService {
         Instant started = Instant.now();
         try {
             var published = reconciliationService.resumeAndActivate(batchId);
+            finalizeMergedPartials(batchId);
             var result = published.result();
             boolean stageRecorded = importBatchService.getBatchStages(batchId).stream()
                     .anyMatch(stage -> "RECONCILING".equals(stage.getStage()));
@@ -191,6 +219,23 @@ public class ReportIngestionService {
         } catch (ImportProcessingException failure) {
             return importBatchService.recordRetryableReconciliationFailure(batchId,
                     failure.getDiagnosticCode(), failure.getMessage());
+        }
+    }
+
+    private void finalizeMergedPartials(UUID completeBatchId) {
+        ImportBatch completeBatch = importBatchService.getBatch(completeBatchId);
+        if (completeBatch.getReportDate() == null) return;
+        List<ImportBatch> partials = importBatchService.findStagedPartials(
+                completeBatch.getReportSection().getId(), completeBatch.getReportDate());
+        for (ImportBatch partial : partials) {
+            try {
+                importBatchService.markMerged(partial.getId(), completeBatchId);
+                recordPersistenceService.deleteBatchRows(partial.getId());
+            } catch (Exception finalizeFailure) {
+                log.error("Committed multi-part report but failed to finalize partial batch: batchId={} mergedIntoBatchId={} errorType={}",
+                        partial.getId(), completeBatchId, finalizeFailure.getClass().getSimpleName(),
+                        SanitizedLogException.from(finalizeFailure));
+            }
         }
     }
 
@@ -220,7 +265,10 @@ public class ReportIngestionService {
                 counters.rowPreparationNanos += writeStats.rowPreparationNanos();
                 counters.jdbcBatchNanos += writeStats.jdbcBatchNanos();
             }
-            counters.accepted += chunk.size();
+            int accepted = counters.accepted + chunk.size();
+            importBatchService.updateImportCounts(batchId, counters.total, accepted,
+                    Math.max(0, counters.total - accepted));
+            counters.accepted = accepted;
             chunk.clear();
         } catch (ImportProcessingException e) {
             throw e;

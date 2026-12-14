@@ -1,16 +1,18 @@
 spring:
+  profiles:
+    active: dev
   datasource:
-    url: jdbc:h2:mem:vapt_test;DB_CLOSE_DELAY=-1
-    driver-class-name: org.h2.Driver
-    username: sa
-    password: ""
+    url: jdbc:postgresql://localhost:5432/postgres
+    driver-class-name: org.postgresql.Driver
+    username: postgres
+    password: postgres
   jpa:
-    database-platform: org.hibernate.dialect.H2Dialect
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
     hibernate:
       ddl-auto: validate
   flyway:
-    locations: classpath:db/migration/h2
-    target: 4
+    locations: classpath:db/migration/postgresql
+    target: latest
     clean-disabled: true
 
 vapt:

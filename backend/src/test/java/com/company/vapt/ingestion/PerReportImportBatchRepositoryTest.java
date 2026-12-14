@@ -59,6 +59,34 @@ class PerReportImportBatchRepositoryTest {
     }
 
     @Test
+    void completeOnlyHistoryFilterExcludesPartialUploadsAndAllowsSameDateBatches() {
+        ReportSection section = new ReportSection("gcp_va", "GCP VA", null, ReconciliationType.UID_BASED, true);
+        java.time.LocalDate date = java.time.LocalDate.now();
+        ImportBatch partial = batch(section, hash(), "partial.csv");
+        partial.setReportDate(date);
+        partial.setCompleteSnapshot(false);
+        ImportBatch complete = batch(section, hash(), "complete.csv");
+        complete.setReportDate(date);
+        complete.setCompleteSnapshot(true);
+        batches.save(partial);
+        batches.save(complete);
+
+        var all = batches.findByReportTypeAndStatusAndCompleteSnapshotOrderByCreatedAtDesc(
+                "gcp_va", null, false, org.springframework.data.domain.PageRequest.of(0, 10));
+        var completeOnly = batches.findByReportTypeAndStatusAndCompleteSnapshotOrderByCreatedAtDesc(
+                "gcp_va", null, true, org.springframework.data.domain.PageRequest.of(0, 10));
+        assertThat(all.getContent()).hasSize(2);
+        assertThat(completeOnly.getContent()).singleElement().satisfies(batch -> {
+            assertThat(batch.isCompleteSnapshot()).isTrue();
+            assertThat(batch.getReportDate()).isEqualTo(date);
+        });
+    }
+
+    private String hash() {
+        return UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
+    }
+
+    @Test
     void uniqueHashLockBlocksDuplicatesAndIsReleasedAfterFailure() {
         String hash = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
         ReportSection section = new ReportSection("gcp_va", "GCP VA", null, ReconciliationType.UID_BASED, true);

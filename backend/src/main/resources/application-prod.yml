@@ -1,6 +1,3 @@
 spring:
   config:
     import: classpath:application-postgresql.yml
-  h2:
-    console:
-      enabled: false

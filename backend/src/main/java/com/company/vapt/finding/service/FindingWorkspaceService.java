@@ -111,22 +111,24 @@ public class FindingWorkspaceService {
         var f=FindingFilterSpecification.builder().reportType(section).scope(user.admin,user.userId)
                 .application(application).appTag(appTag).riskRating(riskRating).compliance(compliance)
                 .environment(environment).asset(asset).publicFacing(publicFacing).build().toSpecification();
-        Map<String,Long> risk=aggregate(findingReads.aggregateColumn(section,"riskRating",f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
-        Map<String,Long> complianceCounts=aggregate(findingReads.aggregateColumn(section,"complianceStatus",f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
-        Map<String,Long> apps=aggregate(findingReads.aggregateColumn(section,"applicationName",f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
-        Map<String,Long> tags=aggregate(findingReads.aggregateColumn(section,"appTag",f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
-        Map<String,Long> env=aggregate(findingReads.aggregateColumn(section,"environment",f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
-        Map<String,Long> scores=aggregate(findingReads.aggregateColumn(section,"riskScore",f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
-        Map<String,Long> severity=aggregate(findingReads.aggregateColumn(section,"severity",f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
-        Map<String,Long> assets=aggregate(findingReads.aggregateColumn(section,"asset",f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
-        Map<String,Long> publicFacingCounts=aggregate(findingReads.aggregateColumn(section,"publicFacingApplication",f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
+        Map<String,List<Object[]>> openAggregates=findingReads.aggregateOpenDashboardColumns(section,
+                f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing());
+        Map<String,Long> risk=aggregate(openAggregates.get("riskRating"));
+        Map<String,Long> complianceCounts=aggregate(openAggregates.get("complianceStatus"));
+        Map<String,Long> apps=aggregate(openAggregates.get("applicationName"));
+        Map<String,Long> tags=aggregate(openAggregates.get("appTag"));
+        Map<String,Long> env=aggregate(openAggregates.get("environment"));
+        Map<String,Long> scores=aggregate(openAggregates.get("riskScore"));
+        Map<String,Long> severity=aggregate(openAggregates.get("severity"));
+        Map<String,Long> assets=aggregate(openAggregates.get("asset"));
+        Map<String,Long> publicFacingCounts=aggregate(openAggregates.get("publicFacingApplication"));
         Map<String,Long> lifecycle=aggregate(findingReads.aggregateLifecycle(section,f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
         Map<String,Long> remediation=aggregate(findingReads.aggregateCurrentActions(section,f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
         remediation.put("NOT_STARTED",findingReads.countCurrentWithoutRemediation(section,f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
         DashboardConsistencyValidator.validate(section, lifecycle, List.of(risk, complianceCounts, apps, tags, env,
                 scores, severity, assets, publicFacingCounts));
         duration("dashboard.summary.total",section,"SUCCESS",started);
-        return new DashboardDto(section,now,lifecycle.getOrDefault("OPEN",0L),lifecycle.getOrDefault("CLOSED",0L),risk,complianceCounts,apps,tags,env,scores,severity,remediation,assets,publicFacingCounts);
+        return new DashboardDto(section,now,lifecycle.getOrDefault("OPEN",0L),lifecycle.getOrDefault("CLOSED",0L),null,null,null,risk,complianceCounts,apps,tags,env,scores,severity,remediation,assets,publicFacingCounts);
     }
 
     @Transactional(readOnly=true)

@@ -5,6 +5,7 @@ import com.company.vapt.report.domain.ReportType;
 import com.company.vapt.ingestion.entity.ImportBatch;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 /**
@@ -29,7 +30,9 @@ public record ImportBatchDto(
         String errorMessage,
         Instant createdAt,
         Instant startedAt,
-        Instant completedAt
+        Instant completedAt,
+        LocalDate reportDate,
+        boolean multiPart
 ) {
     public static ImportBatchDto from(ImportBatch entity) {
         return new ImportBatchDto(
@@ -49,8 +52,16 @@ public record ImportBatchDto(
                 entity.getErrorMessage(),
                 entity.getCreatedAt(),
                 entity.getStartedAt(),
-                entity.getCompletedAt()
+                entity.getCompletedAt(),
+                entity.getReportDate(),
+                isMultiPart(entity.getDiagnostics())
         );
+    }
+
+    private static boolean isMultiPart(String diagnostics) {
+        return diagnostics != null && java.util.regex.Pattern
+                .compile("\\\"multiPart\\\"\\s*:\\s*true")
+                .matcher(diagnostics).find();
     }
 }
 

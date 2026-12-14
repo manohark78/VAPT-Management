@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
@@ -34,10 +35,14 @@ public class CmdbVersion {
     @JdbcTypeCode(SqlTypes.VARCHAR) @Column(name="diagnostics") private String diagnosticsJson;
     @Column(name="created_at", nullable=false) private Instant createdAt;
     @Column(name="completed_at") private Instant completedAt;
+    @Column(name="effective_date") private LocalDate effectiveDate;
     protected CmdbVersion() { }
     public CmdbVersion(UUID id, String datasetKey, String filename, String storagePath, String checksum, long sizeBytes, String user) {
+        this(id, datasetKey, filename, storagePath, checksum, sizeBytes, user, LocalDate.now());
+    }
+    public CmdbVersion(UUID id, String datasetKey, String filename, String storagePath, String checksum, long sizeBytes, String user, LocalDate effectiveDate) {
         this.id=id; this.datasetKey=datasetKey; this.originalFilename=filename; this.storagePath=storagePath;
-        this.checksum=checksum; this.fileSize=sizeBytes; this.hashLock=scopedHashLock(datasetKey, checksum); this.uploadedBy=user; this.status="INSPECTING"; this.createdAt=Instant.now();
+        this.checksum=checksum; this.fileSize=sizeBytes; this.hashLock=scopedHashLock(datasetKey, checksum); this.uploadedBy=user; this.status="INSPECTING"; this.createdAt=Instant.now(); this.effectiveDate=effectiveDate;
     }
     public static String scopedHashLock(String datasetKey, String checksum) {
         if (checksum == null) return null;
@@ -67,5 +72,6 @@ public class CmdbVersion {
     public String getSheetName(){return sheetName;} public Integer getHeaderRow(){return headerRow;} public String getMappingJson(){return mappingJson;}
     public String getProfileJson(){return profileJson;} public String getDiagnosticsJson(){return diagnosticsJson;} public Instant getCreatedAt(){return createdAt;}
     public Instant getCompletedAt(){return completedAt;}
+    public LocalDate getEffectiveDate(){return effectiveDate;}
 }
 

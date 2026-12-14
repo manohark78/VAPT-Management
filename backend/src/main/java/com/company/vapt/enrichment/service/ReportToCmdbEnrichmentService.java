@@ -498,7 +498,6 @@ public class ReportToCmdbEnrichmentService {
         Map<String, Object> enriched = new LinkedHashMap<>();
         Map<String, Object> inventoryValues = serverValues(server, appName);
         enriched.put("server", inventoryValues);
-        enriched.put("inventory", inventoryValues);
         enriched.put("ownerEmailMapping", ownerEmailMappingValues(item.ownerEmailMapping));
         enriched.put("applicationInventory", applicationInventoryValues(item.applicationInventory));
         enriched.put("asset", item.asset);

@@ -3,9 +3,11 @@ import ReactECharts from 'echarts-for-react';
 import { ApiResponse, request } from '../../api/httpClient';
 import { ReportSection } from './ReportSectionPage';
 import { reportApiPath } from './reportApi';
+import type { ImportProgress } from './useImportProgress';
 
 interface DashboardSummary {
   reportSectionId: string; asOf: string; openFindings: number; closedFindings: number;
+  newFindings: number | null; carriedFindings: number | null; reopenedFindings: number | null;
   riskRating: Record<string, number>; complianceStatus: Record<string, number>;
   applications: Record<string, number>; appTags: Record<string, number>; environments: Record<string, number>;
   riskScores: Record<string, number>; severities: Record<string, number>; remediation: Record<string, number>;
@@ -99,13 +101,13 @@ function Reconciliation({ sectionId, initialData }: { sectionId: string; initial
     }).filter(version => version.completeSnapshot).map(version => <option key={version.id} value={version.id}>{version.label}</option>)}</select></label>)}
   </div></header>{error && <div role="alert" className="inline-error">{error}</div>}
     {data.comparison && <div className="dashboard-recon-metrics">{[['New', data.comparison.newFindings], ['Carried', data.comparison.carriedFindings], ['Resolved', data.comparison.resolvedFindings], ['Returned', data.comparison.returnedFindings], ['Reopened', data.comparison.reopenedFindings]].map(([label, value]) => <div key={String(label)}><span>{label}</span><strong>{value === null ? '—' : Number(value).toLocaleString()}</strong></div>)}</div>}
-    {data.trend.length > 0 ? <><h4>Accepted report rows per upload</h4><p className="muted">Each point is the accepted source-row count for one committed upload. New uploads are full snapshots; current dashboard totals count reconciled open findings. Rejected or unmatched source rows can make these measures differ.</p><ReactECharts option={option} style={{ height: 270 }} notMerge /></> : <p className="muted">No committed report versions are available.</p>}
+    {data.trend.length > 0 ? <><h4>Accepted report rows per report date</h4><p className="muted">Each point is the accepted source-row count in the committed complete report for that date. Partial uploads are combined into that report and appear after completion. Current dashboard totals count reconciled open findings; rejected or unmatched source rows can make these measures differ.</p><ReactECharts option={option} style={{ height: 270 }} notMerge /></> : <p className="muted">No committed report versions are available.</p>}
     {data.comparison && <div className="comparison-table-wrap"><table className="history-table"><thead><tr><th>{data.comparison.identityField}</th><th>Presence</th><th>Changed fields</th></tr></thead><tbody>{data.entries.map(entry => <tr key={entry.identity}><td>{entry.identity}</td><td>{entry.present.map((exists, index) => `W${index + 1}: ${exists ? 'present' : 'absent'}`).join(' · ')}</td><td>{entry.changedFields.length ? entry.changedFields.map(field => <details key={field}><summary>{field}</summary><ol>{entry.fieldHistory[field]?.map((value, index) => <li key={index}>Snapshot {index + 1}: {value || '—'}</li>)}</ol></details>) : 'No field changes'}</td></tr>)}</tbody></table>
       <div className="dashboard-version-selectors"><button disabled={page <= 0} onClick={() => { const next = page - 1; setPage(next); void load(selected, next); }}>Previous</button><span>Page {page + 1} of {Math.max(1, data.totalPages)} · {data.totalIdentities} identities</span><button disabled={page + 1 >= data.totalPages} onClick={() => { const next = page + 1; setPage(next); void load(selected, next); }}>Next</button></div></div>}
   </article>;
 }
 
-export const ReportDashboard: React.FC<{ section: ReportSection; refreshKey?: number }> = ({ section, refreshKey = 0 }) => {
+export const ReportDashboard: React.FC<{ section: ReportSection; refreshKey?: number; importProgress?: ImportProgress | null; onOpenHistory?: () => void }> = ({ section, refreshKey = 0, importProgress = null, onOpenHistory }) => {
   const [summary, setSummary] = useState<DashboardSummary | null>(null); const [error, setError] = useState('');
   const [reconciliation, setReconciliation] = useState<ReconciliationData | null>(null);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
@@ -130,8 +132,15 @@ export const ReportDashboard: React.FC<{ section: ReportSection; refreshKey?: nu
   }, [load, filters, refreshKey]);
   const update = (key: keyof Filters, value: string) => setFilters(current => ({ ...current, [key]: value }));
   const appSec = section.id === 'appsec-findings-pt'; const internal = section.id === 'internal-va';
-  return <div className="report-dashboard">{error && <div role="alert" className="inline-error">{error}</div>}
-    {summary && <div className="metric-grid"><div><span>Open findings</span><strong>{summary.openFindings.toLocaleString()}</strong></div><div><span>Closed findings</span><strong>{summary.closedFindings.toLocaleString()}</strong></div><div><span>Snapshot as of (UTC)</span><strong>{new Date(summary.asOf).toLocaleString()}</strong></div></div>}
+  return <div className="report-dashboard">{importProgress && <section className={`import-progress-banner${importProgress.processing ? ' is-processing' : ' is-paused'}`} role="status" aria-live="polite">
+      <div className="import-progress-heading"><div><strong>{importProgress.processing ? `Report import · ${importProgress.currentStage.toLowerCase()}` : 'Reconciliation paused'}</strong><span>{importProgress.message}</span></div>
+        {onOpenHistory && <button type="button" className="secondary-button" onClick={onOpenHistory}>Import history</button>}</div>
+      <progress max="100" value={importProgress.stagePercent ?? undefined} aria-label="Report import progress" />
+      <div className="import-progress-meta"><span>{importProgress.originalFilename} · Report date {importProgress.reportDate || '—'}</span>
+        {importProgress.rowsTotal > 0 && <span>{importProgress.rowsProcessed.toLocaleString()} / {importProgress.rowsTotal.toLocaleString()} rows</span>}
+        {importProgress.resolvedFindings > 0 && <span>{importProgress.resolvedFindings.toLocaleString()} findings resolved</span>}</div>
+    </section>}{error && <div role="alert" className="inline-error">{error}</div>}
+    {summary && <div className="metric-grid"><div><span>Open findings</span><strong>{summary.openFindings.toLocaleString()}</strong></div><div><span>Closed findings</span><strong>{summary.closedFindings.toLocaleString()}</strong></div><div><span>New findings</span><strong>{summary.newFindings?.toLocaleString() ?? '—'}</strong></div><div><span>Carried forward</span><strong>{summary.carriedFindings?.toLocaleString() ?? '—'}</strong></div><div><span>Reopened findings</span><strong>{summary.reopenedFindings?.toLocaleString() ?? '—'}</strong></div><div><span>Snapshot as of (UTC)</span><strong>{new Date(summary.asOf).toLocaleString()}</strong></div></div>}
     <Reconciliation sectionId={section.id} initialData={reconciliation} />
     {appSec ? <Donut title="Severity" values={summary?.severities || {}} /> : <>
       <Donut title="Source compliance status" values={summary?.complianceStatus || {}}

@@ -133,7 +133,7 @@ public class ReportFindingRepository {
 
     public List<Finding> findOpenMissingFromBatch(ReportType type, UUID batchId, UUID afterId, int limit) {
         String sql = "select f.* from " + findingTable(type) + " f where f.lifecycle_state='OPEN' "
-                + "and (? is null or f.id>?) and not exists(select 1 from " + type.name()
+                + "and (cast(? as uuid) is null or f.id>?) and not exists(select 1 from " + type.name()
                 + "_batch_presence_all p where p.finding_id=f.id and p.batch_id=?) order by f.id limit ?";
         return jdbc.query(sql, (rs,n)->map(rs,type), afterId, afterId, batchId, limit);
     }
