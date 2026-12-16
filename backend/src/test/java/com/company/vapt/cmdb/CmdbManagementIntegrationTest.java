@@ -28,7 +28,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.*;
 import java.nio.file.*;
+import java.time.LocalDate;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -47,6 +49,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 @Transactional
 class CmdbManagementIntegrationTest {
     private static final Path ROOT = createRoot();
+    private final AtomicInteger effectiveDateCounter = new AtomicInteger();
 
     private static Path createRoot() {
         try {
@@ -126,7 +129,7 @@ class CmdbManagementIntegrationTest {
     void failedReplacementLeavesPriorActiveVersionAndRemovesStagedRows() {
         var active = importCsv("APPLICATION_INVENTORY", "ApplicationId,Plan Application Owner 1\nAPP-1,A\n");
         UUID old = UUID.fromString(active.get("id").toString());
-        var draft = service.beginUpload("APPLICATION_INVENTORY", csv("ApplicationId,Plan Application Owner 1\n,A\n"), "admin");
+        var draft = service.beginUpload("APPLICATION_INVENTORY", csv("ApplicationId,Plan Application Owner 1\n,A\n"), LocalDate.now().minusDays(1), "admin");
         UUID next = UUID.fromString(draft.get("id").toString());
         Map<String, Integer> mapping = Map.of("ApplicationId", 0, "Plan Application Owner 1", 1);
         var failed = service.confirm(next, 0, 0, mapping, "admin");
@@ -175,7 +178,7 @@ class CmdbManagementIntegrationTest {
     void parsesBothExcelFormatsAndKeepsMappingWithVersion() {
         for (boolean xlsx : List.of(false, true)) {
             String ext = xlsx ? "xlsx" : "xls";
-            var draft = service.beginUpload("SERVER", new MockMultipartFile("file", "inventory." + ext, xlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/vnd.ms-excel", excel(xlsx)), "admin");
+            var draft = service.beginUpload("SERVER", new MockMultipartFile("file", "inventory." + ext, xlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/vnd.ms-excel", excel(xlsx)), LocalDate.now().minusDays(xlsx ? 1 : 0), "admin");
             @SuppressWarnings("unchecked") List<Map<String, Object>> cs = (List<Map<String, Object>>) draft.get("candidates");
             Map<String, Object> c = cs.get(0);
             Map<String, Integer> m = Map.of("Hostname", 0, "IP Address", 1, "Name", 2, "Tu_AppName", 3, "Environment", 4, "OwnedBy", 5, "Application ID", 6);
@@ -238,6 +241,37 @@ class CmdbManagementIntegrationTest {
 
     @Test
     @WithMockUser(roles = "ADMIN")
+    void rejectsDuplicateEffectiveDateForSameDataset() {
+        LocalDate effectiveDate = LocalDate.now().minusDays(30);
+        var draft = service.beginUpload("APPLICATION_INVENTORY",
+                csv("ApplicationId,Plan Application Owner 1\nDATE-1,Owner\n"), effectiveDate, "admin");
+        @SuppressWarnings("unchecked") List<Map<String, Object>> candidates = (List<Map<String, Object>>) draft.get("candidates");
+        Map<String, Object> candidate = candidates.get(0);
+        @SuppressWarnings("unchecked") Map<String, Integer> mapping = (Map<String, Integer>) candidate.get("suggestedMapping");
+        var first = service.confirm(UUID.fromString(draft.get("id").toString()),
+                ((Number) candidate.get("sheetIndex")).intValue(), ((Number) candidate.get("headerRow")).intValue(), mapping, "admin");
+        assertEquals("READY", first.get("status"));
+        assertThrows(ValidationException.class, () -> service.beginUpload("APPLICATION_INVENTORY",
+                csv("ApplicationId,Plan Application Owner 1\nDATE-2,Owner\n"), effectiveDate, "admin"));
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void secondUploadForDatasetWithAnUnconfirmedDraftReturnsConflict() throws Exception {
+        mvc.perform(multipart("/api/admin/cmdb/datasets/APPLICATION_INVENTORY/uploads")
+                        .file(csv("ApplicationId,Plan Application Owner 1\nLOCK-1,Owner\n"))
+                        .param("effectiveDate", LocalDate.now().toString()).with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("INSPECTING"));
+
+        mvc.perform(multipart("/api/admin/cmdb/datasets/APPLICATION_INVENTORY/uploads")
+                        .file(csv("ApplicationId,Plan Application Owner 1\nLOCK-2,Owner\n"))
+                        .param("effectiveDate", LocalDate.now().toString()).with(csrf()))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
     void databaseMetadataFailureCleansPhysicalUpload() {
         doThrow(new RuntimeException("simulated database write failure")).when(versions).saveAndFlush(any(CmdbVersion.class));
         assertThrows(RuntimeException.class, () -> service.beginUpload("APPLICATION_INVENTORY", csv("ApplicationId\nAPP-1\n"), "admin"));
@@ -287,7 +321,8 @@ class CmdbManagementIntegrationTest {
     }
 
     private Map<String, Object> importCsv(String dataset, String data) {
-        var draft = service.beginUpload(dataset, csv(data), "admin");
+        LocalDate effectiveDate = LocalDate.now().minusDays(effectiveDateCounter.getAndIncrement());
+        var draft = service.beginUpload(dataset, csv(data), effectiveDate, "admin");
         @SuppressWarnings("unchecked") List<Map<String, Object>> cs = (List<Map<String, Object>>) draft.get("candidates");
         Map<String, Object> c = cs.get(0);
         @SuppressWarnings("unchecked") Map<String, Integer> mapping = (Map<String, Integer>) c.get("suggestedMapping");

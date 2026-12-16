@@ -4,9 +4,22 @@ import org.springframework.stereotype.Component;
 
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.util.Locale;
 
 @Component
 public class TargetClassifier {
+    private static final String[] EUC_PREFIXES = {"AUTO", "LMUM", "CPC"};
+
+    /** True when a normalized target uses one of the organization's EUC naming prefixes. */
+    public boolean isEucTarget(String original) {
+        if (original == null || original.isBlank()) return false;
+        String value = original.trim().toUpperCase(Locale.ROOT);
+        for (String prefix : EUC_PREFIXES) {
+            if (value.startsWith(prefix)) return true;
+        }
+        return false;
+    }
+
     public String classify(String original) {
         if (original == null || original.isBlank()) return "UNKNOWN";
         String value = original.trim();

@@ -1,6 +1,7 @@
 package com.company.vapt.finding;
 
 import com.company.vapt.finding.repository.FourSnapshotComparisonRepository;
+import com.company.vapt.finding.repository.ReconciliationTrendRepository;
 import com.company.vapt.finding.service.FindingWorkspaceService;
 import com.company.vapt.finding.service.ReportReconciliationService;
 import com.company.vapt.ingestion.entity.ImportBatch;
@@ -24,12 +25,34 @@ class ReportReconciliationServiceTest {
     private final FindingWorkspaceService workspace = mock(FindingWorkspaceService.class);
     private final ReportSectionRegistry sections = mock(ReportSectionRegistry.class);
     private final FourSnapshotComparisonRepository comparisons = mock(FourSnapshotComparisonRepository.class);
-    private final ReportReconciliationService service = new ReportReconciliationService(batches, workspace, sections, comparisons);
+    private final ReconciliationTrendRepository trends = mock(ReconciliationTrendRepository.class);
+    private final ReportReconciliationService service = new ReportReconciliationService(batches, workspace, sections, comparisons, trends);
     private final Authentication authentication = mock(Authentication.class);
 
     @Test
+    void returnsAllFiveLifecycleTrendMetricsPerCommittedReport() {
+        List<ImportBatch> versions = List.of(batch(41, true), batch(42, true));
+        List<UUID> ids = versions.stream().map(ImportBatch::getId).toList();
+        when(sections.resolve("gcp_va")).thenReturn(ReportType.gcp_va);
+        when(batches.getCommittedVersions(ReportType.gcp_va)).thenReturn(versions);
+        when(workspace.context(authentication)).thenReturn(new FindingWorkspaceService.UserContext(2L, "2", true));
+        when(trends.findByBatches(ReportType.gcp_va, ids)).thenReturn(java.util.Map.of(
+                ids.get(0), new ReconciliationTrendRepository.TrendCounts(10, 2, 3, 1, 4),
+                ids.get(1), new ReconciliationTrendRepository.TrendCounts(8, 4, 1, 2, 3)));
+
+        var result = service.reconcile("gcp_va", List.of(), authentication, 0, 25);
+
+        assertThat(result.trend()).hasSize(2);
+        assertThat(result.trend().get(0).openFindings()).isEqualTo(10);
+        assertThat(result.trend().get(0).closedFindings()).isEqualTo(2);
+        assertThat(result.trend().get(0).newFindings()).isEqualTo(3);
+        assertThat(result.trend().get(0).reopenedFindings()).isEqualTo(1);
+        assertThat(result.trend().get(0).carriedForwardFindings()).isEqualTo(4);
+    }
+
+    @Test
     void comparesExactlyFourChronologicalSnapshotsWithSqlBackedPageAndScope() {
-        List<ImportBatch> versions = List.of(batch(1, false), batch(2, false), batch(3, false), batch(4, true));
+        List<ImportBatch> versions = List.of(batch(1, true), batch(2, true), batch(3, true), batch(4, true));
         List<UUID> ids = versions.stream().map(ImportBatch::getId).toList();
         when(sections.resolve("gcp_va")).thenReturn(ReportType.gcp_va);
         when(batches.getCommittedVersions(ReportType.gcp_va)).thenReturn(versions);
@@ -51,26 +74,21 @@ class ReportReconciliationServiceTest {
     }
 
     @Test
-    void partialFourthSnapshotNeverReportsResolvedOrPendingReview() {
+    void rejectsPartialSnapshotsBeforeComparison() {
         List<ImportBatch> versions = List.of(batch(11, false), batch(12, false), batch(13, false), batch(14, false));
         List<UUID> ids = versions.stream().map(ImportBatch::getId).toList();
         when(sections.resolve("gcp_va")).thenReturn(ReportType.gcp_va);
         when(batches.getCommittedVersions(ReportType.gcp_va)).thenReturn(versions);
         when(workspace.context(authentication)).thenReturn(new FindingWorkspaceService.UserContext(7L, "7", false));
-        when(comparisons.counts("gcp_va", ids, false, 7L, false))
-                .thenReturn(new FourSnapshotComparisonRepository.Counts(0, 1, 0, 0, 0, 0));
-        when(comparisons.countIdentities("gcp_va", ids, false, 7L)).thenReturn(0L);
-        when(comparisons.page("gcp_va", ids, false, 7L, 0, 25)).thenReturn(List.of());
-
-        var result = service.reconcile("gcp_va", ids, authentication, 0, 25);
-
-        assertThat(result.comparison().resolvedFindings()).isNull();
-        assertThat(result.comparison().pendingReview()).isNull();
+        assertThatThrownBy(() -> service.reconcile("gcp_va", ids, authentication, 0, 25))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("partial uploads must be grouped");
+        verifyNoInteractions(comparisons);
     }
 
     @Test
     void clampsRequestedPageToTheLastAvailableComparisonPage() {
-        List<ImportBatch> versions = List.of(batch(31, false), batch(32, false), batch(33, false), batch(34, true));
+        List<ImportBatch> versions = List.of(batch(31, true), batch(32, true), batch(33, true), batch(34, true));
         List<UUID> ids = versions.stream().map(ImportBatch::getId).toList();
         when(sections.resolve("gcp_va")).thenReturn(ReportType.gcp_va);
         when(batches.getCommittedVersions(ReportType.gcp_va)).thenReturn(versions);
@@ -88,8 +106,8 @@ class ReportReconciliationServiceTest {
     }
 
     @Test
-    void rejectsOutOfOrderOrWrongCountSnapshotSelections() {
-        List<ImportBatch> versions = List.of(batch(21, false), batch(22, false), batch(23, false), batch(24, true));
+    void rejectsOutOfOrderOrDuplicateSnapshotSelections() {
+        List<ImportBatch> versions = List.of(batch(21, true), batch(22, true), batch(23, true), batch(24, true));
         List<UUID> ids = versions.stream().map(ImportBatch::getId).toList();
         when(sections.resolve("gcp_va")).thenReturn(ReportType.gcp_va);
         when(batches.getCommittedVersions(ReportType.gcp_va)).thenReturn(versions);
@@ -97,7 +115,7 @@ class ReportReconciliationServiceTest {
 
         assertThatThrownBy(() -> service.reconcile("gcp_va", List.of(ids.get(0), ids.get(2), ids.get(1), ids.get(3)), authentication, 0, 25))
                 .isInstanceOf(RuntimeException.class);
-        assertThatThrownBy(() -> service.reconcile("gcp_va", ids.subList(0, 3), authentication, 0, 25))
+        assertThatThrownBy(() -> service.reconcile("gcp_va", List.of(ids.get(0), ids.get(1), ids.get(1)), authentication, 0, 25))
                 .isInstanceOf(RuntimeException.class);
         verifyNoInteractions(comparisons);
     }

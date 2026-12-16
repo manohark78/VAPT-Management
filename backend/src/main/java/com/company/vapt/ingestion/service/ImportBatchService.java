@@ -8,6 +8,7 @@ import com.company.vapt.ingestion.repository.ImportBatchRepository;
 import com.company.vapt.ingestion.repository.ImportBatchStageRepository;
 import com.company.vapt.ingestion.repository.SourceFileRepository;
 import com.company.vapt.report.repository.ReportSectionRepository;
+import com.company.vapt.report.repository.ReportSectionLockRepository;
 
 import com.company.vapt.audit.service.AuditService;
 import com.company.vapt.common.exception.ResourceNotFoundException;
@@ -29,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.Locale;
@@ -50,6 +52,7 @@ public class ImportBatchService {
     private final SourceFileRepository sourceFileRepository;
     private final AppUserRepository appUserRepository;
     private final ReportSectionRepository reportSectionRepository;
+    private final ReportSectionLockRepository reportSectionLockRepository;
     private final ReportSectionRegistry reportSectionRegistry;
     private final ImportStateMachine stateMachine;
     private final AuditService auditService;
@@ -61,6 +64,7 @@ public class ImportBatchService {
             SourceFileRepository sourceFileRepository,
             AppUserRepository appUserRepository,
             ReportSectionRepository reportSectionRepository,
+            ReportSectionLockRepository reportSectionLockRepository,
             ReportSectionRegistry reportSectionRegistry,
             ImportStateMachine stateMachine,
             AuditService auditService,
@@ -71,6 +75,7 @@ public class ImportBatchService {
         this.sourceFileRepository = sourceFileRepository;
         this.appUserRepository = appUserRepository;
         this.reportSectionRepository = reportSectionRepository;
+        this.reportSectionLockRepository = reportSectionLockRepository;
         this.reportSectionRegistry = reportSectionRegistry;
         this.stateMachine = stateMachine;
         this.auditService = auditService;
@@ -82,6 +87,16 @@ public class ImportBatchService {
      */
     @Transactional
     public ImportBatch createBatch(ReportType sectionId, SourceFile sourceFile) {
+        return createBatch(sectionId, sourceFile, null);
+    }
+
+    @Transactional
+    public ImportBatch createBatch(ReportType sectionId, SourceFile sourceFile, LocalDate reportDate) {
+        return createBatch(sectionId, sourceFile, reportDate, true);
+    }
+
+    @Transactional
+    public ImportBatch createBatch(ReportType sectionId, SourceFile sourceFile, LocalDate reportDate, boolean completeSnapshot) {
         if (sectionId == null) {
             throw new ValidationException("Report section ID must not be null");
         }
@@ -89,16 +104,45 @@ public class ImportBatchService {
             throw new ValidationException("Source file must not be null");
         }
 
+        reportSectionLockRepository.lock(sectionId.name());
+        ReportSection section = reportSectionRepository.findById(sectionId.name())
+                .orElseThrow(() -> new ResourceNotFoundException("ReportSection", sectionId.name()));
+
+        Optional<ImportBatch> inProgress = importBatchRepository.findInProgressBatch(sectionId.name());
+        if (inProgress.isPresent()) {
+            throw new ValidationException("Another upload is already in progress for " + sectionId.getDisplayName()
+                    + ". Please wait for it to complete before uploading a new report.");
+        }
+
+        LocalDate effectiveReportDate = reportDate == null ? LocalDate.now() : reportDate;
+        if (importBatchRepository.existsCompleteReportDate(sectionId.name(), effectiveReportDate)) {
+            if (!completeSnapshot) {
+                throw new ValidationException("Cannot upload a partial report after a complete report already exists for "
+                        + effectiveReportDate + ". The complete report has already reconciled findings for this date.");
+            }
+            throw new ValidationException("A complete report already exists for " + effectiveReportDate + ".");
+        }
+        Optional<LocalDate> latestReportDate = importBatchRepository.findLatestCommittedReportDate(sectionId.name());
+        if (latestReportDate.isPresent()) {
+            long daysBehind = java.time.temporal.ChronoUnit.DAYS.between(effectiveReportDate, latestReportDate.get());
+            if (daysBehind > 30 && daysBehind <= 90) {
+                log.warn("operation=import.validation event=old_report_date status=WARNING reportType={} reportDate={} latestReportDate={} daysBehind={} message=Report date is significantly older than the latest committed report",
+                        sectionId.name(), effectiveReportDate, latestReportDate.get(), daysBehind);
+            }
+        }
+        if (latestReportDate.isPresent() && effectiveReportDate.isBefore(latestReportDate.get())) {
+            throw new ValidationException("Reports must be uploaded in report-date order. Historical report replay is not available yet.");
+        }
+
         Optional<SourceFile> existingContent = sourceFileRepository.findBySha256Checksum(sourceFile.getSha256Checksum());
         if (existingContent.isPresent()) {
             throw new ValidationException("A report upload with identical content has already been received");
         }
 
-        ReportSection section = reportSectionRepository.findById(sectionId.name())
-                .orElseThrow(() -> new ResourceNotFoundException("ReportSection", sectionId.name()));
-
         // The approved schema folds source_file into the batch row; reuse its former id for API continuity.
         ImportBatch batch = new ImportBatch(sourceFile.getId(), section, sourceFile);
+        batch.setReportDate(effectiveReportDate);
+        batch.setCompleteSnapshot(completeSnapshot);
         String mediaType = sourceFile.getContentType();
         if (mediaType != null && !mediaType.isBlank()) {
             batch.setDiagnostics("{\"detectedContentType\":\"" + mediaType.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}");
@@ -128,11 +172,21 @@ public class ImportBatchService {
      */
     @Transactional
     public ImportBatch createBatch(ReportType sectionId, StoredFile storedFile) {
+        return createBatch(sectionId, storedFile, null);
+    }
+
+    @Transactional
+    public ImportBatch createBatch(ReportType sectionId, StoredFile storedFile, LocalDate reportDate) {
+        return createBatch(sectionId, storedFile, reportDate, true);
+    }
+
+    @Transactional
+    public ImportBatch createBatch(ReportType sectionId, StoredFile storedFile, LocalDate reportDate, boolean completeSnapshot) {
         if (storedFile == null) {
             throw new ValidationException("Stored file must not be null");
         }
         SourceFile savedSourceFile = sourceFileRepository.save(storedFile.toEntity());
-        ImportBatch batch = createBatch(sectionId, savedSourceFile);
+        ImportBatch batch = createBatch(sectionId, savedSourceFile, reportDate, completeSnapshot);
         batch = importBatchRepository.save(batch);
         recordAudit(batch, resolveAuditActor(savedSourceFile.getUploadedBy()),
                 "SOURCE_FILE_UPLOADED", "SOURCE_FILE", savedSourceFile.getId().toString(),
@@ -140,6 +194,27 @@ public class ImportBatchService {
                         + ";fileSizeBytes=" + storedFile.fileSizeBytes()
                         + ";fileType=" + storedFile.fileExtension());
         return batch;
+    }
+
+    @Transactional
+    public ImportBatch markMerged(UUID batchId, UUID completeBatchId) {
+        ImportBatch batch = getBatch(batchId);
+        if (batch.getStatus() != ImportStatus.STAGED_PARTIAL) return batch;
+        batch.markMerged();
+        ImportBatch saved = importBatchRepository.save(batch);
+        importBatchRepository.mergeDiagnostics(batchId, java.util.Map.of("mergedIntoBatchId", completeBatchId.toString()));
+        return saved;
+    }
+
+    public List<ImportBatch> findStagedPartials(String reportType, LocalDate reportDate) {
+        return importBatchRepository.findStagedPartialsByReportDate(reportType, reportDate);
+    }
+
+    public void recordMultiPartMerge(UUID completeBatchId, List<UUID> partialBatchIds, int appendedRows) {
+        importBatchRepository.mergeDiagnostics(completeBatchId, java.util.Map.of(
+                "multiPart", true,
+                "mergedPartialBatchIds", partialBatchIds.stream().map(UUID::toString).toList(),
+                "mergedPartialRows", appendedRows));
     }
 
     /**
@@ -391,7 +466,7 @@ public class ImportBatchService {
     @Transactional(readOnly = true)
     public List<ImportBatch> getCommittedVersions(ReportType sectionId) {
         if (sectionId == null) throw new ValidationException("Report section ID must not be null");
-        return importBatchRepository.findByReportTypeAndStatusOrderByCreatedAtAsc(
+        return importBatchRepository.findByReportTypeAndStatusOrderByReportDateAsc(
                 sectionId.name(), ImportStatus.COMMITTED);
     }
 

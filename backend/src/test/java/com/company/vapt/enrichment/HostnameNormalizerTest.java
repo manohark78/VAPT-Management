@@ -39,4 +39,16 @@ class HostnameNormalizerTest {
         assertEquals("HOSTNAME", classifier.classify("host01"));
         assertEquals("UNKNOWN", classifier.classify("  "));
     }
+
+    @Test
+    void identifiesEucTargetsByTrimmedCaseInsensitivePrefix() {
+        TargetClassifier classifier = new TargetClassifier();
+        assertTrue(classifier.isEucTarget("AUTO123"));
+        assertTrue(classifier.isEucTarget("auto-server"));
+        assertTrue(classifier.isEucTarget("LMUM_device"));
+        assertTrue(classifier.isEucTarget("cpc-workstation"));
+        assertTrue(classifier.isEucTarget("  AUTO123  "));
+        assertFalse(classifier.isEucTarget("myAUTO"));
+        assertFalse(classifier.isEucTarget("server123"));
+    }
 }

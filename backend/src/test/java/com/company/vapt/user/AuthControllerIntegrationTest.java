@@ -10,6 +10,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import jakarta.servlet.http.Cookie;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -101,6 +102,7 @@ class AuthControllerIntegrationTest {
     }
 
     @Test
+    @DirtiesContext(methodMode = DirtiesContext.MethodMode.BEFORE_METHOD)
     void csrfBootstrapAllowsAuthenticatedAdminUploadRequestToReachValidation() throws Exception {
         MvcResult login=mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

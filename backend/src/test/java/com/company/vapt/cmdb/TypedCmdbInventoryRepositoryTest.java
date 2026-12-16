@@ -6,7 +6,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.context.annotation.Import;
+import com.company.vapt.config.EmbeddedPostgresConfiguration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -17,8 +19,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @JdbcTest
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ActiveProfiles("test")
-@Import(CmdbRecordRepository.class)
+@Import({EmbeddedPostgresConfiguration.class, CmdbRecordRepository.class})
 class TypedCmdbInventoryRepositoryTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired CmdbRecordRepository records;
@@ -28,7 +31,7 @@ class TypedCmdbInventoryRepositoryTest {
     void setUp() {
         versionId = UUID.randomUUID();
         jdbc.update("insert into cmdb_import_batch(id,dataset_key,file_name,stored_path,file_hash,file_size,status,uploaded_by,created_at) values(?,?,?,?,?,?,?,?,?)",
-                versionId,"SERVER","inventory.xlsx","server/test.dat","a".repeat(64),17L,"READY","test",Instant.now());
+                versionId,"SERVER","inventory.xlsx","server/test.dat","a".repeat(64),17L,"READY","test",java.sql.Timestamp.from(Instant.now()));
     }
 
     @Test

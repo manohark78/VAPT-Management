@@ -8,6 +8,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -25,6 +27,7 @@ import java.util.*;
  */
 @Repository
 public class FindingReadRepository {
+    private static final Logger log = LoggerFactory.getLogger(FindingReadRepository.class);
 
     private static final Map<String, String> AGGREGATABLE_COLUMNS = Map.of(
             "riskRating", "f.risk_rating",
@@ -66,6 +69,26 @@ public class FindingReadRepository {
         this.jdbc = jdbc;
     }
 
+    public Map<String, List<String>> filterOptions(String sectionId, boolean admin, Long userId) {
+        ReportType type = ReportType.valueOf(sectionId);
+        String table = type.name() + "_finding";
+        String scope = " and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId and "
+                + "((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or "
+                + "(s.application_name is not null and lower(s.application_name)=lower(f.application_name)))))";
+        MapSqlParameterSource params = new MapSqlParameterSource("admin", admin).addValue("userId", userId);
+        Map<String, List<String>> result = new LinkedHashMap<>();
+        Map<String, String> columns = new LinkedHashMap<>();
+        columns.put("applications", "f.application_name");
+        columns.put("appTags", type == ReportType.appsec_findings_pt ? "f.record_id" : "f.app_tag");
+        columns.put("riskRatings", type == ReportType.appsec_findings_pt ? "f.severity" : "f.risk_rating");
+        columns.put("complianceStatuses", "f.compliance_status");
+        columns.forEach((key, column) -> result.put(key, jdbc.query(
+                "select distinct " + column + " from " + table + " f where " + column
+                        + " is not null and trim(" + column + ")<>''" + scope + " order by " + column,
+                params, (rs, row) -> rs.getString(1))));
+        return result;
+    }
+
     public Page<FindingRowDto> findCurrentPage(String sectionId, boolean admin, Long userId,
             String ip, String application, String appTag, String riskRating, String compliance,
             String environment, String query, String severity, String sortBy, String direction, Pageable pageable) {
@@ -75,14 +98,14 @@ public class FindingReadRepository {
         String identityExpr = type == ReportType.appsec_findings_pt ? "f.record_id" : "f.uid";
         String tagExpr = type == ReportType.appsec_findings_pt ? "f.record_id" : "f.app_tag";
 
-        String where = "where (:ip is null or lower(f.ip_address)=lower(cast(:ip as varchar))) "
-                + "and (:application is null or lower(f.application_name)=lower(cast(:application as varchar))) "
-                + "and (:appTag is null or lower(" + tagExpr + ")=lower(cast(:appTag as varchar))) "
-                + "and (:riskRating is null or lower(f.risk_rating)=lower(cast(:riskRating as varchar))) "
-                + "and (:severity is null or lower(f.severity)=lower(cast(:severity as varchar))) "
-                + "and (:compliance is null or lower(f.compliance_status)=lower(cast(:compliance as varchar))) "
-                + "and (:environment is null or lower(f.environment)=lower(cast(:environment as varchar))) "
-                + "and (:query is null or lower(coalesce(f.display_name,'')) like concat('%',lower(cast(:query as varchar)),'%') "
+        String where = "where (cast(:ip as varchar) is null or lower(f.ip_address)=lower(cast(:ip as varchar))) "
+                + "and (cast(:application as varchar) is null or lower(f.application_name)=lower(cast(:application as varchar))) "
+                + "and (cast(:appTag as varchar) is null or lower(" + tagExpr + ")=lower(cast(:appTag as varchar))) "
+                + "and (cast(:riskRating as varchar) is null or lower(f.risk_rating)=lower(cast(:riskRating as varchar))) "
+                + "and (cast(:severity as varchar) is null or lower(f.severity)=lower(cast(:severity as varchar))) "
+                + "and (cast(:compliance as varchar) is null or lower(f.compliance_status)=lower(cast(:compliance as varchar))) "
+                + "and (cast(:environment as varchar) is null or lower(f.environment)=lower(cast(:environment as varchar))) "
+                + "and (cast(:query as varchar) is null or lower(coalesce(f.display_name,'')) like concat('%',lower(cast(:query as varchar)),'%') "
                 + "     or lower(coalesce(f.source_values,'')) like concat('%',lower(cast(:query as varchar)),'%') "
                 + "     or lower(coalesce(" + identityExpr + ",'')) like concat('%',lower(cast(:query as varchar)),'%')) "
                 + "and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId "
@@ -118,6 +141,48 @@ public class FindingReadRepository {
                 + "where f.lifecycle_state='OPEN' and " + dashboardFilterPredicate(false) + " group by " + col;
         return jdbc.query(sql, dashboardParams(admin, userId, application, appTag, riskRating, compliance, environment, asset, publicFacing),
                 (rs, n) -> new Object[]{rs.getString(1), rs.getLong(2)});
+    }
+
+    /** Aggregates the nine open-finding dashboard dimensions in one PostgreSQL grouping-sets scan. */
+    public Map<String, List<Object[]>> aggregateOpenDashboardColumns(String sectionId, boolean admin, Long userId,
+            String application, String appTag, String riskRating, String compliance, String environment,
+            String asset, String publicFacing) {
+        ReportType type = ReportType.valueOf(sectionId);
+        List<Map.Entry<String, String>> dimensions = AGGREGATABLE_COLUMNS.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey()).toList();
+        String metricCase = dimensions.stream().map(e -> "when grouping(" + e.getValue() + ")=0 then '" + e.getKey() + "'")
+                .collect(java.util.stream.Collectors.joining(" ", "case ", " else null end"));
+        String valueCase = dimensions.stream().map(e -> "when grouping(" + e.getValue() + ")=0 then coalesce(cast(" + e.getValue() + " as varchar),'UNSPECIFIED')")
+                .collect(java.util.stream.Collectors.joining(" ", "case ", " else null end"));
+        String groupingSets = dimensions.stream().map(e -> "(" + e.getValue() + ")")
+                .collect(java.util.stream.Collectors.joining(", "));
+        String sql = "select " + metricCase + " as metric, " + valueCase + " as dimension_value, "
+                + "count(*) filter (where f.lifecycle_state='OPEN') as finding_count from " + type.name() + "_finding f "
+                + "where " + dashboardFilterPredicate(false)
+                + "group by grouping sets (" + groupingSets + ") "
+                + "having count(*) filter (where f.lifecycle_state='OPEN') > 0";
+        long startedNanos = System.nanoTime();
+        Map<String, List<Object[]>> result = new LinkedHashMap<>();
+        dimensions.forEach(entry -> result.put(entry.getKey(), new ArrayList<>()));
+        jdbc.query(sql, dashboardParams(admin, userId, application, appTag, riskRating, compliance, environment, asset, publicFacing), rs -> {
+            String metric = rs.getString("metric");
+            List<Object[]> rows = result.get(metric);
+            if (rows != null) rows.add(new Object[]{rs.getString("dimension_value"), rs.getLong("finding_count")});
+        });
+        long durationMs = Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000L);
+        if (durationMs > 500) {
+            log.warn("operation=dashboard.aggregate event=slow_query reportType={} durationMs={} adminScope={} filtersPresent=application:{},appTag:{},riskRating:{},compliance:{},environment:{},asset:{},publicFacing:{}",
+                    type.name(), durationMs, admin, application != null, appTag != null, riskRating != null,
+                    compliance != null, environment != null, asset != null, publicFacing != null);
+        }
+        long rowCount = result.values().stream().mapToLong(List::size).sum();
+        log.info("operation=dashboard.query event=completed status=SUCCESS reportType={} durationMs={} rowCount={}",
+                type.name(), durationMs, rowCount);
+        if (durationMs > 2_000) {
+            log.warn("operation=dashboard.query event=slow_query status=WARNING reportType={} durationMs={} threshold=2000ms",
+                    type.name(), durationMs);
+        }
+        return result;
     }
 
     public List<Object[]> aggregateLifecycle(String sectionId, boolean admin, Long userId,
@@ -215,14 +280,14 @@ public class FindingReadRepository {
         String riskExpr = appSec ? "f.severity" : "f.risk_rating";
         String identityExpr = appSec ? "f.record_id" : "f.uid";
 
-        String where = "where (:ip is null or lower(f.ip_address)=lower(cast(:ip as varchar))) "
-                + "and (:application is null or lower(f.application_name)=lower(cast(:application as varchar))) "
-                + "and (:appTag is null or lower(" + tagExpr + ")=lower(cast(:appTag as varchar))) "
-                + "and (:riskRating is null or lower(f.risk_rating)=lower(cast(:riskRating as varchar))) "
-                + "and (:severity is null or lower(f.severity)=lower(cast(:severity as varchar))) "
-                + "and (:compliance is null or lower(f.compliance_status)=lower(cast(:compliance as varchar))) "
-                + "and (:environment is null or lower(f.environment)=lower(cast(:environment as varchar))) "
-                + "and (:query is null or lower(coalesce(f.display_name,'')) like concat('%',lower(cast(:query as varchar)),'%') "
+        String where = "where (cast(:ip as varchar) is null or lower(f.ip_address)=lower(cast(:ip as varchar))) "
+                + "and (cast(:application as varchar) is null or lower(f.application_name)=lower(cast(:application as varchar))) "
+                + "and (cast(:appTag as varchar) is null or lower(" + tagExpr + ")=lower(cast(:appTag as varchar))) "
+                + "and (cast(:riskRating as varchar) is null or lower(f.risk_rating)=lower(cast(:riskRating as varchar))) "
+                + "and (cast(:severity as varchar) is null or lower(f.severity)=lower(cast(:severity as varchar))) "
+                + "and (cast(:compliance as varchar) is null or lower(f.compliance_status)=lower(cast(:compliance as varchar))) "
+                + "and (cast(:environment as varchar) is null or lower(f.environment)=lower(cast(:environment as varchar))) "
+                + "and (cast(:query as varchar) is null or lower(coalesce(f.display_name,'')) like concat('%',lower(cast(:query as varchar)),'%') "
                 + "     or lower(coalesce(" + identityExpr + ",'')) like concat('%',lower(cast(:query as varchar)),'%')) "
                 + "and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId and "
                 + "((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or "
@@ -248,7 +313,8 @@ public class FindingReadRepository {
         String selectSql = "select g.ip_addr, g.app_name, g.tag_val, g.crit_cnt, g.high_cnt, g.med_cnt, g.low_cnt, g.f_cnt, g.c_cnt, "
                 + "(select c2.comment_text from " + commentTable + " c2 join " + findingTable + " f2 on f2.id=c2.finding_id " + latestCommentFilter + "), "
                 + "(select c2.actor_user_id from " + commentTable + " c2 join " + findingTable + " f2 on f2.id=c2.finding_id " + latestCommentFilter + "), "
-                + "(select c2.created_at from " + commentTable + " c2 join " + findingTable + " f2 on f2.id=c2.finding_id " + latestCommentFilter + ") "
+                + "(select c2.created_at from " + commentTable + " c2 join " + findingTable + " f2 on f2.id=c2.finding_id " + latestCommentFilter + "), "
+                + "(select (c2.created_at < f2.updated_at) from " + commentTable + " c2 join " + findingTable + " f2 on f2.id=c2.finding_id " + latestCommentFilter + ") "
                 + "from (" + groupedSql + ") g order by 1,2,3";
 
         String countSql = "select count(*) from (select coalesce(f.ip_address,'') as ip_addr, coalesce(f.application_name,'') as app_name, " + tagExpr + " as tag_val "
@@ -263,7 +329,7 @@ public class FindingReadRepository {
                 rs.getString(1), rs.getString(2), rs.getString(3),
                 rs.getLong(4), rs.getLong(5), rs.getLong(6), rs.getLong(7),
                 rs.getLong(8), rs.getLong(9),
-                rs.getObject(10), rs.getString(11), rs.getObject(12)
+                rs.getObject(10), rs.getString(11), rs.getObject(12), rs.getObject(13)
         });
         Long total = jdbc.queryForObject(countSql, params, Long.class);
         return new PageImpl<>(content, pageable, total == null ? 0 : total);
@@ -419,13 +485,13 @@ public class FindingReadRepository {
 
     private static String dashboardFilterPredicate(boolean withPrefixAnd) {
         return (withPrefixAnd ? "and " : "")
-                + "(:application is null or lower(f.application_name)=lower(cast(:application as varchar))) "
-                + "and (:appTag is null or lower(f.app_tag)=lower(cast(:appTag as varchar))) "
-                + "and (:riskRating is null or lower(f.risk_rating)=lower(cast(:riskRating as varchar))) "
-                + "and (:compliance is null or lower(f.compliance_status)=lower(cast(:compliance as varchar))) "
-                + "and (:environment is null or lower(f.environment)=lower(cast(:environment as varchar))) "
-                + "and (:asset is null or lower(f.asset)=lower(cast(:asset as varchar))) "
-                + "and (:publicFacing is null or lower(f.public_facing_application)=lower(cast(:publicFacing as varchar))) "
+                + "(cast(:application as varchar) is null or lower(f.application_name)=lower(cast(:application as varchar))) "
+                + "and (cast(:appTag as varchar) is null or lower(f.app_tag)=lower(cast(:appTag as varchar))) "
+                + "and (cast(:riskRating as varchar) is null or lower(f.risk_rating)=lower(cast(:riskRating as varchar))) "
+                + "and (cast(:compliance as varchar) is null or lower(f.compliance_status)=lower(cast(:compliance as varchar))) "
+                + "and (cast(:environment as varchar) is null or lower(f.environment)=lower(cast(:environment as varchar))) "
+                + "and (cast(:asset as varchar) is null or lower(f.asset)=lower(cast(:asset as varchar))) "
+                + "and (cast(:publicFacing as varchar) is null or lower(f.public_facing_application)=lower(cast(:publicFacing as varchar))) "
                 + "and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId "
                 + "and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) "
                 + "or (s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) ";

@@ -2,6 +2,7 @@ package com.company.vapt.finding.service;
 
 import com.company.vapt.finding.dto.response.DashboardDto;
 import com.company.vapt.finding.dto.response.FullDashboardDto;
+import com.company.vapt.finding.repository.FindingReconciliationRunRepository;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 
@@ -12,10 +13,13 @@ import java.util.List;
 public class UnifiedDashboardService {
     private final UniversalDashboardCache dashboardCache;
     private final ReportReconciliationService reconciliation;
+    private final FindingReconciliationRunRepository runs;
 
-    public UnifiedDashboardService(UniversalDashboardCache dashboardCache, ReportReconciliationService reconciliation) {
+    public UnifiedDashboardService(UniversalDashboardCache dashboardCache, ReportReconciliationService reconciliation,
+            FindingReconciliationRunRepository runs) {
         this.dashboardCache = dashboardCache;
         this.reconciliation = reconciliation;
+        this.runs = runs;
     }
 
     /** Returns all initial dashboard data using the same authenticated request context. */
@@ -24,6 +28,14 @@ public class UnifiedDashboardService {
             String publicFacing) {
         DashboardDto summary = dashboardCache.getDashboard(sectionId, application, appTag, riskRating,
                 compliance, environment, asset, publicFacing, auth);
+        var latestRun = runs.findByReportTypeOrderByStartedAtDesc(sectionId).stream()
+                .filter(run -> "COMPLETED".equals(run.getStatus())).findFirst().orElse(null);
+        if (latestRun != null) {
+            long added = latestRun.getBaselineFindings() + latestRun.getNewFindings();
+            long reopened = latestRun.getReopenedFindings();
+            long carried = latestRun.getExistingOpen();
+            summary = summary.withReconciliationMetrics(added, carried, reopened);
+        }
         ReportReconciliationService.Reconciliation available = reconciliation.reconcile(
                 sectionId, List.of(), auth, 0, 25);
         List<java.util.UUID> latest = available.versions().stream()

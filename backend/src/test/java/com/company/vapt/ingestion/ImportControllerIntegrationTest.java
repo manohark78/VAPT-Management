@@ -1,6 +1,8 @@
 package com.company.vapt.ingestion;
 
 import com.company.vapt.finding.entity.Finding;
+import com.company.vapt.finding.repository.FindingReadRepository;
+import com.company.vapt.enrichment.repository.EnrichmentRunRepository;
 import com.company.vapt.report.controller.ReportSectionController;
 import com.company.vapt.ingestion.controller.ImportController;
 import com.company.vapt.report.domain.ReconciliationType;
@@ -49,6 +51,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.UUID;
 import java.util.List;
@@ -73,7 +76,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Integration tests for ImportController and ReportSectionController.
- * Tests run against in-memory H2 with the test profile.
+ * Tests run against embedded PostgreSQL with the test profile.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -159,6 +162,8 @@ class ImportControllerIntegrationTest {
     @Autowired
     private ReportImportRecordRepository reportImportRecordRepository;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private EnrichmentRunRepository enrichmentRunRepository;
+    @Autowired private FindingReadRepository findingReadRepository;
 
     @Autowired
     private ImportBatchStageRepository importBatchStageRepository;
@@ -348,6 +353,71 @@ class ImportControllerIntegrationTest {
 
     @Test
     @WithMockUser(username = "admin@transunion.com", roles = {"ADMIN"})
+    void partialUploadWaitsForCompleteFileAndFinalBatchMergesRows() throws Exception {
+        LocalDate reportDate = LocalDate.now().minusDays(1);
+        UUID activeBefore = importBatchRepository.findByReportTypeAndActiveTrue("gcp_va").map(ImportBatch::getId).orElse(null);
+        MockMultipartFile partial = new MockMultipartFile("file", "partial-one.csv", "text/csv",
+                "UID,Targets,Display Name,Risk Rating,Hostname,Severity\nMP-001,server1,Partial finding,High,server1,HIGH\n".getBytes());
+        var partialResult = mockMvc.perform(multipart("/api/reports/gcp_va/imports")
+                        .file(partial).param("reportDate", reportDate.toString()).param("completeSnapshot", "false").with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("STAGED_PARTIAL"))
+                .andExpect(jsonPath("$.data.completeSnapshot").value(false))
+                .andReturn();
+        UUID partialId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
+                partialResult.getResponse().getContentAsString(), "$.data.id"));
+        assertEquals(1, reportImportRecordRepository.countByImportBatchId(partialId));
+        assertEquals(activeBefore, importBatchRepository.findByReportTypeAndActiveTrue("gcp_va").map(ImportBatch::getId).orElse(null));
+
+        MockMultipartFile partialTwo = new MockMultipartFile("file", "partial-two.csv", "text/csv",
+                "UID,Targets,Display Name,Risk Rating,Hostname,Severity\nMP-002,server2,Second partial finding,Medium,server2,MEDIUM\n".getBytes());
+        var partialTwoResult = mockMvc.perform(multipart("/api/reports/gcp_va/imports")
+                        .file(partialTwo).param("reportDate", reportDate.toString()).param("completeSnapshot", "false").with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("STAGED_PARTIAL"))
+                .andReturn();
+        UUID partialTwoId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
+                partialTwoResult.getResponse().getContentAsString(), "$.data.id"));
+
+        MockMultipartFile complete = new MockMultipartFile("file", "complete.csv", "text/csv",
+                "UID,Targets,Display Name,Risk Rating,Hostname,Severity\nMP-002,server2,Complete version supersedes partial,Medium,server2,MEDIUM\nMP-003,server3,Complete finding,Critical,server3,CRITICAL\n".getBytes());
+        var completeResult = mockMvc.perform(multipart("/api/reports/gcp_va/imports")
+                        .file(complete).param("reportDate", reportDate.toString()).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("COMMITTED"))
+                .andExpect(jsonPath("$.data.acceptedRows").value(3))
+                .andExpect(jsonPath("$.data.multiPart").value(true))
+                .andReturn();
+        UUID completeId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
+                completeResult.getResponse().getContentAsString(), "$.data.id"));
+        assertEquals(ImportStatus.MERGED, importBatchRepository.findById(partialId).orElseThrow().getStatus());
+        assertEquals(ImportStatus.MERGED, importBatchRepository.findById(partialTwoId).orElseThrow().getStatus());
+        assertTrue(reportImportRecordRepository.findByImportBatchIdOrderBySourceRowNumber(completeId).isEmpty());
+        assertTrue(enrichmentRunRepository.findFirstByImportBatchIdAndStatusOrderByStartedAtDesc(completeId, "COMPLETED").isPresent());
+        assertEquals(3, jdbc.queryForObject("select count(*) from gcp_va_finding where uid in ('MP-001','MP-002','MP-003')", Integer.class));
+        assertEquals("Complete version supersedes partial", jdbc.queryForObject(
+                "select display_name from gcp_va_finding where uid='MP-002'", String.class));
+        long dashboardOpenCount = findingReadRepository.aggregateLifecycle("gcp_va", true, null,
+                        null, null, null, null, null, null, null).stream()
+                .filter(row -> "OPEN".equals(row[0])).mapToLong(row -> (Long) row[1]).sum();
+        assertEquals(3L, dashboardOpenCount);
+
+        MockMultipartFile latePartial = new MockMultipartFile("file", "late-partial.csv", "text/csv",
+                "UID,Targets,Display Name,Risk Rating,Hostname,Severity\nMP-004,server4,Late partial,Low,server4,LOW\n".getBytes());
+        mockMvc.perform(multipart("/api/reports/gcp_va/imports").file(latePartial)
+                        .param("reportDate", reportDate.toString()).param("completeSnapshot", "false").with(csrf()))
+                .andExpect(status().isBadRequest());
+
+        MockMultipartFile nextDatePartial = new MockMultipartFile("file", "next-date-partial.csv", "text/csv",
+                "UID,Targets,Display Name,Risk Rating,Hostname,Severity\nMP-005,server5,Next date partial,Low,server5,LOW\n".getBytes());
+        mockMvc.perform(multipart("/api/reports/gcp_va/imports").file(nextDatePartial)
+                        .param("reportDate", LocalDate.now().toString()).param("completeSnapshot", "false").with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("STAGED_PARTIAL"));
+    }
+
+    @Test
+    @WithMockUser(username = "admin@transunion.com", roles = {"ADMIN"})
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void sourceFileMetadataPersistenceFailureDeletesStoredFileAndLeavesNoRows() throws Exception {
         long sourceCountBefore = sourceFileRepository.count();
@@ -418,6 +488,29 @@ class ImportControllerIntegrationTest {
                     .andExpect(status().isCreated());
             assertTrue(appender.list.stream().map(ILoggingEvent::getFormattedMessage)
                     .noneMatch(message -> message.contains(secretCell)));
+        } finally {
+            applicationLogger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    @WithMockUser(username = "admin@transunion.com", roles = {"ADMIN"})
+    void warnsWhenRequestedReportDateIsMoreThanThirtyDaysBehindLatest() throws Exception {
+        createCommittedHistoryBatch(ReportType.wiz_va, savedSourceFile("wiz_va"), LocalDate.now());
+        Logger applicationLogger = (Logger) LoggerFactory.getLogger("com.company.vapt");
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        applicationLogger.addAppender(appender);
+        try {
+            mockMvc.perform(multipart("/api/reports/wiz_va/imports")
+                            .file(csvFile("file"))
+                            .param("reportDate", LocalDate.now().minusDays(60).toString())
+                            .with(csrf()))
+                    .andExpect(status().isBadRequest());
+            assertTrue(appender.list.stream().map(ILoggingEvent::getFormattedMessage)
+                    .anyMatch(message -> message.contains("operation=import.validation event=old_report_date")
+                            && message.contains("daysBehind=60")));
         } finally {
             applicationLogger.detachAppender(appender);
             appender.stop();
@@ -502,10 +595,13 @@ class ImportControllerIntegrationTest {
     @Test
     @WithMockUser(username = "manohar.kaloni@transunion.com", roles = {"ADMIN"})
     void importsRealXlsAndXlsxWorkbooksWithHeaderRowsAndBlankCells() throws Exception {
+        int dateOffset = 0;
         for (String extension : List.of("xls", "xlsx")) {
             MockMultipartFile file = workbookFile("file", extension);
             var result = mockMvc.perform(multipart("/api/reports/wiz_va/imports")
-                            .file(file).with(csrf()))
+                            .file(file)
+                            .param("reportDate", LocalDate.now().minusDays(30L - dateOffset++).toString())
+                            .with(csrf()))
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.data.status").value("COMMITTED"))
                     .andExpect(jsonPath("$.data.acceptedRows").value(2))
@@ -627,8 +723,10 @@ class ImportControllerIntegrationTest {
     @Test
     @WithMockUser(username = "admin@transunion.com", roles = {"ADMIN"})
     void failedReplacementLeavesPreviousActiveImportIntact() throws Exception {
+        LocalDate previousReportDate = LocalDate.now().minusDays(1);
+        LocalDate currentReportDate = LocalDate.now();
         var successful = mockMvc.perform(multipart("/api/reports/gcp_va/imports")
-                        .file(csvFile("file")).with(csrf()))
+                        .file(csvFile("file")).param("reportDate", previousReportDate.toString()).with(csrf()))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.status").value("COMMITTED"))
                 .andReturn();
@@ -638,7 +736,7 @@ class ImportControllerIntegrationTest {
         MockMultipartFile invalid = new MockMultipartFile("file", "invalid.csv", "text/csv",
                 "UID,Severity\nVALID,HIGH,UNMAPPED\n".getBytes());
         var failed = mockMvc.perform(multipart("/api/reports/gcp_va/imports")
-                        .file(invalid).with(csrf()))
+                        .file(invalid).param("reportDate", currentReportDate.toString()).with(csrf()))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.data.status").value("FAILED"))
@@ -685,13 +783,14 @@ class ImportControllerIntegrationTest {
     @Test
     @WithMockUser(username = "admin@transunion.com", roles = {"ADMIN"})
     void importHistoryIsReturnedPaginated() throws Exception {
-        // Seed two batches for gcp_va
+        // Seed committed reports with distinct report dates for gcp_va.
         SourceFile sf1 = savedSourceFile("gcp_va");
         SourceFile sf2 = savedSourceFile("gcp_va");
         SourceFile sf3 = savedSourceFile("gcp_va");
-        importBatchService.createBatch(ReportType.gcp_va, sf1);
-        importBatchService.createBatch(ReportType.gcp_va, sf2);
-        importBatchService.createBatch(ReportType.gcp_va, sf3);
+        LocalDate firstDate = LocalDate.now().minusDays(2);
+        createCommittedHistoryBatch(ReportType.gcp_va, sf1, firstDate);
+        createCommittedHistoryBatch(ReportType.gcp_va, sf2, firstDate.plusDays(1));
+        createCommittedHistoryBatch(ReportType.gcp_va, sf3, firstDate.plusDays(2));
 
         mockMvc.perform(get("/api/reports/gcp_va/imports")
                         .param("page", "0")
@@ -854,26 +953,32 @@ class ImportControllerIntegrationTest {
     @WithMockUser(username = "admin@transunion.com", roles = {"ADMIN"})
     void importHistoryFiltersByStatus() throws Exception {
         SourceFile sf = savedSourceFile("verizon_network_pt");
-        SourceFile validatingFile = savedSourceFile("verizon_network_pt");
-        importBatchService.createBatch(ReportType.verizon_network_pt, sf);
-        ImportBatch validating = importBatchService.createBatch(ReportType.verizon_network_pt, validatingFile);
+        ImportBatch validating = importBatchService.createBatch(ReportType.verizon_network_pt, sf);
         importBatchService.transitionTo(validating.getId(), ImportStatus.VALIDATING);
 
-        // Exact counts make unexpected fixture leakage visible.
+        // A single upload advances status; in-progress protection prevents two simultaneous batches.
         mockMvc.perform(get("/api/reports/verizon_network_pt/imports")
                         .param("status", "RECEIVED"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.totalElements").value(1))
-                .andExpect(jsonPath("$.data.content", hasSize(1)))
-                .andExpect(jsonPath("$.data.content[0].status").value("RECEIVED"));
+                .andExpect(jsonPath("$.data.totalElements").value(0))
+                .andExpect(jsonPath("$.data.content", hasSize(0)));
 
-        // The other known batch has exactly the requested status.
+        // Exact counts make unexpected fixture leakage visible.
         mockMvc.perform(get("/api/reports/verizon_network_pt/imports")
                         .param("status", "VALIDATING"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements").value(1))
                 .andExpect(jsonPath("$.data.content", hasSize(1)))
                 .andExpect(jsonPath("$.data.content[0].status").value("VALIDATING"));
+    }
+
+    private ImportBatch createCommittedHistoryBatch(ReportType type, SourceFile source, LocalDate reportDate) {
+        ImportBatch batch = importBatchService.createBatch(type, source, reportDate);
+        importBatchService.transitionTo(batch.getId(), ImportStatus.VALIDATING);
+        importBatchService.transitionTo(batch.getId(), ImportStatus.STAGING);
+        importBatchService.transitionTo(batch.getId(), ImportStatus.ENRICHING);
+        importBatchService.transitionTo(batch.getId(), ImportStatus.RECONCILING);
+        return importBatchService.commitAndActivate(batch.getId());
     }
 
     // ---------------------------------------------------------------------------
@@ -885,6 +990,29 @@ class ImportControllerIntegrationTest {
         mockMvc.perform(get("/api/reports/wiz_va/imports")
                         .param("status", "BOGUS_STATUS"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @WithMockUser(username = "admin@transunion.com", roles = {"ADMIN"})
+    void liveProgressEndpointsExposeCurrentBatchStageAndRows() throws Exception {
+        ImportBatch batch = importBatchService.createBatch(ReportType.wiz_va,
+                savedSourceFile("wiz_va"), LocalDate.now());
+        importBatchService.transitionTo(batch.getId(), ImportStatus.VALIDATING);
+        importBatchService.updateImportCounts(batch.getId(), 250, 250, 0);
+
+        mockMvc.perform(get("/api/reports/wiz_va/imports/progress"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.batchId").value(batch.getId().toString()))
+                .andExpect(jsonPath("$.data.status").value("VALIDATING"))
+                .andExpect(jsonPath("$.data.currentStage").value("VALIDATING"))
+                .andExpect(jsonPath("$.data.processing").value(true))
+                .andExpect(jsonPath("$.data.rowsProcessed").value(250))
+                .andExpect(jsonPath("$.data.rowsTotal").value(250));
+
+        mockMvc.perform(get("/api/reports/wiz_va/imports/{batchId}/progress", batch.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.batchId").value(batch.getId().toString()))
+                .andExpect(jsonPath("$.data.processing").value(true));
     }
 
     // ---------------------------------------------------------------------------

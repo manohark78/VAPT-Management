@@ -1,6 +1,6 @@
 # VAPT Codebase Audit — Current State
 
-**Updated:** 2026-12-10
+**Updated:** 2026-12-15
 
 This replaces the earlier audit snapshot, whose claims about missing cache integration, absent DTO reads, and missing archive migrations no longer match the repository.
 
@@ -10,7 +10,7 @@ This replaces the earlier audit snapshot, whose claims about missing cache integ
 - `FindingReadRepository` provides bounded SQL projections and pagination for current and point-in-time finding pages, grouped comments, and dashboard aggregates. Page-latency targets remain unmeasured.
 - `FindingWorkspaceService` uses the canonical dashboard filter values for aggregation queries. The trend in the UI is accepted import rows by snapshot, without dashboard filters; it is not a monthly current-finding metric.
 - `UnifiedDashboardService` supplies the initial dashboard summary and four-snapshot comparison together.
-- H2 and PostgreSQL migration directories contain current-schema V1–V4. V4 creates report-specific archive tables and union views.
+- PostgreSQL is the only supported database. The merged implementation uses embedded PostgreSQL for development and tests, with PostgreSQL-only V1–V8 migrations.
 - `FindingArchivalService` protects RCA-linked reconciliation events with correlated `NOT EXISTS` predicates. Its previous nullable `NOT IN` selection defect has been corrected.
 - Export audit write failures now log structured errors; the CSRF bootstrap is time-bounded and dashboard requests are cancellable. AppSec identity checks span sequential upload chunks.
 - The reconciliation lock map is bounded to canonical report types and database row locks serialize the current start/worker paths. Remaining logic risks: failed imports have no retry route, and the 7,200-second outer transaction means chunk checkpoints are not durable until final commit. Resume does not validate checkpoint invariants.

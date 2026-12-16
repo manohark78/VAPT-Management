@@ -16,9 +16,14 @@ import com.company.vapt.common.logging.CorrelationIdFilter;
 import com.company.vapt.common.observability.PerformanceTimer;
 import com.company.vapt.ingestion.dto.response.ImportBatchDetailDto;
 import com.company.vapt.ingestion.dto.response.ImportBatchDto;
+import com.company.vapt.ingestion.dto.response.ImportProgressDto;
 import com.company.vapt.ingestion.service.ImportBatchService;
 import com.company.vapt.ingestion.service.ReportIngestionService;
 import com.company.vapt.ingestion.service.ImportConcurrencyLimiter;
+import com.company.vapt.enrichment.repository.EnrichmentRunRepository;
+import com.company.vapt.finding.repository.FindingReconciliationRunRepository;
+import com.company.vapt.enrichment.entity.EnrichmentRun;
+import com.company.vapt.finding.entity.FindingReconciliationRun;
 import com.company.vapt.ingestion.domain.ImportStatus;
 import com.company.vapt.ingestion.repository.*;
 import com.company.vapt.ingestion.storage.FileStorageService;
@@ -45,6 +50,8 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -74,6 +81,8 @@ public class ImportController {
     private final ReportSectionRegistry reportSectionRegistry;
     private final ReportIngestionService reportIngestionService;
     private final ImportConcurrencyLimiter importConcurrencyLimiter;
+    private final EnrichmentRunRepository enrichmentRunRepository;
+    private final FindingReconciliationRunRepository findingReconciliationRunRepository;
 
     public ImportController(
             FileStorageService fileStorageService,
@@ -83,7 +92,9 @@ public class ImportController {
             ImportBatchStageRepository importBatchStageRepository,
             ReportSectionRegistry reportSectionRegistry,
             ReportIngestionService reportIngestionService,
-            ImportConcurrencyLimiter importConcurrencyLimiter) {
+            ImportConcurrencyLimiter importConcurrencyLimiter,
+            EnrichmentRunRepository enrichmentRunRepository,
+            FindingReconciliationRunRepository findingReconciliationRunRepository) {
         this.fileStorageService = fileStorageService;
         this.importBatchService = importBatchService;
         this.performanceTimer = performanceTimer;
@@ -92,6 +103,8 @@ public class ImportController {
         this.reportSectionRegistry = reportSectionRegistry;
         this.reportIngestionService = reportIngestionService;
         this.importConcurrencyLimiter = importConcurrencyLimiter;
+        this.enrichmentRunRepository = enrichmentRunRepository;
+        this.findingReconciliationRunRepository = findingReconciliationRunRepository;
     }
 
     // -------------------------------------------------------------------------
@@ -104,6 +117,9 @@ public class ImportController {
     public ResponseEntity<ApiResponse<ImportBatchDto>> uploadImport(
             @PathVariable("reportType") String sectionId,
             @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "reportDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate reportDate,
+            // Preserve older API clients as complete snapshots. The current UI sends an explicit checkbox value.
+            @RequestParam(value = "completeSnapshot", required = false, defaultValue = "true") boolean completeSnapshot,
             Authentication authentication) {
 
         Instant startedAt = Instant.now();
@@ -114,7 +130,33 @@ public class ImportController {
                     "Import processing is at capacity. Retry after an active import finishes.");
         }
         try {
-            ResponseEntity<ApiResponse<ImportBatchDto>> response = uploadImportInternal(sectionId, file, authentication);
+            if (reportDate != null && reportDate.isAfter(LocalDate.now())) throw new ValidationException("Report date cannot be in the future");
+            ReportType reportType = reportSectionRegistry.resolve(sectionId);
+            LocalDate effectiveReportDate = reportDate == null ? LocalDate.now() : reportDate;
+            if (importBatchRepository.existsCompleteReportDate(reportType.name(), effectiveReportDate)) {
+                if (!completeSnapshot) {
+                    throw new ValidationException("Cannot upload a partial report after a complete report already exists for "
+                            + effectiveReportDate + ". The complete report has already reconciled findings for this date.");
+                }
+                throw new ValidationException("A complete report already exists for " + effectiveReportDate + ".");
+            }
+            if (effectiveReportDate.isBefore(LocalDate.now().minusDays(90))) {
+                log.warn("Report date is more than 90 days old: section={} reportDate={}",
+                        reportType.name(), effectiveReportDate);
+            }
+            var latestReportDate = importBatchRepository.findLatestCommittedReportDate(reportType.name());
+            if (latestReportDate.isPresent()) {
+                long daysBehind = java.time.temporal.ChronoUnit.DAYS.between(effectiveReportDate, latestReportDate.get());
+                if (daysBehind > 30 && daysBehind <= 90) {
+                    log.warn("operation=import.validation event=old_report_date status=WARNING reportType={} reportDate={} latestReportDate={} daysBehind={} message=Historical report-date ordering still applies",
+                            reportType.name(), effectiveReportDate, latestReportDate.get(), daysBehind);
+                }
+            }
+            if (latestReportDate.isPresent() && effectiveReportDate.isBefore(latestReportDate.get())) {
+                throw new ValidationException("Reports must be uploaded in report-date order. Historical report replay is not available yet.");
+            }
+            ResponseEntity<ApiResponse<ImportBatchDto>> response = uploadImportInternal(sectionId, file,
+                    effectiveReportDate, completeSnapshot, authentication);
             ImportBatchDto uploadedBatch = response.getBody() != null ? response.getBody().getData() : null;
             if (uploadedBatch != null && "FAILED".equals(uploadedBatch.status())) {
                 result = "FAILURE";
@@ -136,7 +178,7 @@ public class ImportController {
     }
 
     private ResponseEntity<ApiResponse<ImportBatchDto>> uploadImportInternal(
-            String sectionId, MultipartFile file, Authentication authentication) {
+            String sectionId, MultipartFile file, LocalDate reportDate, boolean completeSnapshot, Authentication authentication) {
 
         String correlationId = correlationId();
 
@@ -178,7 +220,7 @@ public class ImportController {
         // transaction has completed (including commit) before this call returns.
         ImportBatch batch;
         try {
-            batch = importBatchService.createBatch(resolvedSectionId, storedFile);
+            batch = importBatchService.createBatch(resolvedSectionId, storedFile, reportDate, completeSnapshot);
         } catch (Exception e) {
             // Database work rolled back; remove the physical file to avoid an orphan.
             log.error("operation=upload.batch_creation event=completed status=FAILED reportType={} correlationId={} errorType={}",
@@ -214,7 +256,8 @@ public class ImportController {
             @PathVariable("reportType") String sectionId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
-            @RequestParam(required = false) String status) {
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "false") boolean completeOnly) {
 
         String correlationId = correlationId();
 
@@ -226,14 +269,9 @@ public class ImportController {
         Pageable pageable = PageRequest.of(Math.max(0, page), clampedSize);
 
         Page<ImportBatch> batchPage;
-        if (status != null && !status.isBlank()) {
-            ImportStatus importStatus = parseStatus(status);
-            batchPage = importBatchRepository.findByReportTypeAndStatusOrderByCreatedAtDesc(
-                    resolvedSectionId.name(), importStatus, pageable);
-        } else {
-            batchPage = importBatchRepository.findByReportTypeOrderByCreatedAtDesc(
-                    resolvedSectionId.name(), pageable);
-        }
+        ImportStatus importStatus = status == null || status.isBlank() ? null : parseStatus(status);
+        batchPage = importBatchRepository.findByReportTypeAndStatusAndCompleteSnapshotOrderByCreatedAtDesc(
+                resolvedSectionId.name(), importStatus, completeOnly, pageable);
 
         Page<ImportBatchDto> dtoPage = batchPage.map(ImportBatchDto::from);
         return ResponseEntity.ok(ApiResponse.ok(PageResponse.from(dtoPage), correlationId));
@@ -255,6 +293,81 @@ public class ImportController {
 
         ImportBatchDto dto = activeBatch.map(ImportBatchDto::from).orElse(null);
         return ResponseEntity.ok(ApiResponse.ok(dto, correlationId));
+    }
+
+    /** Current in-progress import for this report type. Returns null when the section is idle. */
+    @GetMapping("/progress")
+    public ResponseEntity<ApiResponse<ImportProgressDto>> getProgress(@PathVariable("reportType") String sectionId) {
+        ReportType reportType = reportSectionRegistry.resolve(sectionId);
+        ImportProgressDto progress = importBatchRepository.findInProgressBatch(reportType.name())
+                .or(() -> importBatchRepository.findRecentlyFinishedBatch(reportType.name(), Instant.now().minusSeconds(60)))
+                .map(this::progressDto).orElse(null);
+        return ResponseEntity.ok(ApiResponse.ok(progress, correlationId()));
+    }
+
+    /** Progress for one batch, including completed history entries. */
+    @GetMapping("/{batchId}/progress")
+    public ResponseEntity<ApiResponse<ImportProgressDto>> getBatchProgress(
+            @PathVariable("reportType") String sectionId, @PathVariable UUID batchId) {
+        ReportType reportType = reportSectionRegistry.resolve(sectionId);
+        if (!importBatchRepository.existsByIdAndReportType(batchId, reportType.name()))
+            throw new ResourceNotFoundException("ImportBatch", batchId.toString());
+        ImportBatch batch = importBatchService.getBatch(batchId);
+        return ResponseEntity.ok(ApiResponse.ok(progressDto(batch), correlationId()));
+    }
+
+    private ImportProgressDto progressDto(ImportBatch batch) {
+        String stage = batch.getStatus().name();
+        boolean processing = switch (batch.getStatus()) {
+            case RECEIVED, VALIDATING, STAGING, ENRICHING -> true;
+            case RECONCILING -> batch.getErrorMessage() == null;
+            default -> false;
+        };
+        long rowsProcessed = batch.getRowsDone();
+        long rowsTotal = Math.max(batch.getTotalRows(), batch.getAcceptedRows());
+        long resolvedFindings = 0;
+        Integer stagePercent = null;
+        String message;
+
+        switch (batch.getStatus()) {
+            case RECEIVED -> message = "Upload received; waiting for validation.";
+            case VALIDATING -> message = "Validating report format and required columns.";
+            case STAGING -> {
+                rowsTotal = Math.max(batch.getTotalRows(), batch.getRowsDone());
+                stagePercent = rowsTotal > 0 ? (int) Math.min(100, rowsProcessed * 100 / rowsTotal) : null;
+                message = "Staging " + rowsProcessed + " of " + rowsTotal + " rows.";
+            }
+            case ENRICHING -> {
+                EnrichmentRun run = enrichmentRunRepository.findFirstByImportBatchIdAndStatusOrderByStartedAtDesc(
+                        batch.getId(), "RUNNING").orElse(null);
+                rowsProcessed = run == null ? 0 : run.getProcessedRows();
+                rowsTotal = batch.getAcceptedRows();
+                stagePercent = rowsTotal > 0 ? (int) Math.min(100, rowsProcessed * 100 / rowsTotal) : null;
+                message = rowsTotal > 0 ? rowsProcessed + " of " + rowsTotal + " rows enriched." : "Preparing enrichment.";
+            }
+            case RECONCILING -> {
+                FindingReconciliationRun run = findingReconciliationRunRepository
+                        .findFirstByImportBatchIdOrderByStartedAtDesc(batch.getId()).orElse(null);
+                if (run != null) {
+                    rowsProcessed = run.getProcessedRows();
+                    rowsTotal = batch.getAcceptedRows();
+                    resolvedFindings = run.getMissingSnapshot();
+                    stagePercent = rowsTotal > 0 ? (int) Math.min(100, rowsProcessed * 100 / rowsTotal) : null;
+                }
+                message = !processing ? "Reconciliation is paused. Resume it from Import history."
+                        : "Reconciling " + rowsProcessed + " of " + rowsTotal + " source rows.";
+            }
+            case COMMITTED -> message = "Report import completed successfully.";
+            case FAILED -> message = "Report import failed. Review Import history for details.";
+            case CANCELLED -> message = "Report import was cancelled.";
+            case STAGED_PARTIAL -> message = "Partial report staged; waiting for a complete report.";
+            case MERGED -> message = "Partial report merged into its complete report.";
+            default -> message = "Import processing is underway.";
+        }
+
+        if (!processing && batch.getErrorMessage() != null) message = batch.getErrorMessage();
+        return ImportProgressDto.from(batch, stage, processing, message, rowsProcessed, rowsTotal,
+                resolvedFindings, stagePercent);
     }
 
     // -------------------------------------------------------------------------

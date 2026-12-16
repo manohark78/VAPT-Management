@@ -11,10 +11,10 @@ import java.sql.SQLException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/** Runs the metadata audit on plain H2, without PostgreSQL compatibility mode. */
+/** Runs the metadata audit against embedded PostgreSQL. */
 @SpringBootTest
-@ActiveProfiles("h2-compatibility-test")
-class EntitySchemaCompatibilityH2Test {
+@ActiveProfiles("test")
+class EntitySchemaCompatibilityPostgresTest {
     @Autowired DataSource dataSource;
     @Autowired EntityManagerFactory entityManagerFactory;
 
@@ -22,7 +22,7 @@ class EntitySchemaCompatibilityH2Test {
     void everyJpaEntityMatchesFlywaySchema() throws SQLException {
         EntitySchemaCompatibilityAssertions.assertEntityMappings(dataSource, entityManagerFactory);
         try (var connection = dataSource.getConnection()) {
-            assertEquals("H2", connection.getMetaData().getDatabaseProductName());
+            assertEquals("PostgreSQL", connection.getMetaData().getDatabaseProductName());
         }
     }
 }

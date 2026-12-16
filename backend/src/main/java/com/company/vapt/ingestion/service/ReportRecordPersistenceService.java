@@ -70,6 +70,63 @@ public class ReportRecordPersistenceService {
         return recordRepository.scrubDuplicateSourceValues(batchId);
     }
 
+    /**
+     * Adds prior partial uploads to the final batch in bounded writes. Identities in the final
+     * file win; across partial files the earliest occurrence wins, while duplicates inside a
+     * single source file are retained so the normal DUPLICATE_UID handling remains unchanged.
+     */
+    public int appendPartialBatches(UUID targetBatchId, List<UUID> partialBatchIds) {
+        return appendPartialBatches(targetBatchId, partialBatchIds, ignored -> { });
+    }
+
+    public int appendPartialBatches(UUID targetBatchId, List<UUID> partialBatchIds,
+                                    java.util.function.IntConsumer progressCallback) {
+        if (partialBatchIds.isEmpty()) return 0;
+        java.util.Set<String> identities = recordRepository.findNonNullSourceIdentities(targetBatchId);
+        int[] nextRow = {recordRepository.maxSourceRowNumber(targetBatchId)};
+        int[] appended = {0};
+        List<SourceRow> chunk = new java.util.ArrayList<>(250);
+        for (UUID partialBatchId : partialBatchIds) {
+            java.util.Set<String> thisBatchIdentities = new java.util.HashSet<>();
+            int afterRow = 0;
+            while (true) {
+                List<com.company.vapt.ingestion.entity.ReportImportRecord> sourceRows = recordRepository
+                        .findByImportBatchIdAndSourceRowNumberGreaterThanOrderBySourceRowNumberAsc(
+                                partialBatchId, afterRow, org.springframework.data.domain.PageRequest.of(0, 1000));
+                if (sourceRows.isEmpty()) break;
+                for (var row : sourceRows) {
+                    afterRow = row.getSourceRowNumber();
+                    String identity = row.getSourceIdentity();
+                    if (identity != null && identities.contains(identity)) continue;
+                    if (identity != null) thisBatchIdentities.add(identity);
+                    chunk.add(new SourceRow(++nextRow[0], identity, decodeFields(row.getSourceValues())));
+                    if (chunk.size() == 250) {
+                        saveChunk(targetBatchId, List.copyOf(chunk));
+                        appended[0] += chunk.size();
+                        chunk.clear();
+                        progressCallback.accept(appended[0]);
+                    }
+                }
+            }
+            identities.addAll(thisBatchIdentities);
+        }
+        if (!chunk.isEmpty()) {
+            saveChunk(targetBatchId, List.copyOf(chunk));
+            appended[0] += chunk.size();
+            progressCallback.accept(appended[0]);
+        }
+        return appended[0];
+    }
+
+    private Map<String,String> decodeFields(String sourceValues) {
+        try {
+            return objectMapper.readValue(sourceValues,
+                    new tools.jackson.core.type.TypeReference<Map<String,String>>() {});
+        } catch (tools.jackson.core.JacksonException e) {
+            throw new IllegalStateException("Could not read staged report row during multi-part merge", e);
+        }
+    }
+
     private static String value(Map<String,String> fields,String name) {
         return blankToNull(fields.get(name));
     }

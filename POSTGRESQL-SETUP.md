@@ -1,15 +1,12 @@
 # PostgreSQL setup and migrations
 
-The application keeps dialect-specific migrations in:
+The application has one PostgreSQL migration chain at `backend/src/main/resources/db/migration/postgresql/`. V1–V8 create the current schema, normalized CMDB lookups, performance indexes, archive tables and views, effective dates, and upload locks. H2 and its migration scripts, driver, and console have been removed.
 
-- H2: `backend/src/main/resources/db/migration/h2/`
-- PostgreSQL: `backend/src/main/resources/db/migration/postgresql/`
-
-Both sets currently contain V1–V4 for the redesigned schema. V1 creates the current report-specific schema. V2 adds normalized CMDB lookup storage and uses PostgreSQL's `gen_random_uuid()`. V3 adds composite indexes. V4 creates archive tables and combined read views. PostgreSQL keeps the H2 schema shape while using PostgreSQL-native SQL where behavior differs.
+The `dev` profile starts embedded PostgreSQL 18.7 on port 5432. Its data persists under `backend/data/embedded-postgres-data`; the database is not cleared when the application stops. Automated tests use a separate embedded database directory under `backend/target/`.
 
 ## Configure a PostgreSQL test database
 
-Create a disposable, empty database and provide:
+For a production-like run against an external PostgreSQL database, provide:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = 'postgresql'
@@ -19,15 +16,15 @@ $env:VAPT_DB_PASSWORD = 'replace-with-test-password'
 $env:VAPT_FLYWAY_TARGET = '4'
 ```
 
-Then start the backend from `backend` with `mvn spring-boot:run`. Flyway creates the V1–V4 schema and Hibernate validates entity mappings. Keep PostgreSQL data outside this test database until the migration and compatibility checks pass.
+Then start the backend from `backend` with the `postgresql` or `prod` profile. Flyway applies pending PostgreSQL migrations and Hibernate validates entity mappings. Use a backed-up database when upgrading existing data.
 
-To run the PostgreSQL integration test, set `VAPT_PG_TEST=true`, `VAPT_PG_TEST_URL`, `VAPT_PG_TEST_USERNAME`, and `VAPT_PG_TEST_PASSWORD`, then run:
+The normal test suite starts embedded PostgreSQL and does not need external database variables:
 
 ```powershell
-mvn -Dtest=PostgreSqlCompatibilityIntegrationTest test
+mvn test
 ```
 
-The H2/PostgreSQL migration parity check is also covered by `ObservationMigrationSafetyTest`. The standalone checker is `backend/scripts/verify-postgresql-migrations.py`.
+`ObservationMigrationSafetyTest` checks that the PostgreSQL migration chain is complete and that no H2 migration directory remains.
 
 ## Existing databases
 

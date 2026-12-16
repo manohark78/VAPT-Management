@@ -327,8 +327,14 @@ public class ReportToCmdbEnrichmentService {
             work.reason = "MULTIPLE_ASSET_MATCHES";
         } else {
             work.serverMatch = CmdbLookupResolver.MatchSet.unmatched();
-            work.asset = UNIDENTIFIED;
-            work.reason = "NO_ASSET_MATCH";
+            if (targetClassifier.isEucTarget(context.target)) {
+                work.asset = "EUC";
+                work.matchMethod = "EUC_PREFIX";
+                work.reason = null;
+            } else {
+                work.asset = UNIDENTIFIED;
+                work.reason = "NO_ASSET_MATCH";
+            }
         }
         return work;
     }
@@ -498,7 +504,6 @@ public class ReportToCmdbEnrichmentService {
         Map<String, Object> enriched = new LinkedHashMap<>();
         Map<String, Object> inventoryValues = serverValues(server, appName);
         enriched.put("server", inventoryValues);
-        enriched.put("inventory", inventoryValues);
         enriched.put("ownerEmailMapping", ownerEmailMappingValues(item.ownerEmailMapping));
         enriched.put("applicationInventory", applicationInventoryValues(item.applicationInventory));
         enriched.put("asset", item.asset);

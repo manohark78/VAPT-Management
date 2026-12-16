@@ -6,6 +6,7 @@ import com.company.vapt.enrichment.entity.EnrichmentRun;
 import com.company.vapt.enrichment.service.CmdbLookupNormalizer;
 import com.company.vapt.enrichment.service.CmdbLookupResolver;
 import com.company.vapt.enrichment.service.HostnameMatcher;
+import com.company.vapt.enrichment.service.HostnameNormalizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -31,11 +32,14 @@ public class UniversalCmdbCache {
     private final JdbcTemplate jdbc;
     private final CmdbRecordRepository cmdbRecords;
     private final CmdbLookupNormalizer normalizer;
+    private final HostnameNormalizer hostnameNormalizer;
 
-    public UniversalCmdbCache(JdbcTemplate jdbc, CmdbRecordRepository cmdbRecords, CmdbLookupNormalizer normalizer) {
+    public UniversalCmdbCache(JdbcTemplate jdbc, CmdbRecordRepository cmdbRecords, CmdbLookupNormalizer normalizer,
+                              HostnameNormalizer hostnameNormalizer) {
         this.jdbc = jdbc;
         this.cmdbRecords = cmdbRecords;
         this.normalizer = normalizer;
+        this.hostnameNormalizer = hostnameNormalizer;
     }
 
     /**
@@ -116,6 +120,7 @@ public class UniversalCmdbCache {
                 Collections.unmodifiableMap(lookupsByVersion),
                 Collections.unmodifiableMap(recordsById),
                 normalizer,
+                hostnameNormalizer,
                 totalMs);
     }
 
@@ -151,6 +156,7 @@ public class UniversalCmdbCache {
         private final Map<UUID, Map<String, Map<String, CmdbLookupResolver.MatchSet>>> lookupsByVersion;
         private final Map<UUID, CmdbRecord> recordsById;
         private final CmdbLookupNormalizer normalizer;
+        private final HostnameNormalizer hostnameNormalizer;
         private final long primeDurationMs;
         private final AtomicLong hits = new AtomicLong(0);
         private final AtomicLong misses = new AtomicLong(0);
@@ -159,10 +165,12 @@ public class UniversalCmdbCache {
                 Map<UUID, Map<String, Map<String, CmdbLookupResolver.MatchSet>>> lookupsByVersion,
                 Map<UUID, CmdbRecord> recordsById,
                 CmdbLookupNormalizer normalizer,
+                HostnameNormalizer hostnameNormalizer,
                 long primeDurationMs) {
             this.lookupsByVersion = lookupsByVersion;
             this.recordsById = recordsById;
             this.normalizer = normalizer;
+            this.hostnameNormalizer = hostnameNormalizer;
             this.primeDurationMs = primeDurationMs;
         }
 
@@ -214,11 +222,19 @@ public class UniversalCmdbCache {
                     match = labelMap.getOrDefault(norm, CmdbLookupResolver.MatchSet.unmatched());
                     if (!"UNMATCHED".equals(match.status())) method = "CONFIGURED_FQDN_TO_HOST";
                 } else if ("UNMATCHED".equals(match.status()) && HostnameMatcher.isFqdn(norm)) {
+                    String configuredHost = hostnameNormalizer.registrableHost(norm);
                     String firstLabel = HostnameMatcher.firstLabel(norm);
-                    CmdbLookupResolver.MatchSet candidate = hostMap.getOrDefault(firstLabel, CmdbLookupResolver.MatchSet.unmatched());
-                    if (!"UNMATCHED".equals(candidate.status())) {
-                        match = candidate;
-                        method = "CONFIGURED_FQDN_TO_HOST";
+                    boolean conflictingFqdn = fqdnMap.keySet().stream()
+                            .anyMatch(value -> value.startsWith(firstLabel + "."));
+                    String fallbackHost = configuredHost != null ? configuredHost
+                            : (conflictingFqdn ? null : firstLabel);
+                    if (fallbackHost != null) {
+                        CmdbLookupResolver.MatchSet candidate = hostMap.getOrDefault(
+                                fallbackHost, CmdbLookupResolver.MatchSet.unmatched());
+                        if (!"UNMATCHED".equals(candidate.status())) {
+                            match = candidate;
+                            method = "CONFIGURED_FQDN_TO_HOST";
+                        }
                     }
                 }
                 recordStat(match);

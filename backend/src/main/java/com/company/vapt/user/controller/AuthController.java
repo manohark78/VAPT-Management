@@ -14,6 +14,8 @@ import org.slf4j.MDC;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -22,10 +24,13 @@ public class AuthController {
 
     private final AuthenticationService authenticationService;
     private final AccountActivationService activationService;
+    private final CsrfTokenRepository csrfTokenRepository;
 
-    public AuthController(AuthenticationService authenticationService, AccountActivationService activationService) {
+    public AuthController(AuthenticationService authenticationService, AccountActivationService activationService,
+                          CsrfTokenRepository csrfTokenRepository) {
         this.authenticationService = authenticationService;
         this.activationService = activationService;
+        this.csrfTokenRepository = csrfTokenRepository;
     }
 
     @PostMapping("/login")
@@ -51,9 +56,14 @@ public class AuthController {
     }
 
     @GetMapping("/csrf")
-    public ResponseEntity<ApiResponse<String>> getCsrfToken(CsrfToken csrfToken) {
+    public ResponseEntity<ApiResponse<String>> getCsrfToken(HttpServletRequest request, HttpServletResponse response) {
         String correlationId = getCorrelationId();
-        String token = csrfToken != null ? csrfToken.getToken() : "";
+        CsrfToken persistedToken = csrfTokenRepository.loadToken(request);
+        if (persistedToken == null) {
+            persistedToken = csrfTokenRepository.generateToken(request);
+            csrfTokenRepository.saveToken(persistedToken, request, response);
+        }
+        String token = persistedToken.getToken();
         return ResponseEntity.ok(ApiResponse.ok(token, correlationId));
     }
 

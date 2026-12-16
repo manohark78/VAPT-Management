@@ -1,11 +1,11 @@
 spring:
   application:
     name: vapt-management
+  mvc:
+    async:
+      request-timeout: 10m
   profiles:
     default: dev
-  h2:
-    console:
-      enabled: false
   jpa:
     open-in-view: false
     hibernate:
@@ -17,15 +17,15 @@ spring:
         order_inserts: true
   flyway:
     enabled: true
-    locations: classpath:db/migration/{vendor}
-    target: ${VAPT_FLYWAY_TARGET:4}
+    locations: classpath:db/migration/postgresql
+    target: ${VAPT_FLYWAY_TARGET:latest}
     clean-disabled: true
   servlet:
     multipart:
       enabled: true
       file-size-threshold: 0B
-      max-file-size: ${VAPT_MAX_UPLOAD_SIZE:750000000B}
-      max-request-size: ${VAPT_MAX_REQUEST_SIZE:760000000B}
+      max-file-size: ${VAPT_MAX_UPLOAD_SIZE:1073741824B}
+      max-request-size: ${VAPT_MAX_REQUEST_SIZE:1100000000B}
   datasource:
     hikari:
       maximum-pool-size: ${VAPT_DB_POOL_MAX_SIZE:10}
@@ -34,7 +34,9 @@ spring:
 
 server:
   port: 8080
+  connection-timeout: 10m
   tomcat:
+    max-swallow-size: -1
     threads:
       max: ${VAPT_SERVER_THREADS_MAX:50}
     accept-count: ${VAPT_SERVER_ACCEPT_COUNT:50}
@@ -59,7 +61,7 @@ vapt:
     activation-token-ttl-hours: ${VAPT_ACTIVATION_TOKEN_TTL_HOURS:24}
   storage:
     root-dir: ${VAPT_STORAGE_ROOT:./data/storage/uploads}
-    max-file-size-bytes: ${VAPT_STORAGE_MAX_FILE_SIZE_BYTES:750000000}
+    max-file-size-bytes: ${VAPT_STORAGE_MAX_FILE_SIZE_BYTES:1073741824}
   enrichment:
     batch-size: ${VAPT_ENRICHMENT_BATCH_SIZE:250}
     hostname-normalization:

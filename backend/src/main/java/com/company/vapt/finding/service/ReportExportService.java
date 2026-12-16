@@ -40,7 +40,7 @@ public class ReportExportService {
         try(SXSSFWorkbook book=new SXSSFWorkbook(100)) {
           try {
             book.setCompressTempFiles(true);
-            Sheet pivot=book.createSheet("Pivot"); Sheet commentsSheet=book.createSheet("Comments"); Sheet data=book.createSheet("Data");
+            Sheet pivot=book.createSheet("Summary"); Sheet commentsSheet=book.createSheet("Comments"); Sheet data=book.createSheet("Data");
             writePivot(pivot,workspace.dashboard(section,auth,filter.application(),filter.appTag(),filter.riskRating(),filter.compliance(),filter.environment(),null,null));
             row(commentsSheet,0,"IP Address","Application","AppTag","Finding UID","Comment","Actor User ID","Created At");
             long commentRows=writeComments(section,actor,commentsSheet,filter);

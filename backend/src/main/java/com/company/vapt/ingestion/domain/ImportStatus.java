@@ -7,6 +7,8 @@ public enum ImportStatus {
     RECEIVED,
     VALIDATING,
     STAGING,
+    STAGED_PARTIAL,
+    MERGED,
     ENRICHING,
     RECONCILING,
     COMMITTED,
@@ -14,7 +16,7 @@ public enum ImportStatus {
     CANCELLED;
 
     public boolean isTerminal() {
-        return this == COMMITTED || this == FAILED || this == CANCELLED;
+        return this == STAGED_PARTIAL || this == MERGED || this == COMMITTED || this == FAILED || this == CANCELLED;
     }
 }
 

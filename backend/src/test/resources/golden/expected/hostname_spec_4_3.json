@@ -1,0 +1,17 @@
+[ {
+  "batchId" : "a75719a3-99e2-4231-8f85-c9665959bc6c",
+  "target" : "SERVER01",
+  "expectedBySpec4_3" : "MATCHED"
+}, {
+  "batchId" : "a75719a3-99e2-4231-8f85-c9665959bc6c",
+  "target" : "server02.company.com",
+  "expectedBySpec4_3" : "MATCHED"
+}, {
+  "batchId" : "a75719a3-99e2-4231-8f85-c9665959bc6c",
+  "target" : "server03.company.com.",
+  "expectedBySpec4_3" : "MATCHED"
+}, {
+  "batchId" : "a75719a3-99e2-4231-8f85-c9665959bc6c",
+  "target" : "server04.company-a.com",
+  "expectedBySpec4_3" : "UNMATCHED"
+} ]

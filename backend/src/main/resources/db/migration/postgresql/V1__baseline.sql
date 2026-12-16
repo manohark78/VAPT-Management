@@ -1,4 +1,4 @@
--- Greenfield VAPT baseline. Portable H2/PostgreSQL; no data migration is performed.
+-- Greenfield VAPT PostgreSQL baseline; no data migration is performed.
 -- Each report family below is generated from the same relational template.
 -- Reconciliation event vocabulary (current): NEW, EXISTING_OPEN, EXISTING_CLOSED,
 -- REOPENED, RETURNED_UNRESOLVED, MISSING_FROM_COMPLETE_SNAPSHOT, CLOSED,

@@ -27,14 +27,27 @@ class ImportStateMachineTest {
         assertTrue(stateMachine.isValidTransition(ImportStatus.RECEIVED, ImportStatus.VALIDATING));
         assertTrue(stateMachine.isValidTransition(ImportStatus.VALIDATING, ImportStatus.STAGING));
         assertTrue(stateMachine.isValidTransition(ImportStatus.STAGING, ImportStatus.ENRICHING));
+        assertTrue(stateMachine.isValidTransition(ImportStatus.STAGING, ImportStatus.STAGED_PARTIAL));
         assertTrue(stateMachine.isValidTransition(ImportStatus.ENRICHING, ImportStatus.RECONCILING));
         assertTrue(stateMachine.isValidTransition(ImportStatus.RECONCILING, ImportStatus.COMMITTED));
 
         assertDoesNotThrow(() -> stateMachine.validateTransition(ImportStatus.RECEIVED, ImportStatus.VALIDATING));
         assertDoesNotThrow(() -> stateMachine.validateTransition(ImportStatus.VALIDATING, ImportStatus.STAGING));
         assertDoesNotThrow(() -> stateMachine.validateTransition(ImportStatus.STAGING, ImportStatus.ENRICHING));
+        assertDoesNotThrow(() -> stateMachine.validateTransition(ImportStatus.STAGING, ImportStatus.STAGED_PARTIAL));
         assertDoesNotThrow(() -> stateMachine.validateTransition(ImportStatus.ENRICHING, ImportStatus.RECONCILING));
         assertDoesNotThrow(() -> stateMachine.validateTransition(ImportStatus.RECONCILING, ImportStatus.COMMITTED));
+    }
+
+    @Test
+    @DisplayName("Partial report staging is terminal until consumed by a complete upload")
+    void partialStagingIsTerminal() {
+        assertTrue(ImportStatus.STAGED_PARTIAL.isTerminal());
+        for (ImportStatus target : ImportStatus.values()) {
+            assertFalse(stateMachine.isValidTransition(ImportStatus.STAGED_PARTIAL, target));
+            assertThrows(InvalidStateTransitionException.class,
+                    () -> stateMachine.validateTransition(ImportStatus.STAGED_PARTIAL, target));
+        }
     }
 
     @Test

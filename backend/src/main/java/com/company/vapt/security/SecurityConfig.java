@@ -6,8 +6,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Profile;
-import org.springframework.core.annotation.Order;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -17,6 +15,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
@@ -30,7 +29,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.slf4j.MDC;
 import java.time.Instant;
 import java.util.Map;
-import java.net.InetAddress;
 
 @Configuration
 @EnableWebSecurity
@@ -49,8 +47,13 @@ public class SecurityConfig {
     }
 
     @Bean
-    @Order(2)
-    public SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityContextRepository securityContextRepository) throws Exception {
+    public CsrfTokenRepository csrfTokenRepository() {
+        return CookieCsrfTokenRepository.withHttpOnlyFalse();
+    }
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityContextRepository securityContextRepository,
+            CsrfTokenRepository csrfTokenRepository) throws Exception {
         http
             .securityContext(securityContext -> securityContext
                 .securityContextRepository(securityContextRepository)
@@ -66,12 +69,11 @@ public class SecurityConfig {
                     "/assets/**",
                     "/favicon.ico"
                 ).permitAll()
-                .requestMatchers("/h2-console", "/h2-console/**").denyAll()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated()
             )
             .csrf(csrf -> csrf
-                .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
+                .csrfTokenRepository(csrfTokenRepository)
                 .csrfTokenRequestHandler(new SpaCsrfTokenRequestHandler())
                 .ignoringRequestMatchers("/actuator/**", "/api/auth/login", "/api/auth/logout")
             )
@@ -97,31 +99,6 @@ public class SecurityConfig {
             .formLogin(formLogin -> formLogin.disable());
 
         return http.build();
-    }
-
-    @Bean
-    @Profile("dev")
-    @Order(1)
-    public SecurityFilterChain h2ConsoleSecurityFilterChain(HttpSecurity http,
-            SecurityContextRepository securityContextRepository) throws Exception {
-        http.securityMatcher("/h2-console", "/h2-console/**")
-            .securityContext(context -> context.securityContextRepository(securityContextRepository))
-            .authorizeHttpRequests(auth -> auth
-                .requestMatchers(request -> isLoopback(request.getRemoteAddr())).hasRole("ADMIN")
-                .anyRequest().denyAll())
-            .csrf(csrf -> csrf.disable())
-            .headers(headers -> headers.frameOptions(frame -> frame.sameOrigin()))
-            .httpBasic(httpBasic -> httpBasic.disable())
-            .formLogin(formLogin -> formLogin.disable());
-        return http.build();
-    }
-
-    private boolean isLoopback(String remoteAddress) {
-        try {
-            return InetAddress.getByName(remoteAddress).isLoopbackAddress();
-        } catch (Exception ignored) {
-            return false;
-        }
     }
 
     /** Accept the raw same-origin XSRF cookie value in the SPA header while retaining XOR masking for request attributes. */

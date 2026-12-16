@@ -17,6 +17,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -37,11 +38,11 @@ public class ImportBatchRepository {
         String table = table(type);
         SourceFile file = batch.getSourceFile();
         batch.setVersionNumber(batch.getVersionNumber() == null ? 0L : batch.getVersionNumber() + 1L);
-        String sql = "update " + table + " set file_name=?, stored_path=?, file_hash=?, hash_lock=?, file_size=?, status=?, stage=?, heartbeat_at=?, rows_done=?, total_rows=?, accepted_rows=?, rejected_rows=?, complete_snapshot=?, is_active=?, active_lock=?, version_number=?, error_message=?, error_details=?, diagnostics=?, uploaded_by=?, created_at=?, started_at=?, completed_at=? where id=?";
+        String sql = "update " + table + " set file_name=?, stored_path=?, file_hash=?, hash_lock=?, file_size=?, status=?, stage=?, heartbeat_at=?, rows_done=?, total_rows=?, accepted_rows=?, rejected_rows=?, complete_snapshot=?, is_active=?, active_lock=?, version_number=?, error_message=?, error_details=?, diagnostics=?, uploaded_by=?, created_at=?, started_at=?, completed_at=?, report_date=? where id=?";
         Object[] args = values(batch, file);
         int n = jdbc.update(sql, args);
         if (n == 0) {
-            jdbc.update("insert into " + table + " (file_name,stored_path,file_hash,hash_lock,file_size,status,stage,heartbeat_at,rows_done,total_rows,accepted_rows,rejected_rows,complete_snapshot,is_active,active_lock,version_number,error_message,error_details,diagnostics,uploaded_by,created_at,started_at,completed_at,id) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", args);
+            jdbc.update("insert into " + table + " (file_name,stored_path,file_hash,hash_lock,file_size,status,stage,heartbeat_at,rows_done,total_rows,accepted_rows,rejected_rows,complete_snapshot,is_active,active_lock,version_number,error_message,error_details,diagnostics,uploaded_by,created_at,started_at,completed_at,report_date,id) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", args);
         }
         return batch;
     }
@@ -75,11 +76,16 @@ public class ImportBatchRepository {
     }
 
     public Page<ImportBatch> findByReportTypeOrderByCreatedAtDesc(String reportType, Pageable page) {
-        return page(reportType, null, page);
+        return page(reportType, null, false, page);
     }
 
     public Page<ImportBatch> findByReportTypeAndStatusOrderByCreatedAtDesc(String reportType, ImportStatus status, Pageable page) {
-        return page(reportType, status, page);
+        return page(reportType, status, false, page);
+    }
+
+    public Page<ImportBatch> findByReportTypeAndStatusAndCompleteSnapshotOrderByCreatedAtDesc(
+            String reportType, ImportStatus status, boolean completeOnly, Pageable page) {
+        return page(reportType, status, completeOnly, page);
     }
 
     public List<ImportBatch> findByReportTypeAndStatusOrderByCreatedAtAsc(String reportType, ImportStatus status) {
@@ -87,8 +93,59 @@ public class ImportBatchRepository {
         return jdbc.query("select * from " + table(type) + " where status=? order by created_at asc", mapper(type), status.name());
     }
 
+    public List<ImportBatch> findByReportTypeAndStatusOrderByReportDateAsc(String reportType, ImportStatus status) {
+        ReportType type = ReportType.valueOf(reportType);
+        return jdbc.query("select * from " + table(type)
+                + " where status=? order by report_date asc, completed_at asc, id asc", mapper(type), status.name());
+    }
+
     public boolean existsByReportTypeAndStatus(String reportType, ImportStatus status) {
         return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from " + table(ReportType.valueOf(reportType)) + " where status=?)", Boolean.class, status.name()));
+    }
+
+    /** Most recent committed report date; used to prevent applying an unreplayed historical snapshot. */
+    public Optional<LocalDate> findLatestCommittedReportDate(String reportType) {
+        ReportType type = ReportType.valueOf(reportType);
+        return jdbc.query("select report_date from " + table(type)
+                        + " where status=? and report_date is not null order by report_date desc, completed_at desc, id desc limit 1",
+                rs -> rs.next() ? Optional.of(rs.getObject(1, LocalDate.class)) : Optional.empty(), ImportStatus.COMMITTED.name());
+    }
+
+    public boolean existsCommittedReportDate(String reportType, LocalDate reportDate) {
+        ReportType type = ReportType.valueOf(reportType);
+        return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from " + table(type)
+                + " where status=? and report_date=?)", Boolean.class, ImportStatus.COMMITTED.name(), reportDate));
+    }
+
+    public boolean existsCompleteReportDate(String reportType, LocalDate reportDate) {
+        ReportType type = ReportType.valueOf(reportType);
+        return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from " + table(type)
+                + " where complete_snapshot=true and report_date=? and status not in ('FAILED','CANCELLED'))", Boolean.class, reportDate));
+    }
+
+    public List<ImportBatch> findStagedPartialsByReportDate(String reportType, LocalDate reportDate) {
+        ReportType type = ReportType.valueOf(reportType);
+        return jdbc.query("select * from " + table(type)
+                        + " where report_date=? and complete_snapshot=false and status='STAGED_PARTIAL' order by created_at asc,id asc",
+                mapper(type), reportDate);
+    }
+
+    /** Uploads that have not reached a terminal status block another upload for the same report type. */
+    public Optional<ImportBatch> findInProgressBatch(String reportType) {
+        ReportType type = ReportType.valueOf(reportType);
+        return jdbc.query("select * from " + table(type)
+                        + " where status in ('RECEIVED','VALIDATING','STAGING','ENRICHING','RECONCILING')"
+                        + " order by created_at desc limit 1",
+                mapper(type)).stream().findFirst();
+    }
+
+    /** Most recent terminal batch within the polling window, used to avoid missing fast completions. */
+    public Optional<ImportBatch> findRecentlyFinishedBatch(String reportType, Instant since) {
+        ReportType type = ReportType.valueOf(reportType);
+        return jdbc.query("select * from " + table(type)
+                        + " where status in ('COMMITTED','FAILED','CANCELLED') and completed_at>=?"
+                        + " order by completed_at desc,id desc limit 1",
+                mapper(type), Timestamp.from(since)).stream().findFirst();
     }
 
     public Optional<ImportBatch> findDtoById(UUID id) { return findById(id); }
@@ -154,17 +211,24 @@ public class ImportBatchRepository {
         return jdbc.update("update " + table(ReportType.valueOf(reportType)) + " set is_active=false, active_lock=null where is_active=true");
     }
 
-    private Page<ImportBatch> page(String reportType, ImportStatus status, Pageable page) {
+    private Page<ImportBatch> page(String reportType, ImportStatus status, boolean completeOnly, Pageable page) {
         ReportType type = ReportType.valueOf(reportType);
-        String where = status == null ? "" : " where status=?";
+        List<String> conditions = new ArrayList<>();
         List<Object> args = new ArrayList<>();
-        if (status != null) args.add(status.name());
+        if (status != null) { conditions.add("status=?"); args.add(status.name()); }
+        if (completeOnly) conditions.add("complete_snapshot=true");
+        String where = conditions.isEmpty() ? "" : " where " + String.join(" and ", conditions);
         args.add(page.getPageSize()); args.add(page.getOffset());
-        List<ImportBatch> items = jdbc.query("select * from " + table(type) + where + " order by created_at desc limit ? offset ?", mapper(type), args.toArray());
-        long total = status == null
-                ? jdbc.queryForObject("select count(*) from " + table(type), Long.class)
-                : jdbc.queryForObject("select count(*) from " + table(type) + where, Long.class, status.name());
+        List<ImportBatch> items = jdbc.query("select * from " + table(type) + where
+                + " order by report_date desc nulls last, created_at desc, id desc limit ? offset ?",
+                mapper(type), args.toArray());
+        long total = jdbc.queryForObject("select count(*) from " + table(type) + where, Long.class, argsForCount(status));
         return new PageImpl<>(items, page, total);
+    }
+
+    private static Object[] argsForCount(ImportStatus status) {
+        if (status != null) return new Object[]{status.name()};
+        return new Object[]{};
     }
 
     private static String table(ReportType type) { return "import_" + type.name() + "_batch"; }
@@ -176,7 +240,7 @@ public class ImportBatchRepository {
                 b.getAcceptedRows(), b.getRejectedRows(), b.isCompleteSnapshot(), b.isActive(),
                 b.isActive() ? b.getReportSection().getId() : null, b.getVersionNumber(),
                 b.getErrorMessage(), b.getErrorDetails(), b.getDiagnostics(), f.getUploadedBy(), Timestamp.from(b.getCreatedAt()),
-                timestamp(b.getStartedAt()), timestamp(b.getCompletedAt()), b.getId()};
+                timestamp(b.getStartedAt()), timestamp(b.getCompletedAt()), b.getReportDate(), b.getId()};
     }
     private static Timestamp timestamp(Instant v) { return v == null ? null : Timestamp.from(v); }
 
@@ -198,7 +262,7 @@ public class ImportBatchRepository {
                     rs.getLong("version_number"), rs.getBoolean("is_active"), rs.getBoolean("complete_snapshot"),
                     rs.getInt("total_rows"), rs.getLong("rows_done"), rs.getInt("accepted_rows"), rs.getInt("rejected_rows"),
                     rs.getString("error_message"), rs.getString("error_details"), rs.getString("diagnostics"), instant(rs, "created_at"),
-                    instant(rs, "started_at"), instant(rs, "completed_at"));
+                    instant(rs, "started_at"), instant(rs, "completed_at"), rs.getObject("report_date", java.time.LocalDate.class));
         };
     }
     private static Instant instant(ResultSet rs, String col) throws SQLException { Timestamp t = rs.getTimestamp(col); return t == null ? null : t.toInstant(); }

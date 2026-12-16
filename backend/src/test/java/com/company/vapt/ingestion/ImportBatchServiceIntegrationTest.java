@@ -230,7 +230,7 @@ class ImportBatchServiceIntegrationTest {
         SourceFile file2 = createSourceFile("batch2.xlsx");
 
         // 1. First batch completes and commits -> becomes active
-        ImportBatch batch1 = batchService.createBatch(ReportType.gcp_va, file1);
+        ImportBatch batch1 = batchService.createBatch(ReportType.gcp_va, file1, java.time.LocalDate.now().minusDays(1));
         batchService.transitionTo(batch1.getId(), ImportStatus.VALIDATING);
         batchService.transitionTo(batch1.getId(), ImportStatus.STAGING);
         batchService.transitionTo(batch1.getId(), ImportStatus.ENRICHING);
@@ -321,69 +321,45 @@ class ImportBatchServiceIntegrationTest {
     }
 
     @Test
-    @DisplayName("10 & 11. Concurrent activation attempts for same and different sections")
-    void testConcurrentActivationBehavior() throws InterruptedException {
-        // Prepare batches for the same section (WIZ)
+    @DisplayName("Concurrent report uploads for one section allow exactly one active import")
+    void concurrentReportUploadsAreSerializedPerSection() throws Exception {
         SourceFile fileA = createSourceFile("concurrentA.csv");
         SourceFile fileB = createSourceFile("concurrentB.csv");
-        ImportBatch batchA = null;
-        ImportBatch batchB = null;
         ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        java.util.concurrent.ConcurrentLinkedQueue<UUID> createdIds = new java.util.concurrent.ConcurrentLinkedQueue<>();
         try {
-            batchA = batchService.createBatch(ReportType.wiz_va, fileA);
-            batchService.transitionTo(batchA.getId(), ImportStatus.VALIDATING);
-            batchService.transitionTo(batchA.getId(), ImportStatus.STAGING);
-            batchService.transitionTo(batchA.getId(), ImportStatus.ENRICHING);
-            batchService.transitionTo(batchA.getId(), ImportStatus.RECONCILING);
-            UUID batchAId = batchA.getId();
-
-            batchB = batchService.createBatch(ReportType.wiz_va, fileB);
-            batchService.transitionTo(batchB.getId(), ImportStatus.VALIDATING);
-            batchService.transitionTo(batchB.getId(), ImportStatus.STAGING);
-            batchService.transitionTo(batchB.getId(), ImportStatus.ENRICHING);
-            batchService.transitionTo(batchB.getId(), ImportStatus.RECONCILING);
-            UUID batchBId = batchB.getId();
-
-            CountDownLatch startLatch = new CountDownLatch(1);
-            CountDownLatch doneLatch = new CountDownLatch(2);
-            executor.submit(() -> {
-                try {
-                    startLatch.await();
-                    batchService.commitAndActivate(batchAId);
-                } catch (Exception ignored) {
-                } finally {
-                    doneLatch.countDown();
-                }
-            });
-            executor.submit(() -> {
-                try {
-                    startLatch.await();
-                    batchService.commitAndActivate(batchBId);
-                } catch (Exception ignored) {
-                } finally {
-                    doneLatch.countDown();
-                }
-            });
-
-            startLatch.countDown();
-            assertTrue(doneLatch.await(10, TimeUnit.SECONDS));
-
-            // Exactly ONE batch must be active for WIZ
-            Optional<ImportBatch> activeWiz = batchService.getActiveBatch(ReportType.wiz_va);
-            assertTrue(activeWiz.isPresent(), "One active batch must exist for WIZ");
-            assertTrue(activeWiz.get().getId().equals(batchA.getId()) || activeWiz.get().getId().equals(batchB.getId()));
+            var uploadA = executor.submit(() -> createConcurrently(fileA, ready, start, createdIds));
+            var uploadB = executor.submit(() -> createConcurrently(fileB, ready, start, createdIds));
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            assertTrue(uploadA.get(10, TimeUnit.SECONDS));
+            assertTrue(uploadB.get(10, TimeUnit.SECONDS));
+            assertEquals(1, createdIds.size(), "only one upload may enter RECEIVED for this report section");
         } finally {
             executor.shutdownNow();
             executor.awaitTermination(10, TimeUnit.SECONDS);
-            if (batchA != null) importBatchRepository.deleteById(batchA.getId());
-            if (batchB != null) importBatchRepository.deleteById(batchB.getId());
+            createdIds.forEach(importBatchRepository::deleteById);
             sourceFileRepository.deleteById(fileA.getId());
             sourceFileRepository.deleteById(fileB.getId());
         }
 
         assertFalse(sourceFileRepository.existsById(fileA.getId()), "Concurrent test must remove source file A metadata");
         assertFalse(sourceFileRepository.existsById(fileB.getId()), "Concurrent test must remove source file B metadata");
-        if (batchA != null) assertFalse(importBatchRepository.existsById(batchA.getId()), "Concurrent test must remove batch A");
-        if (batchB != null) assertFalse(importBatchRepository.existsById(batchB.getId()), "Concurrent test must remove batch B");
+        assertTrue(createdIds.stream().noneMatch(importBatchRepository::existsById), "Concurrent test must remove created batch rows");
+    }
+
+    private boolean createConcurrently(SourceFile file, CountDownLatch ready, CountDownLatch start,
+            java.util.Queue<UUID> createdIds) throws InterruptedException {
+        ready.countDown();
+        start.await();
+        try {
+            ImportBatch batch = batchService.createBatch(ReportType.wiz_va, file);
+            createdIds.add(batch.getId());
+            return true;
+        } catch (ValidationException expected) {
+            return true;
+        }
     }
 }

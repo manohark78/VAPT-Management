@@ -7,6 +7,8 @@ public interface CmdbVersionRepository extends JpaRepository<CmdbVersion,UUID> {
  Page<CmdbVersion> findByDatasetKeyOrderByCreatedAtDesc(String datasetKey, Pageable pageable);
  Optional<CmdbVersion> findByIdAndDatasetKey(UUID id,String datasetKey);
  Optional<CmdbVersion> findByIdAndStatus(UUID id,String status);
+ Optional<CmdbVersion> findByDatasetKeyAndEffectiveDateAndStatus(String datasetKey,java.time.LocalDate effectiveDate,String status);
+ List<CmdbVersion> findByDatasetKeyAndStatusIn(String datasetKey,List<String> statuses);
  Optional<CmdbVersion> findFirstByDatasetKeyAndStageAndStatusOrderByCreatedAtDesc(String datasetKey,String stage,String status);
  List<CmdbVersion> findByDatasetKeyAndStage(String datasetKey,String stage);
  @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)

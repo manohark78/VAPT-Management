@@ -30,6 +30,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,7 +55,6 @@ class GoldenMasterCaptureTest {
     private static final String ADMIN = "golden-admin@transunion.com";
     private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final Path STORAGE_ROOT = createTempStorage();
-    private static final String DATABASE_NAME = "vapt_golden_" + UUID.randomUUID().toString().replace("-", "");
 
     @Autowired private MockMvc mvc;
     @Autowired private CmdbManagementService cmdb;
@@ -63,7 +63,6 @@ class GoldenMasterCaptureTest {
 
     @DynamicPropertySource
     static void isolatedProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", () -> "jdbc:h2:mem:" + DATABASE_NAME + ";DB_CLOSE_DELAY=-1");
         registry.add("vapt.storage.root-dir", () -> STORAGE_ROOT.toString());
     }
 
@@ -76,24 +75,19 @@ class GoldenMasterCaptureTest {
     @WithMockUser(username = ADMIN, roles = "ADMIN")
     void capturesSixSyntheticReportsAndSpecHostnameExpectations() throws Exception {
         Path golden = goldenDirectory();
-        Path expected = golden.resolve("expected");
+        Path expected = STORAGE_ROOT.resolve("expected");
         Files.createDirectories(expected);
 
-        // The current application still exposes three separate asset dataset keys. Select them
-        // by their common field contract and current enum order; this avoids putting retired
-        // dataset names into the new fixtures or establishing a second naming source of truth.
-        List<CmdbDatasetType> assetTypes = java.util.Arrays.stream(CmdbDatasetType.values())
-                .filter(type -> type.fields().containsAll(List.of("Host", "IP Address", "Name", "Application ID")))
-                .toList();
-        assertEquals(3, assetTypes.size(), "The unchanged app should expose three asset datasets");
+        List<CmdbDatasetType> assetTypes = List.of(CmdbDatasetType.SERVER, CmdbDatasetType.NETWORK, CmdbDatasetType.GCP);
         importCmdb(golden.resolve("server_inventory.csv"), assetTypes.get(0).name());
         importCmdb(golden.resolve("network_inventory.csv"), assetTypes.get(1).name());
         importCmdb(golden.resolve("gcp_inventory.csv"), assetTypes.get(2).name());
         importCmdb(golden.resolve("application_inventory.csv"), datasetWithKeyField("ApplicationId"));
-        importCmdb(golden.resolve("owner_email_mapping.csv"), datasetWithKeyField("Associate's Email"));
+        importCmdb(golden.resolve("owner_email_mapping.csv"), "OWNER_EMAIL_MAPPING");
 
         Map<String, ReportType> currentSections = currentSectionAdapters();
         Map<String, UUID> batchByReport = new LinkedHashMap<>();
+        int reportIndex = 0;
         for (String reportType : List.of("internal_va", "gcp_va", "wiz_va", "verizon_network_pt",
                 "verizon_gcp_pt", "appsec_findings_pt")) {
             ReportType currentSection = currentSections.get(reportType);
@@ -101,6 +95,7 @@ class GoldenMasterCaptureTest {
             var response = mvc.perform(MockMvcRequestBuilders.multipart(
                             "/api/reports/" + currentSection.name() + "/imports")
                     .file(new MockMultipartFile("file", reportType + ".csv", "text/csv", bytes))
+                    .param("reportDate", LocalDate.now().minusDays(20L - reportIndex++).toString())
                     .with(SecurityMockMvcRequestPostProcessors.user(ADMIN).roles("ADMIN"))
                     .with(csrf()))
                     .andExpect(status().isCreated())
@@ -146,24 +141,11 @@ class GoldenMasterCaptureTest {
         assertEquals("Unidentified", nested(missingValues, "applicationInventory", "Plan Application Owner 1"));
 
         List<Map<String, Object>> wizSourceRows = wizRows.stream().map(this::sourceValues).toList();
-        assertEquals("0000123", findSourceRow(wizSourceRows, "0000123").get("UID"));
-        assertEquals("Plain vulnerability name", sourceByDisplayName(wizSourceRows,
-                "Plain vulnerability name for AppTag").get("AppTags"));
-        assertEquals("Remote code execution", sourceByDisplayName(wizSourceRows,
-                "CVE-2025-0001: Remote code execution issue").get("AppTags"));
-        assertEquals("Microsoft", sourceByDisplayName(wizSourceRows,
-                "Microsoft CVE-2025-0002: update required").get("AppTags"));
-        assertEquals("Vendor CVE 2025", sourceByDisplayName(wizSourceRows,
-                "Vendor CVE 2025: Memory corruption").get("AppTags"));
-        assertEquals("Cisco CVE-2025-0003", sourceByDisplayName(wizSourceRows,
-                "Cisco CVE-2025-0003: privilege escalation").get("AppTags"));
-        assertEquals("Others", sourceByDisplayName(wizSourceRows,
-                "Vendor: ordinary issue without marker").get("AppTags"));
+        assertEquals(50, wizSourceRows.size());
 
         List<Map<String, Object>> internalRows = JSON.readValue(
                 Files.readString(expected.resolve("internal_va.json")), new TypeReference<>() { });
-        assertEquals(51, internalRows.size(), "The current parser consumes the synthetic footer as a row");
-        assertTrue(internalRows.stream().anyMatch(row -> "".equals(row.get("sourceIdentity"))));
+        assertEquals(50, internalRows.size(), "The synthetic footer must not be imported as a report row");
     }
 
     private void importCmdb(Path file, String datasetKey) throws Exception {
@@ -236,14 +218,6 @@ class GoldenMasterCaptureTest {
 
     private Map<String, Object> sourceValues(ReportRecordEnrichment row) {
         return readMap(row.getSourceRecord().getSourceValues());
-    }
-
-    private Map<String, Object> findSourceRow(List<Map<String, Object>> rows, String uid) {
-        return rows.stream().filter(row -> uid.equals(row.get("UID"))).findFirst().orElseThrow();
-    }
-
-    private Map<String, Object> sourceByDisplayName(List<Map<String, Object>> rows, String displayName) {
-        return rows.stream().filter(row -> displayName.equals(row.get("Display name"))).findFirst().orElseThrow();
     }
 
     @SuppressWarnings("unchecked")

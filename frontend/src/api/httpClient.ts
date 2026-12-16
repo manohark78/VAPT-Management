@@ -55,6 +55,7 @@ export function upload<T>(url: string, file: File, onProgress: (percent: number)
     Object.entries(fields).forEach(([key, value]) => form.append(key, value));
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url);
+    xhr.timeout = 10 * 60 * 1000;
     xhr.withCredentials = true;
     xhr.setRequestHeader('X-Correlation-ID', crypto.randomUUID());
     const csrfToken = getCsrfToken();
@@ -64,6 +65,7 @@ export function upload<T>(url: string, file: File, onProgress: (percent: number)
     };
     xhr.upload.onload = () => onProgress(100);
     xhr.onerror = () => reject(new Error('Upload could not reach the server.'));
+    xhr.ontimeout = () => reject(new Error('Upload timed out after 10 minutes.'));
     xhr.onload = () => {
       let body: unknown;
       try {

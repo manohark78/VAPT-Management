@@ -13,7 +13,7 @@ import java.util.function.Function;
 
 /**
  * Universal parallel processing engine for enrichment chunks across all 6 report types.
- * Uses database-adaptive thread counts (2 for H2, 4 for PostgreSQL) and preserves
+ * Uses PostgreSQL-tuned thread counts and preserves
  * deterministic chunk ordering.
  */
 @Component

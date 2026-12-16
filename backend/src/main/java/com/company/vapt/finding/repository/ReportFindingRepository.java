@@ -30,6 +30,21 @@ public class ReportFindingRepository {
 
     public ReportFindingRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
+    /** Finds only open findings visible to this actor in the requested remediation group. */
+    public List<UUID> findCurrentFindingIdsForRemediationGroup(ReportType type, String appTag, String riskRating,
+            String ip, String application, boolean admin, Long userId) {
+        String sql = "select f.id from " + findingTable(type) + " f where f.lifecycle_state='OPEN' "
+                + "and lower(f.app_tag)=lower(?) and lower(f.risk_rating)=lower(?) "
+                + "and (? is null or lower(f.ip_address)=lower(?)) "
+                + "and (? is null or lower(f.application_name)=lower(?)) "
+                + "and (?=true or exists (select 1 from user_scope s where s.user_id=? and "
+                + "((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) "
+                + "or (s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) "
+                + "order by f.id";
+        return jdbc.query(sql, (rs, row) -> rs.getObject(1, UUID.class), appTag, riskRating,
+                ip, ip, application, application, admin, userId);
+    }
+
 
     public List<Finding> findByIdentityIn(ReportType type, Collection<String> identities) {
         if (identities.isEmpty()) return List.of();
@@ -133,7 +148,7 @@ public class ReportFindingRepository {
 
     public List<Finding> findOpenMissingFromBatch(ReportType type, UUID batchId, UUID afterId, int limit) {
         String sql = "select f.* from " + findingTable(type) + " f where f.lifecycle_state='OPEN' "
-                + "and (? is null or f.id>?) and not exists(select 1 from " + type.name()
+                + "and (cast(? as uuid) is null or f.id>?) and not exists(select 1 from " + type.name()
                 + "_batch_presence_all p where p.finding_id=f.id and p.batch_id=?) order by f.id limit ?";
         return jdbc.query(sql, (rs,n)->map(rs,type), afterId, afterId, batchId, limit);
     }

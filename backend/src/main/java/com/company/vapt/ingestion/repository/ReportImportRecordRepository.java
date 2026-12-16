@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Reads transient report rows from the report-specific staging table, cleared after reconciliation. */
+/** Reads report-specific staging rows; partial snapshots remain here until a complete upload consumes them. */
 @Repository
 public class ReportImportRecordRepository {
     private final JdbcTemplate jdbc;
@@ -36,6 +36,19 @@ public class ReportImportRecordRepository {
         ReportType type = reportType(batch);
         return jdbc.query("select * from " + stage(type) + " where batch_id=? order by source_row_number",
                 (rs, n) -> map(rs, batch), batchId);
+    }
+
+    public int maxSourceRowNumber(UUID batchId) {
+        ReportType type = reportType(batchId);
+        Integer max = jdbc.queryForObject("select coalesce(max(source_row_number),0) from " + stage(type) + " where batch_id=?", Integer.class, batchId);
+        return max == null ? 0 : max;
+    }
+
+    public java.util.Set<String> findNonNullSourceIdentities(UUID batchId) {
+        ReportType type = reportType(batchId);
+        String identity = type.getStageIdentityColumn();
+        return new java.util.HashSet<>(jdbc.query("select distinct " + identity + " from " + stage(type)
+                + " where batch_id=? and " + identity + " is not null", (rs,n) -> rs.getString(1), batchId));
     }
 
     public List<ReportImportRecord> findByImportBatchIdAndSourceRowNumberGreaterThanOrderBySourceRowNumberAsc(
@@ -61,6 +74,15 @@ public class ReportImportRecordRepository {
                     while (rs.next()) rows.add(new Object[]{rs.getString(1), rs.getLong(2)});
                     return rows;
                 }, prepend(batchId, identities));
+    }
+
+    /** Returns identities duplicated within this batch; computed once before chunk processing. */
+    public java.util.Set<String> findDuplicateIdentities(UUID batchId) {
+        ReportType type = reportType(batchId);
+        String identity = type.getStageIdentityColumn();
+        return new java.util.HashSet<>(jdbc.query("select " + identity + " from " + stage(type)
+                        + " where batch_id=? and " + identity + " is not null group by " + identity + " having count(*)>1",
+                (rs, n) -> rs.getString(1), batchId));
     }
 
     public boolean existsByImportBatchIdAndSourceIdentityIn(UUID batchId, Collection<String> identities) {

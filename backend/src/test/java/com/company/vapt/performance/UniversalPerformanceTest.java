@@ -76,7 +76,7 @@ class UniversalPerformanceTest {
 
     @Test
     void databaseCapabilitiesDetectsEngineAndAppliesOptimalSettings() {
-        assertThat(dbCapabilities.getType()).isEqualTo(DatabaseCapabilities.DatabaseType.H2);
+        assertThat(dbCapabilities.getType()).isEqualTo(DatabaseCapabilities.DatabaseType.POSTGRESQL);
         assertThat(dbCapabilities.getOptimalEnrichmentThreads()).isGreaterThanOrEqualTo(2);
         assertThat(dbCapabilities.getOptimalChunkSize()).isGreaterThanOrEqualTo(1000);
         assertThat(dbCapabilities.getOptimalJdbcBatchSize()).isGreaterThanOrEqualTo(500);
@@ -98,7 +98,7 @@ class UniversalPerformanceTest {
                         .with(csrf()))
                 .andExpect(status().isCreated());
         long importElapsed = System.currentTimeMillis() - importStart;
-        long importTargetMs = dbCapabilities.isH2() ? 10 * 60 * 1000L : 5 * 60 * 1000L;
+        long importTargetMs = 5 * 60 * 1000L;
         log.info("PERF {} import+enrich ({} rows): {}ms (target: {}ms, db: {})",
                 type.name(), rows, importElapsed, importTargetMs, dbCapabilities.getType());
         assertThat(importElapsed).isLessThan(importTargetMs);
@@ -110,7 +110,7 @@ class UniversalPerformanceTest {
                 type.name(), null, null, null, null, null, null, null, auth);
         long firstDashMs = System.currentTimeMillis() - dashStart;
         assertThat(firstDash).isNotNull();
-        assertThat(firstDashMs).isLessThan(dbCapabilities.isH2() ? 2000L : 1000L);
+        assertThat(firstDashMs).isLessThan(1000L);
 
         long cachedDashStart = System.currentTimeMillis();
         DashboardDto cachedDash = dashboardCache.getDashboard(
@@ -126,7 +126,7 @@ class UniversalPerformanceTest {
         log.info("PERF {} dashboard={}ms cached={}ms dataPage={}ms (db: {})",
                 type.name(), firstDashMs, cachedDashMs, dataMs, dbCapabilities.getType());
         assertThat(page.getContent()).isNotEmpty();
-        assertThat(dataMs).isLessThan(dbCapabilities.isH2() ? 1000L : 500L);
+        assertThat(dataMs).isLessThan(500L);
     }
 
     @SuppressWarnings("unchecked")

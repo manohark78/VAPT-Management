@@ -1,0 +1,2701 @@
+[ {
+  "sourceRowNumber" : 2,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 3,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 4,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 5,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 6,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 7,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 8,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 9,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 10,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 11,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 12,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 13,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 14,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 15,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 16,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 17,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 18,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 19,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 20,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 21,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 22,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 23,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 24,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 25,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 26,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 27,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 28,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 29,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 30,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 31,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 32,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 33,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 34,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 35,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 36,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 37,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 38,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 39,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 40,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 41,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 42,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 43,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 44,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 45,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 46,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 47,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 48,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 49,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 50,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "MATCHED",
+  "matchReason" : null,
+  "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+  "ownerResolutionStatus" : "MATCHED",
+  "applicationResolutionStatus" : "MISSING_REFERENCE",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Synthetic Owner",
+    "applicationNameStatus" : "MISSING_APPLICATION_NAME",
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "MATCHED",
+    "matchReason" : null,
+    "matchMethod" : "OWNER_EMAIL_MAPPING_OWNER_MATCH",
+    "ownerResolutionStatus" : "MATCHED",
+    "applicationResolutionStatus" : "MISSING_REFERENCE",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Synthetic Owner",
+      "Email" : "synthetic-owner@example.invalid",
+      "CM4" : "Org4",
+      "CM5" : "Org5",
+      "CM6" : "Org6"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 1,
+    "serverCandidateSourceRows" : [ 2 ],
+    "ownerCandidateCount" : 1,
+    "ownerCandidateSourceRows" : [ 2 ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+}, {
+  "sourceRowNumber" : 51,
+  "sourceIdentity" : null,
+  "sourceValues" : { },
+  "originalTarget" : "Missing Synthetic Owner",
+  "targetType" : "OWNER",
+  "targetMatchStatus" : "UNMATCHED",
+  "matchReason" : "NO_OWNER_MATCH",
+  "matchMethod" : null,
+  "ownerResolutionStatus" : "NOT_ATTEMPTED",
+  "applicationResolutionStatus" : "NOT_ATTEMPTED",
+  "enrichedValues" : {
+    "applicationInventory" : {
+      "ApplicationId" : "Unidentified",
+      "Plan Application Owner 1" : "Unidentified",
+      "Plan Application Owner 2" : "Unidentified"
+    },
+    "asset" : null,
+    "publicFacingApplication" : "Unidentified",
+    "applicationDisplay" : "Missing Synthetic Owner",
+    "applicationNameStatus" : null,
+    "targetType" : "OWNER",
+    "targetMatchStatus" : "UNMATCHED",
+    "matchReason" : "NO_OWNER_MATCH",
+    "matchMethod" : null,
+    "ownerResolutionStatus" : "NOT_ATTEMPTED",
+    "applicationResolutionStatus" : "NOT_ATTEMPTED",
+    "assetInventory" : {
+      "Name" : "Unidentified",
+      "Hostname" : "Unidentified",
+      "IP Address" : "Unidentified",
+      "FQDN" : "Unidentified",
+      "Tu_AppName" : "Unidentified",
+      "Environment" : "Unidentified",
+      "OwnedBy" : "Unidentified",
+      "Application ID" : "Unidentified",
+      "Public Facing Application" : "Unidentified"
+    },
+    "ownerEmailMapping" : {
+      "Preferred Name" : "Unidentified",
+      "Email" : "Unidentified",
+      "CM4" : "Unidentified",
+      "CM5" : "Unidentified",
+      "CM6" : "Unidentified"
+    }
+  },
+  "candidates" : {
+    "serverCandidateCount" : 0,
+    "serverCandidateSourceRows" : [ ],
+    "ownerCandidateCount" : 0,
+    "ownerCandidateSourceRows" : [ ],
+    "applicationCandidateCount" : 0,
+    "applicationCandidateSourceRows" : [ ]
+  }
+} ]

@@ -3,6 +3,7 @@ package com.company.vapt.ingestion.entity;
 import com.company.vapt.ingestion.domain.ImportStatus;
 import com.company.vapt.report.entity.ReportSection;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 /**
@@ -44,6 +45,7 @@ public class ImportBatch {
     private Instant startedAt;
 
     private Instant completedAt;
+    private LocalDate reportDate;
 
     protected ImportBatch() {
         // Required by JPA
@@ -67,7 +69,7 @@ public class ImportBatch {
                                       ImportStatus status, Long versionNumber, boolean active,
                                       boolean completeSnapshot, int totalRows, long rowsDone, int acceptedRows, int rejectedRows,
                                       String errorMessage, String errorDetails, String diagnostics, Instant createdAt,
-                                      Instant startedAt, Instant completedAt) {
+                                      Instant startedAt, Instant completedAt, LocalDate reportDate) {
         ImportBatch batch = new ImportBatch(id, reportSection, sourceFile);
         batch.status = status;
         batch.versionNumber = versionNumber;
@@ -84,6 +86,7 @@ public class ImportBatch {
         batch.createdAt = createdAt;
         batch.startedAt = startedAt;
         batch.completedAt = completedAt;
+        batch.reportDate = reportDate;
         return batch;
     }
 
@@ -116,6 +119,15 @@ public class ImportBatch {
         this.activeSectionId = null;
         this.errorMessage = message;
         this.completedAt = Instant.now();
+    }
+
+    public void markMerged() {
+        this.status = ImportStatus.MERGED;
+        this.active = false;
+        this.activeSectionId = null;
+        this.completedAt = Instant.now();
+        this.errorMessage = null;
+        this.errorDetails = null;
     }
 
     public UUID getId() {
@@ -213,6 +225,8 @@ public class ImportBatch {
     public Instant getCompletedAt() {
         return completedAt;
     }
+    public LocalDate getReportDate() { return reportDate; }
+    public void setReportDate(LocalDate reportDate) { this.reportDate = reportDate; }
 
     public void setCompletedAt(Instant completedAt) {
         this.completedAt = completedAt;

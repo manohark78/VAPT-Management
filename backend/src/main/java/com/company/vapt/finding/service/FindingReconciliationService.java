@@ -8,12 +8,14 @@ import com.company.vapt.finding.repository.FindingReconciliationRunRepository;
 import com.company.vapt.ingestion.service.ImportBatchService;
 import com.company.vapt.ingestion.entity.ImportBatch;
 import com.company.vapt.ingestion.service.ImportProcessingException;
+import com.company.vapt.ingestion.repository.ReportImportRecordRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import com.company.vapt.common.logging.SanitizedLogException;
 import org.springframework.stereotype.Service;
 import java.util.UUID;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -26,15 +28,16 @@ public class FindingReconciliationService {
     private final FindingReconciliationRunRepository runs;
     private final PerformanceTimer performanceTimer;
     private final ImportBatchService batches;
+    private final ReportImportRecordRepository reportRecords;
     private final UniversalDashboardCache dashboardCache;
     private final ConcurrentMap<String, ReentrantLock> reportLocks = new ConcurrentHashMap<>();
     public FindingReconciliationService(FindingReconciliationCoordinator coordinator,
             FindingReconciliationWorker worker, FindingReconciliationRunRepository runs,
             PerformanceTimer performanceTimer, ImportBatchService batches,
-            UniversalDashboardCache dashboardCache) {
+            ReportImportRecordRepository reportRecords, UniversalDashboardCache dashboardCache) {
         this.coordinator = coordinator; this.worker = worker;
         this.runs = runs; this.performanceTimer = performanceTimer;
-        this.batches = batches; this.dashboardCache = dashboardCache;
+        this.batches = batches; this.reportRecords = reportRecords; this.dashboardCache = dashboardCache;
     }
     public PublishedReconciliation reconcileAndActivate(
             UUID batchId, String sectionId, String actor) {
@@ -79,6 +82,7 @@ public class FindingReconciliationService {
 
     private FindingReconciliationWorker.ReconciliationResult processUntilComplete(UUID runId) {
         FindingReconciliationRun run = runs.findById(runId).orElseThrow();
+        Set<String> duplicateIdentities = reportRecords.findDuplicateIdentities(run.getImportBatch().getId());
         String previousRun = MDC.get("runId");
         String previousBatch = MDC.get("batchId");
         String previousReport = MDC.get("reportType");
@@ -93,7 +97,7 @@ public class FindingReconciliationService {
                     run.getReconciliationPhase(), run.getLastSourceRowNumber(), startedAt);
             FindingReconciliationWorker.ReconciliationResult result;
             do {
-                result = worker.process(runId);
+                result = worker.process(runId, duplicateIdentities);
             } while (!result.complete());
             log.info("operation=finding.reconciliation event=completed status=SUCCESS runId={} batchId={} reportType={} recordsScanned={} baseline={} added={} carried={} reopened={} unmatched={} missing={} startedAt={} completedAt={} durationMs={}",
                     runId, run.getImportBatch().getId(), run.getReportSection().getId(), result.processedRows(),

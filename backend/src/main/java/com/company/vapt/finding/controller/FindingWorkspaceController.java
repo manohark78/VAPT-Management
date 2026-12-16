@@ -63,11 +63,12 @@ public class FindingWorkspaceController {
     public ResponseEntity<ApiResponse<ReportReconciliationService.Reconciliation>> reconciliation(
             @PathVariable("reportType") String sectionId, @RequestParam(required=false) UUID snapshot1,
             @RequestParam(required=false) UUID snapshot2, @RequestParam(required=false) UUID snapshot3,
-            @RequestParam(required=false) UUID snapshot4, @RequestParam(defaultValue="0") int page,
+            @RequestParam(required=false) UUID snapshot4, @RequestParam(value="snapshots", required=false) List<UUID> snapshots,
+            @RequestParam(defaultValue="0") int page,
             @RequestParam(defaultValue="25") int size, Authentication auth) {
-        List<UUID> snapshots = snapshot1 == null && snapshot2 == null && snapshot3 == null && snapshot4 == null
+        List<UUID> selected = snapshots != null ? snapshots : snapshot1 == null && snapshot2 == null && snapshot3 == null && snapshot4 == null
                 ? List.of() : java.util.Arrays.asList(snapshot1, snapshot2, snapshot3, snapshot4);
-        return ResponseEntity.ok(ApiResponse.ok(reconciliation.reconcile(sectionId, snapshots, auth, page, size), correlation()));
+        return ResponseEntity.ok(ApiResponse.ok(reconciliation.reconcile(sectionId, selected, auth, page, size), correlation()));
     }
 @GetMapping("/api/reports/{reportType}/data")
     public ResponseEntity<ApiResponse<PageResponse<FindingRowDto>>> data(@PathVariable("reportType") String sectionId,Authentication auth,
@@ -78,6 +79,11 @@ public class FindingWorkspaceController {
             @RequestParam(required=false) String severity,@RequestParam(required=false) String compliance,@RequestParam(required=false) String environment,
             @RequestParam(required=false) String query) {
         return ResponseEntity.ok(ApiResponse.ok(workspace.data(sectionId,auth,page,Math.max(1,Math.min(1000,size)),sort,direction,ip,application,appTag,riskRating,severity,compliance,environment,query),correlation()));
+    }
+@GetMapping("/api/reports/{reportType}/data/filter-options")
+    public ResponseEntity<ApiResponse<java.util.Map<String,List<String>>>> dataFilterOptions(
+            @PathVariable("reportType") String sectionId, Authentication auth) {
+        return ResponseEntity.ok(ApiResponse.ok(workspace.filterOptions(sectionId, auth), correlation()));
     }
 @GetMapping("/api/reports/{reportType}/history")
     public ResponseEntity<ApiResponse<PageResponse<FindingRowDto>>> history(@PathVariable("reportType") String sectionId,Authentication auth,
@@ -145,6 +151,13 @@ public class FindingWorkspaceController {
         return ResponseEntity.ok(ApiResponse.ok(new RemediationDto(a.getId(),findingId,
                 FindingRemediationAction.apiActionType(a.getActionType()),a.getSelectedDate(),a.getActorUserId(),a.getCreatedAt()),correlation()));
     }
+    @PostMapping("/api/reports/{reportType}/comments/bulk-remediation")
+    public ResponseEntity<ApiResponse<BulkRemediationDto>> bulkRemediation(@PathVariable("reportType") String sectionId,
+            Authentication auth, @Valid @RequestBody BulkRemediationRequest request) {
+        int updated = workflow.bulkUpdateRemediationForGroup(sectionId, request.ip(), request.application(),
+                request.appTag(), request.riskRating(), request.action(), request.selectedDate(), request.comment(), auth);
+        return ResponseEntity.ok(ApiResponse.ok(new BulkRemediationDto(updated), correlation()));
+    }
     @GetMapping("/api/findings/{findingId}/history")
     public ResponseEntity<ApiResponse<List<FindingHistoryItemDto>>> findingHistory(@PathVariable UUID findingId,Authentication auth) {
         return ResponseEntity.ok(ApiResponse.ok(workflow.history(findingId,auth),correlation()));
@@ -168,6 +181,10 @@ public class FindingWorkspaceController {
     public record EditCommentRequest(@NotBlank @Size(max=10000) String text) { }
     public record CommentRequest(@NotBlank String ipAddress,@NotBlank String applicationName,@NotBlank String appTag,UUID findingId,@NotBlank @Size(max=10000) String text) { }
     public record RemediationRequest(@NotBlank String action,LocalDate selectedDate) { }
+    public record BulkRemediationRequest(String ip, String application, @NotBlank String appTag,
+            @NotBlank String riskRating, @NotBlank String action, LocalDate selectedDate,
+            @jakarta.validation.constraints.Size(max=10000) String comment) { }
+    public record BulkRemediationDto(int updatedCount) { }
     public record RcaRequest(@NotBlank @Size(max=10000) String narrative) { }
     public record RcaReviewRequest(boolean approve,@Size(max=1000) String note) { }
     public record CloseRequest(@NotBlank @Size(max=500) String reason) { }

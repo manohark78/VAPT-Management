@@ -63,12 +63,12 @@ public class ReportRecordEnrichmentRepository {
                 + "where batch_id=:batchId and source_row_number=:sourceRowNumber", parameters);
     }
 
-    public int[] linkFindings(ReportType reportType, UUID batchId, Map<Integer, UUID> findingBySourceRow) {
+    public int[] linkFindings(ReportType reportType, UUID runId, UUID batchId, Map<Integer, UUID> findingBySourceRow) {
         if (findingBySourceRow.isEmpty()) return new int[0];
         List<Object[]> args = findingBySourceRow.entrySet().stream()
-                .map(entry -> new Object[]{entry.getValue(), batchId, entry.getKey()}).toList();
+                .map(entry -> new Object[]{entry.getValue(), runId, batchId, entry.getKey()}).toList();
         return jdbc.getJdbcTemplate().batchUpdate("update " + reportType.name()
-                + "_enrichment_lineage set finding_id=? where batch_id=? and source_row_number=?", args);
+                + "_enrichment_lineage set finding_id=? where run_id=? and batch_id=? and source_row_number=?", args);
     }
 
     public long count() {

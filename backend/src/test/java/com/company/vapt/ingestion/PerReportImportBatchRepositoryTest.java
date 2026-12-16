@@ -12,8 +12,11 @@ import com.company.vapt.report.entity.ReportSection;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jdbc.test.autoconfigure.JdbcTest;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import com.company.vapt.config.EmbeddedPostgresConfiguration;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -24,11 +27,13 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @JdbcTest
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ActiveProfiles("test")
-@Import({ImportBatchRepository.class, ImportBatchStageRepository.class})
+@Import({EmbeddedPostgresConfiguration.class, ImportBatchRepository.class, ImportBatchStageRepository.class})
 class PerReportImportBatchRepositoryTest {
     @Autowired ImportBatchRepository batches;
     @Autowired ImportBatchStageRepository stages;
+    @Autowired JdbcTemplate jdbc;
 
     @Test
     void persistsBatchAndTimelineOnlyInItsReportFamily() {
@@ -59,6 +64,34 @@ class PerReportImportBatchRepositoryTest {
     }
 
     @Test
+    void completeOnlyHistoryFilterExcludesPartialUploadsAndAllowsSameDateBatches() {
+        ReportSection section = new ReportSection("gcp_va", "GCP VA", null, ReconciliationType.UID_BASED, true);
+        java.time.LocalDate date = java.time.LocalDate.now();
+        ImportBatch partial = batch(section, hash(), "partial.csv");
+        partial.setReportDate(date);
+        partial.setCompleteSnapshot(false);
+        ImportBatch complete = batch(section, hash(), "complete.csv");
+        complete.setReportDate(date);
+        complete.setCompleteSnapshot(true);
+        batches.save(partial);
+        batches.save(complete);
+
+        var all = batches.findByReportTypeAndStatusAndCompleteSnapshotOrderByCreatedAtDesc(
+                "gcp_va", null, false, org.springframework.data.domain.PageRequest.of(0, 10));
+        var completeOnly = batches.findByReportTypeAndStatusAndCompleteSnapshotOrderByCreatedAtDesc(
+                "gcp_va", null, true, org.springframework.data.domain.PageRequest.of(0, 10));
+        assertThat(all.getContent()).hasSize(2);
+        assertThat(completeOnly.getContent()).singleElement().satisfies(batch -> {
+            assertThat(batch.isCompleteSnapshot()).isTrue();
+            assertThat(batch.getReportDate()).isEqualTo(date);
+        });
+    }
+
+    private String hash() {
+        return UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
+    }
+
+    @Test
     void uniqueHashLockBlocksDuplicatesAndIsReleasedAfterFailure() {
         String hash = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
         ReportSection section = new ReportSection("gcp_va", "GCP VA", null, ReconciliationType.UID_BASED, true);
@@ -67,8 +100,7 @@ class PerReportImportBatchRepositoryTest {
         batches.save(first);
         ImportBatch duplicate = new ImportBatch(UUID.randomUUID(), section,
                 new SourceFile(UUID.randomUUID(), "renamed.csv", "stored/two.csv", 10, "text/csv", "csv", hash, "test"));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> batches.save(duplicate))
-                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertDuplicateSaveInIsolatedTransaction(duplicate);
 
         first.markFailed("failed", "test");
         batches.save(first);
@@ -77,8 +109,7 @@ class PerReportImportBatchRepositoryTest {
 
         ImportBatch cancelledRetry = new ImportBatch(UUID.randomUUID(), section,
                 new SourceFile(UUID.randomUUID(), "again.csv", "stored/three.csv", 10, "text/csv", "csv", hash, "test"));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> batches.save(cancelledRetry))
-                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertDuplicateSaveInIsolatedTransaction(cancelledRetry);
         retry.markCancelled("test cancellation");
         batches.save(retry);
         assertThat(batches.save(cancelledRetry)).isNotNull();
@@ -104,6 +135,20 @@ class PerReportImportBatchRepositoryTest {
         start.await();
         try { batches.save(batch); return true; }
         catch (org.springframework.dao.DataIntegrityViolationException duplicate) { return false; }
+    }
+
+    private void assertDuplicateSaveInIsolatedTransaction(ImportBatch duplicate) {
+        jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
+            var savepoint = connection.setSavepoint();
+            try {
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> batches.save(duplicate))
+                        .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+            } finally {
+                connection.rollback(savepoint);
+                connection.releaseSavepoint(savepoint);
+            }
+            return null;
+        });
     }
 
     private ImportBatch batch(ReportSection section, String hash, String filename) {

@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @JdbcTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ActiveProfiles("test")
-@Import({ReportFindingRepository.class, ImportBatchRepository.class, FindingEventRepository.class})
+@Import({com.company.vapt.config.EmbeddedPostgresConfiguration.class, ReportFindingRepository.class, ImportBatchRepository.class, FindingEventRepository.class})
 class ReportFindingPersistenceRepositoryTest {
     @Autowired ReportFindingRepository findings;
     @Autowired ImportBatchRepository batches;
