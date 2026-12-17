@@ -28,6 +28,7 @@ public class CmdbLookupProjection {
             Object fieldObject = payload.get("fields");
             if (!(fieldObject instanceof Map<?, ?> fields)) return List.of();
             List<CmdbRecordLookup> rows = new ArrayList<>();
+            java.util.Set<String> seenKeys = new java.util.HashSet<>();
 
             if (INVENTORY_DATASETS.contains(datasetKey)) {
                 // Host / Hostname
@@ -38,12 +39,14 @@ public class CmdbLookupProjection {
                 String host = hostObj == null ? null : hostObj.toString();
                 String normHost = normalizer.normalize("Hostname", host);
                 if (normHost != null && normHost.length() <= MAX_LOOKUP_VALUE_LENGTH) {
-                    rows.add(new CmdbRecordLookup(record.getVersionId(), record.getId(),
+                    addUniqueLookup(rows, seenKeys, new CmdbRecordLookup(record.getVersionId(), record.getId(),
                             record.getSourceRowNumber(), "Hostname", normalizer.hash(normHost), normHost));
                     if (normHost.contains(".")) {
                         String firstLabel = normHost.split("\\.", -1)[0];
-                        rows.add(new CmdbRecordLookup(record.getVersionId(), record.getId(),
-                                record.getSourceRowNumber(), "HostShortLabel", normalizer.hash(firstLabel), firstLabel));
+                        if (!firstLabel.isBlank()) {
+                            addUniqueLookup(rows, seenKeys, new CmdbRecordLookup(record.getVersionId(), record.getId(),
+                                    record.getSourceRowNumber(), "HostShortLabel", normalizer.hash(firstLabel), firstLabel));
+                        }
                     }
                 }
 
@@ -56,22 +59,24 @@ public class CmdbLookupProjection {
                 String fqdn = fqdnObj == null ? null : fqdnObj.toString();
                 String normFqdn = normalizer.normalize("FQDN", fqdn);
                 if (normFqdn != null && normFqdn.length() <= MAX_LOOKUP_VALUE_LENGTH) {
-                    rows.add(new CmdbRecordLookup(record.getVersionId(), record.getId(),
+                    addUniqueLookup(rows, seenKeys, new CmdbRecordLookup(record.getVersionId(), record.getId(),
                             record.getSourceRowNumber(), "FQDN", normalizer.hash(normFqdn), normFqdn));
                     if (normFqdn.contains(".")) {
                         String firstLabel = normFqdn.split("\\.", -1)[0];
-                        rows.add(new CmdbRecordLookup(record.getVersionId(), record.getId(),
-                                record.getSourceRowNumber(), "HostShortLabel", normalizer.hash(firstLabel), firstLabel));
+                        if (!firstLabel.isBlank()) {
+                            addUniqueLookup(rows, seenKeys, new CmdbRecordLookup(record.getVersionId(), record.getId(),
+                                    record.getSourceRowNumber(), "HostShortLabel", normalizer.hash(firstLabel), firstLabel));
+                        }
                     }
                 }
 
-                addLookup(record, fields, "IP Address", "IP Address", rows);
-                addLookup(record, fields, "OwnedBy", "OwnedBy", rows);
-                addLookup(record, fields, "Application ID", "Application ID", rows);
+                addLookup(record, fields, "IP Address", "IP Address", rows, seenKeys);
+                addLookup(record, fields, "OwnedBy", "OwnedBy", rows, seenKeys);
+                addLookup(record, fields, "Application ID", "Application ID", rows, seenKeys);
             } else if ("OWNER_EMAIL_MAPPING".equals(datasetKey)) {
-                addLookup(record, fields, "Preferred Name", "Preferred Name", rows);
+                addLookup(record, fields, "Preferred Name", "Preferred Name", rows, seenKeys);
             } else if ("APPLICATION_INVENTORY".equals(datasetKey)) {
-                addLookup(record, fields, "ApplicationId", "ApplicationId", rows);
+                addLookup(record, fields, "ApplicationId", "ApplicationId", rows, seenKeys);
             }
 
             return rows;
@@ -80,13 +85,20 @@ public class CmdbLookupProjection {
         }
     }
 
-    private void addLookup(CmdbRecord record, Map<?, ?> fields, String fieldKey, String indexKey, List<CmdbRecordLookup> rows) {
+    private void addLookup(CmdbRecord record, Map<?, ?> fields, String fieldKey, String indexKey,
+                           List<CmdbRecordLookup> rows, java.util.Set<String> seenKeys) {
         Object raw = fields.get(fieldKey);
         String value = raw == null ? null : raw.toString();
         String normalized = normalizer.normalize(indexKey, value);
         if (normalized != null && normalized.length() <= MAX_LOOKUP_VALUE_LENGTH) {
-            rows.add(new CmdbRecordLookup(record.getVersionId(), record.getId(),
+            addUniqueLookup(rows, seenKeys, new CmdbRecordLookup(record.getVersionId(), record.getId(),
                     record.getSourceRowNumber(), indexKey, normalizer.hash(normalized), normalized));
+        }
+    }
+
+    private void addUniqueLookup(List<CmdbRecordLookup> rows, java.util.Set<String> seenKeys, CmdbRecordLookup row) {
+        if (seenKeys.add(row.getFieldName() + ":" + row.getValueHash())) {
+            rows.add(row);
         }
     }
 }

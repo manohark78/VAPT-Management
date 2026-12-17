@@ -138,7 +138,7 @@ public class CmdbManagementService {
                 Map<String,Integer> sourceLabels=new HashMap<>();for(int i=0;i<headers.size();i++){String base=headers.get(i).isBlank()?"Column "+(i+1):headers.get(i);int occurrence=sourceLabels.merge(base,1,Integer::sum);source.put(occurrence==1?base:base+" [column "+(i+1)+"]",at(values,i));}
                 mapping.forEach((field,index)->fields.put(field,at(values,index)));
                 String key=fields.get(type.keyField());
-                if(key==null||key.isBlank()||key.length()>1000){counts[2]++;return;}
+                if(key==null||key.isBlank()||key.length()>1000||exceedsInventoryColumnLimits(type,fields)){counts[2]++;return;}
                 mapping.forEach((field,index)->profiles.get(field).accept(fields.get(field)));
                 Map<String,Object> payload=Map.of("fields",fields,"source",source);
                 CmdbRecord record=new CmdbRecord(version.getId(),rowNo+1,key,write(payload));
@@ -158,6 +158,8 @@ public class CmdbManagementService {
             lookupIndexService.ensureIndexed(version.getId());
             return versionDto(versionTransactions.completeAndActivate(version.getId(),sheet,Objects.toString(candidate.get("sheetName"),"CSV"),headerRow+1,write(mappingDetails(mapping,headers)),write(profile),counts[0],counts[1],actor));
         } catch(RuntimeException e){
+            org.slf4j.LoggerFactory.getLogger(CmdbManagementService.class).warn(
+                    "CMDB confirm failed for versionId={} dataset={}: {}", id, version.getDatasetKey(), e.getMessage(), e);
             lookupIndexService.evict(version.getId());
             recordWriter.deleteRows(version.getId());
             return versionDto(versionTransactions.fail(version.getId(),"{\"code\":\"IMPORT_FAILED\",\"message\":\"The dataset could not be validated or persisted.\"}",counts[0],counts[1],Math.max(counts[2],counts[0]-counts[1]),actor));
@@ -216,6 +218,14 @@ public class CmdbManagementService {
     private String extension(String filename){return filename.substring(filename.lastIndexOf('.')).toLowerCase(Locale.ROOT);}
     private List<String> strings(Object obj){if(obj instanceof List<?> l)return l.stream().map(Objects::toString).toList();return List.of();}
     private String at(List<String> values,int index){return index>=0&&index<values.size()?com.company.vapt.workbook.WorkbookReader.cellValue(values.get(index)):null;}
+    private boolean exceedsInventoryColumnLimits(CmdbDatasetType type, Map<String, String> fields) {
+        if (type != CmdbDatasetType.SERVER && type != CmdbDatasetType.NETWORK && type != CmdbDatasetType.GCP) return false;
+        return tooLong(fields.get("IP Address"), 255)
+                || tooLong(fields.get("Environment"), 500)
+                || tooLong(fields.get("Name"), 1000)
+                || tooLong(fields.get("OwnedBy"), 1000);
+    }
+    private boolean tooLong(String value, int max) { return value != null && value.length() > max; }
     private boolean blank(List<String> values){return values.stream().allMatch(v->v==null||v.isBlank());}
     private String normalize(String value){return value==null?"":value.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]","");}
     private Map<String,Object> mappingDetails(Map<String,Integer> mapping,List<String> headers){Map<String,Object> details=new LinkedHashMap<>();mapping.forEach((field,index)->details.put(field,Map.of("sourceColumnIndex",index,"sourceHeader",headers.get(index))));return details;}
