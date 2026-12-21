@@ -1,51 +1,123 @@
 # VAPT Management
 
-For the report upload partial/final workflow and operator troubleshooting, see [Multi-part report uploads](backend/docs/runbooks/multipart-report-uploads.md).
+VAPT Management is an internal application for importing vulnerability assessment and penetration test reports, enriching findings with CMDB data, tracking finding status and remediation, and presenting role-appropriate dashboards.
 
-A modular monolith for managing vulnerability assessment reports, CMDB datasets, enrichment, finding reconciliation, remediation workflows, and reporting.
+The application is a **modular monolith**: one Spring Boot service serves the REST API and the built React application. It currently supports six independent report sections: Internal VA, GCP VA, Wiz VA, Verizon Network PT, Verizon GCP PT, and AppSec PT.
+
+## What it does
+
+- Accepts CSV and Excel report files and records import history and stage progress.
+- Supports multi-part report dates: partial files are staged, then processed with the final complete report.
+- Enriches report rows against versioned CMDB data, including associate email mapping from Owner Email Mapping.
+- Reconciles finding identities between complete report snapshots and records finding lifecycle history.
+- Provides dashboard, Comments, and Data views, with server-side paging and filtering for finding data.
+- Supports individual and bulk comment/remediation updates, audit history, and Excel/PowerPoint exports.
+- Provides CMDB dataset versioning, user and scope administration, and an Executive read-only role.
+
+## Roles
+
+| Role | Access |
+| --- | --- |
+| `ADMIN` | All report views, uploads, exports, user and scope management, CMDB management, and administrative workflows. |
+| `USER` | Report views and finding workflows for findings allowed by assigned IP/application scopes or associate email ownership. |
+| `EXECUTIVE` | Executive Summary and dashboards for all report sections. Comments, Data, exports, uploads, finding actions, and administration are restricted. |
+
+User scope checks are enforced by the backend. `OwnedBy` is a display name; the associate email used for ownership access is resolved through the CMDB Owner Email Mapping dataset.
 
 ## Technology
 
-- Backend: Java 21, Spring Boot, Spring Security, JPA, Flyway, and PostgreSQL. Development and automated tests use embedded PostgreSQL.
-- Frontend: React, TypeScript, and Vite.
+- **Backend:** Java 21, Spring Boot 4.1.2, Spring MVC, Spring Security, Spring Data JPA, JDBC, Flyway, Apache POI, and Micrometer.
+- **Frontend:** React 18, TypeScript, Vite, and Apache ECharts.
+- **Database:** PostgreSQL. The default `dev` profile starts embedded PostgreSQL; automated tests use an isolated embedded PostgreSQL instance.
+- **File storage:** Local application-managed storage outside the web root. Report uploads are limited to 1 GiB by default.
+- **Authentication:** Application-managed accounts, BCrypt password hashes, session cookies, and CSRF protection. Company SSO is not currently integrated.
 
-## Local development
+## Repository layout
 
-Prerequisites: Java 21, Maven, Node.js 26, and npm 11. The Maven wrapper files are not present in the current working copy, so install Maven and use `mvn`.
+```text
+backend/             Spring Boot application, migrations, scripts, and operational docs
+frontend/            React/TypeScript application and Vite configuration
+backend/data/         Local embedded database and stored uploads; do not commit
+logs/                Local application logs; do not commit
+ARCHITECTURE.md      Current as-built architecture
+POSTGRESQL-SETUP.md  Database profiles, migration notes, and setup
+HANDOFF.md           Current implementation handoff and known limitations
+BUGS.md              Open issues and validation status
+```
 
-1. Set `VAPT_ADMIN_INITIAL_PASSWORD` in your shell before the first backend startup. The application does not contain a default administrator password.
-2. **Migration safety:** Flyway uses the PostgreSQL-only V1–V8 migration chain. The former V1–V23 schema is not part of this migration chain; a database created from that schema needs an explicit data conversion before using the redesigned schema. Do not use Flyway `repair` to hide that schema difference. See [PostgreSQL migration setup](POSTGRESQL-SETUP.md).
-3. From `backend`, run `mvn spring-boot:run`. The `dev` profile starts embedded PostgreSQL on port 5432 and stores its data under `backend/data/embedded-postgres-data`.
-4. From `frontend`, run `npm ci` and then `npm run dev`.
-5. Open `http://localhost:3000`.
+## Local development (Windows PowerShell)
 
-The Vite development server proxies API calls to the backend at `http://localhost:8080`. PostgreSQL and uploaded files are stored under `backend/data/` and are intentionally excluded from source control.
+Prerequisites: Java 21, Maven, Node.js, and npm. This repository does not include a Maven wrapper.
 
-The embedded PostgreSQL data directory persists across restarts. Back it up and protect it as sensitive data. Run the backend JVM with `-Xmx2g` or more for large report imports and reconciliation.
+1. In a PowerShell window, set the bootstrap administrator password **before the first backend start**. Keep it out of source control and shell history where possible:
 
-For PostgreSQL setup, use [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md). Current implementation status and validation boundaries are in [HANDOFF.md](HANDOFF.md) and [BUGS.md](BUGS.md).
+   ```powershell
+   $env:VAPT_ADMIN_INITIAL_PASSWORD = '<choose-a-secret>'
+   Set-Location backend
+   mvn spring-boot:run
+   ```
 
-## Performance configuration
+   The default `dev` profile starts embedded PostgreSQL. Its database persists under `backend/data/embedded-postgres-data`. The bootstrap password is only used when the administrator account is first created; it is not reapplied on later starts.
 
-The backend logs slow operations when these configurable limits are exceeded (milliseconds):
+2. In a second PowerShell window, install frontend dependencies and start Vite:
 
-- `VAPT_PERFORMANCE_ENRICHMENT_THRESHOLD_MS` (default `180000`)
-- `VAPT_PERFORMANCE_DASHBOARD_THRESHOLD_MS` (default `2000`)
-- `VAPT_PERFORMANCE_DATA_PAGE_THRESHOLD_MS` (default `1000`)
-- `VAPT_PERFORMANCE_COMMENTS_THRESHOLD_MS` (default `1500`)
-- `VAPT_PERFORMANCE_MONITORING_ENABLED` (default `true`)
+   ```powershell
+   Set-Location frontend
+   npm ci
+   npm run dev
+   ```
 
-Historical lineage archival defaults to 365 days and runs monthly. Configure `VAPT_ARCHIVAL_ENABLED`, `VAPT_ARCHIVAL_RETENTION_DAYS`, and `VAPT_ARCHIVAL_CRON`; see the [archival runbook](backend/docs/runbooks/finding-archival.md). PostgreSQL pool sizing uses `VAPT_DB_POOL_MAX_SIZE`, `VAPT_DB_POOL_MIN_IDLE`, `VAPT_DB_CONNECTION_TIMEOUT_MS`, `VAPT_DB_VALIDATION_TIMEOUT_MS`, and `VAPT_DB_MAX_LIFETIME_MS`.
+3. Open [http://localhost:3000](http://localhost:3000). Vite proxies `/api` and `/actuator` requests to the backend on port 8080.
 
-For the requested post-implementation checks, use the [performance validation guide](backend/docs/performance-validation.md).
+To run the built application from Spring Boot, use `npm run build` from `frontend`. The build type-checks the frontend, creates production assets, and syncs them into `backend/src/main/resources/static`.
 
-## Verification
+## Useful commands
 
-- Backend tests: `mvn test` from `backend`.
-- Frontend production build: `npm run build` from `frontend`.
+| Task | Command | Directory |
+| --- | --- | --- |
+| Start backend with embedded PostgreSQL | `mvn spring-boot:run` | `backend/` |
+| Start frontend dev server | `npm run dev` | `frontend/` |
+| Build and sync frontend assets | `npm run build` | `frontend/` |
+| Run backend tests | `mvn test` | `backend/` |
+| Run frontend tests | `npm test` | `frontend/` |
 
-See [ARCHITECTURE.md](ARCHITECTURE.md), [PRD.md](PRD.md), [IMPLEMENTATION.md](IMPLEMENTATION.md), and [HANDOFF.md](HANDOFF.md) for design, requirements, implementation status, and manual UAT notes.
+The production frontend build is also a TypeScript check. Review [HANDOFF.md](HANDOFF.md) and [BUGS.md](BUGS.md) for the current verification status; a successful frontend build does not verify backend compilation, database behavior, or import performance.
 
-## Sensitive data
+## Database configuration
 
-Do not commit report uploads, CMDB source files, local databases, logs, credentials, or customer data. These are excluded by `.gitignore`.
+The `dev` profile uses embedded PostgreSQL. For an external PostgreSQL database, configure the `postgresql` profile and provide connection credentials outside source control:
+
+```powershell
+$env:SPRING_PROFILES_ACTIVE = 'postgresql'
+$env:VAPT_DB_URL = 'jdbc:postgresql://localhost:5432/vapt_dev'
+$env:VAPT_DB_USERNAME = 'vapt_dev'
+$env:VAPT_DB_PASSWORD = '<secret>'
+Set-Location backend
+mvn spring-boot:run
+```
+
+Flyway uses the PostgreSQL migration chain at `backend/src/main/resources/db/migration/postgresql/` (currently V1–V10). V1 is a fresh-schema baseline; it is **not** an upgrade path from the former V1–V23 schema. Do not point it at a database with the older schema or use Flyway repair to bypass the mismatch. See [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md) before working with an existing database.
+
+## Report import behavior
+
+Import processing currently runs synchronously in the upload request. One heavy report import is allowed per application instance by default; there is no upload queue or scheduling UI. The stages are validation, staging, enrichment, and reconciliation.
+
+Partial reports are staged without changing current findings. Upload the final file for the same report date with **Mark as Complete Report** selected to combine eligible partials and process the complete snapshot once. A complete snapshot may close findings that are absent from it. Review the [multi-part upload runbook](backend/docs/runbooks/multipart-report-uploads.md) before using this workflow.
+
+## Configuration and operations
+
+Important environment variables include:
+
+- `VAPT_ADMIN_INITIAL_PASSWORD` — required when provisioning the first administrator.
+- `VAPT_ALLOWED_EMAIL_DOMAIN` — allowed account domain; defaults to `transunion.com`.
+- `VAPT_STORAGE_ROOT` and `VAPT_STORAGE_MAX_FILE_SIZE_BYTES` — upload storage and limit.
+- `VAPT_IMPORT_MAX_CONCURRENT` — concurrent import limit; defaults to `1`.
+- `VAPT_DB_URL`, `VAPT_DB_USERNAME`, `VAPT_DB_PASSWORD` — external PostgreSQL connection settings.
+- `VAPT_PERFORMANCE_*` — performance monitoring and warning thresholds.
+- `VAPT_ARCHIVAL_*` — historical lineage retention settings.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md), [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md), the [finding archival runbook](backend/docs/runbooks/finding-archival.md), and the [performance validation guide](backend/docs/performance-validation.md).
+
+## Data handling
+
+Treat report files, CMDB inputs, findings, comments, exports, local databases, logs, and credentials as sensitive. Do not commit them. Local data is stored under `backend/data/` and logs under `logs/`; protect and back up these directories according to the internal data-handling policy.
