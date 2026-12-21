@@ -13,6 +13,7 @@ import com.company.vapt.common.exception.ApiError;
 import com.company.vapt.common.exception.ResourceNotFoundException;
 import com.company.vapt.common.exception.ValidationException;
 import com.company.vapt.common.logging.CorrelationIdFilter;
+import com.company.vapt.common.time.TimezoneUtils;
 import com.company.vapt.common.observability.PerformanceTimer;
 import com.company.vapt.ingestion.dto.response.ImportBatchDetailDto;
 import com.company.vapt.ingestion.dto.response.ImportBatchDto;
@@ -124,15 +125,18 @@ public class ImportController {
 
         Instant startedAt = Instant.now();
         String result = "FAILURE";
-        if (!importConcurrencyLimiter.tryAcquire()) {
+        ReportType reportType = reportSectionRegistry.resolve(sectionId);
+        if (!importConcurrencyLimiter.tryAcquire(reportType.getDisplayName())) {
             performanceTimer.recordDuration("import.upload", "UPLOAD", result, Duration.between(startedAt, Instant.now()));
+            String activeReport = importConcurrencyLimiter.activeReportName();
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
-                    "Import processing is at capacity. Retry after an active import finishes.");
+                    (activeReport == null ? "Another report" : activeReport)
+                            + " is currently importing. Wait for it to finish before starting another report.");
         }
         try {
-            if (reportDate != null && reportDate.isAfter(LocalDate.now())) throw new ValidationException("Report date cannot be in the future");
-            ReportType reportType = reportSectionRegistry.resolve(sectionId);
-            LocalDate effectiveReportDate = reportDate == null ? LocalDate.now() : reportDate;
+            LocalDate today = TimezoneUtils.currentDate();
+            if (reportDate != null && reportDate.isAfter(today)) throw new ValidationException("Report date cannot be in the future");
+            LocalDate effectiveReportDate = reportDate == null ? today : reportDate;
             if (importBatchRepository.existsCompleteReportDate(reportType.name(), effectiveReportDate)) {
                 if (!completeSnapshot) {
                     throw new ValidationException("Cannot upload a partial report after a complete report already exists for "
@@ -140,7 +144,7 @@ public class ImportController {
                 }
                 throw new ValidationException("A complete report already exists for " + effectiveReportDate + ".");
             }
-            if (effectiveReportDate.isBefore(LocalDate.now().minusDays(90))) {
+            if (effectiveReportDate.isBefore(today.minusDays(90))) {
                 log.warn("Report date is more than 90 days old: section={} reportDate={}",
                         reportType.name(), effectiveReportDate);
             }

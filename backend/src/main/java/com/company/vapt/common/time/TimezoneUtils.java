@@ -1,6 +1,7 @@
 package com.company.vapt.common.time;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
@@ -12,4 +13,5 @@ public final class TimezoneUtils {
 
     public static String convertUtcToIst(Instant utc) { return utc == null ? null : FORMAT.format(utc); }
     public static String formatApplicationTimestamp(Instant instant) { return convertUtcToIst(instant); }
+    public static LocalDate currentDate() { return LocalDate.now(IST); }
 }

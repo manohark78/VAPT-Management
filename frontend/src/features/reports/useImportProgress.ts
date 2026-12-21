@@ -35,7 +35,6 @@ export function useImportProgress(reportType: string, enabled: boolean) {
     lastFinishedBatchId.current = null;
     hasPolled.current = false;
     if (!enabled) return;
-
     let stopped = false;
     let timer: number | undefined;
     let controller: AbortController | undefined;
@@ -48,6 +47,8 @@ export function useImportProgress(reportType: string, enabled: boolean) {
         const next = response.data || null;
         const finished = next && ['COMMITTED', 'FAILED', 'CANCELLED'].includes(next.status);
         if (finished) {
+          if (window.localStorage.getItem('vapt:active-import-report') === reportType)
+            window.localStorage.removeItem('vapt:active-import-report');
           const isObservedBatch = activeBatchId.current === next.batchId;
           const isNewUnobservedCompletion = hasPolled.current && activeBatchId.current === null
             && lastFinishedBatchId.current !== next.batchId;
@@ -71,10 +72,20 @@ export function useImportProgress(reportType: string, enabled: boolean) {
 
     const progressShouldPoll = () => activeBatchId.current !== null;
     refreshRef.current = () => { if (!stopped) void poll(); };
-    const onImportStarted = () => { activeBatchId.current = 'pending'; void poll(); };
+    const onImportStarted = (event: Event) => {
+      const startedFor = (event as CustomEvent<{ reportType?: string }>).detail?.reportType;
+      if (startedFor !== reportType) return;
+      activeBatchId.current = 'pending';
+      void poll();
+    };
     const onImportFinished = (event: Event) => {
+      const finishedFor = (event as CustomEvent<{ reportType?: string }>).detail?.reportType;
+      if (finishedFor !== reportType) return;
       const committed = (event as CustomEvent<{ committed?: boolean }>).detail?.committed === true;
       activeBatchId.current = null;
+      setProgress(null);
+      if (window.localStorage.getItem('vapt:active-import-report') === reportType)
+        window.localStorage.removeItem('vapt:active-import-report');
       if (timer !== undefined) window.clearTimeout(timer);
       if (committed) setCompletionRevision(value => value + 1);
     };

@@ -11,7 +11,7 @@ public class CreateUserRequest {
     @NotBlank(message = "Full name is required")
     private String fullName;
 
-    @Pattern(regexp = "ADMIN|USER", message = "Role must be either ADMIN or USER")
+    @Pattern(regexp = "ADMIN|USER|EXECUTIVE", message = "Role must be ADMIN, USER, or EXECUTIVE")
     private String role;
 
     public CreateUserRequest() {

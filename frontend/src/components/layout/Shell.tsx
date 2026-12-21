@@ -264,7 +264,7 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
                 <div>
                   <span>Assigned Scope</span>
                   <strong style={{ fontSize: '1.05rem' }}>
-                    {currentUser.role === 'ADMIN' ? 'Universal (All Assets)' : `${currentUser.scopes.length} Asset Scope(s)`}
+                    {currentUser.role === 'ADMIN' || currentUser.role === 'EXECUTIVE' ? 'All report dashboards (read-only)' : `${currentUser.scopes.length} Asset Scope(s)`}
                   </strong>
                   <small className="muted">Enforced by backend on every query</small>
                 </div>

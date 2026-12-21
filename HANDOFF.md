@@ -1,9 +1,23 @@
 # Implementation Handoff Document
 
 **Project:** VAPT Management System - Critical Fixes  
-**Date:** December 16, 2024  
+**Date:** December 20, 2026
 **Implemented By:** Kiro AI Agent  
-**Status:** ✅ COMPLETE - Ready for Testing & Deployment
+**Status:** Historical handoff with a newer source-review update below; pending user validation.
+
+## Latest source-review update — 2026-12-20
+
+Added an `EXECUTIVE` read-only role for HOD accounts: Executive Summary and all report dashboards are available, while comments, data, exports, uploads, finding workflow actions, CMDB, and user management remain unavailable. Executive dashboard summaries use the summary-only endpoint; report dashboard summaries and reconciliation load independently. Data filter options are deferred until Data is opened. The Environment KPI asset filter appears only in Internal VA. First-report baseline creation now bypasses previous-finding and remediation-action lookups and writes finding/presence rows in batches. The 150,000-row log run measured 809.5 seconds in the old baseline reconciliation path; the new path has not yet been measured, and backend compilation is unavailable because Maven is not installed.
+
+Excel export now carries current Data filters and sort order, exports all matching rows, adds latest comment and remediation fields, and includes a formatted `Comments Pivot` sheet matching the IP/application/AppTag severity, comments, and remediation layout. The frontend build must be rerun after this export UI change; backend compilation remains unavailable because Maven is not installed.
+
+The Comments pivot also supports bulk comment-only and remediation-date-only updates for an IP/application/AppTag/risk group, including groups with mixed remediation states. Optional status actions retain the same-state guard. Comments are stored on each finding, so they appear in the originating pivot and remain in individual finding history. Single-finding actions remain available. Runtime validation is pending.
+
+The latest UI review moves bulk actions to the overall Comments and Remediation columns while retaining risk-specific bulk updates in the filtered Data view; Data rows also expose individual comment actions. The mapped table is contained in its own horizontal scroll region. Import progress now polls only the active report section and appears inside the upload dialog; other sections show a report-specific upload lock. The configured default allows one active import at a time. The user-provided log shows a successful 150,000-row Internal VA batch taking 889 seconds end to end, with 809.5 seconds in reconciliation and 40.1 seconds in enrichment. Vite TypeScript/production build passed and synced static assets; no tests were run. Maven is unavailable for backend compilation.
+
+The current working tree also fixes open-only current Data/Comments results, blank compliance filtering, dashboard cache invalidation after scope/remediation changes, login session-ID rotation, and IST-based report-date validation. The upload limit label and AppSec table columns now match the source configuration. Ingestion/staging, enrichment, and reconciliation received bounded-memory and batched-write reductions.
+
+The frontend TypeScript/Vite production build passed and synced its static bundle. The chart code now uses modular ECharts imports and lazy loading: the initial JS chunk is 222.60 kB, with dashboard (14.27 kB), chart engine (381.65 kB), and renderer (176.95 kB) loaded as separate chunks; Vite no longer reports a chunk above its 500 kB advisory threshold. The backend compile could not run because Maven is not installed in this environment. No tests or benchmarks were run. Important design limits remain: uploads process synchronously, reconciliation uses one long outer transaction, complete-snapshot uploads have no large-drop confirmation, and failed uploads do not have a general retry path. See [BUGS.md](BUGS.md) for the current issue list. Older test summaries in this document describe a different source state.
 
 ---
 

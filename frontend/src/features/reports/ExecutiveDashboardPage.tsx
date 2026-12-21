@@ -5,7 +5,6 @@ import { reportApiPath } from './reportApi';
 import { APPSEC_REPORT_ID } from './reportTypes';
 
 interface Dashboard { reportSectionId:string; openFindings:number; closedFindings:number; riskRating:Record<string,number>; remediation:Record<string,number>; }
-interface FullDashboard { dashboard: Dashboard; }
 interface Props { sections:readonly ReportSection[]; onSelect:(id:string)=>void; }
 export const ExecutiveDashboardPage:React.FC<Props> = ({sections,onSelect}) => {
   const general=sections.filter(s=>s.id!==APPSEC_REPORT_ID);
@@ -15,8 +14,8 @@ export const ExecutiveDashboardPage:React.FC<Props> = ({sections,onSelect}) => {
     setLoading(true);
     Promise.all(general.map(async section=>{
       try {
-        const result=await request<ApiResponse<FullDashboard>>(reportApiPath(section.id, 'dashboard/full'), { signal: controller.signal });
-        return [section.id, result.data?.dashboard] as const;
+        const result=await request<ApiResponse<Dashboard>>(reportApiPath(section.id, 'dashboard/summary'), { signal: controller.signal });
+        return [section.id, result.data] as const;
       } catch(e){
         if (!controller.signal.aborted) {
           throw new Error(`${section.name}: ${e instanceof Error?e.message:'dashboard unavailable'}`);

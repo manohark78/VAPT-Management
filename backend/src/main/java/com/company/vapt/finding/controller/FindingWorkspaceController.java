@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.UUID;
 
 @RestController
-@PreAuthorize("hasAnyRole('ADMIN','USER')")
+@PreAuthorize("hasAnyRole('ADMIN','USER','EXECUTIVE')")
 public class FindingWorkspaceController {
     private final FindingWorkspaceService workspace; private final FindingWorkflowService workflow;
     private final ReportReconciliationService reconciliation;
@@ -59,6 +59,17 @@ public class FindingWorkspaceController {
                 appTag, riskRating, compliance, environment, asset, publicFacing), correlation()));
     }
 
+    @GetMapping("/api/reports/{reportType}/dashboard/summary")
+    public ResponseEntity<ApiResponse<DashboardDto>> dashboardSummary(
+            @PathVariable("reportType") String sectionId, Authentication auth,
+            @RequestParam(required=false) String application, @RequestParam(required=false) String appTag,
+            @RequestParam(required=false) String riskRating, @RequestParam(required=false) String compliance,
+            @RequestParam(required=false) String environment, @RequestParam(required=false) String asset,
+            @RequestParam(required=false) String publicFacing) {
+        return ResponseEntity.ok(ApiResponse.ok(unifiedDashboard.getDashboardSummary(sectionId, auth,
+                application, appTag, riskRating, compliance, environment, asset, publicFacing), correlation()));
+    }
+
     @GetMapping("/api/reports/{reportType}/dashboard/reconciliation")
     public ResponseEntity<ApiResponse<ReportReconciliationService.Reconciliation>> reconciliation(
             @PathVariable("reportType") String sectionId, @RequestParam(required=false) UUID snapshot1,
@@ -71,6 +82,7 @@ public class FindingWorkspaceController {
         return ResponseEntity.ok(ApiResponse.ok(reconciliation.reconcile(sectionId, selected, auth, page, size), correlation()));
     }
 @GetMapping("/api/reports/{reportType}/data")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<PageResponse<FindingRowDto>>> data(@PathVariable("reportType") String sectionId,Authentication auth,
             @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="50") int size,
             @RequestParam(defaultValue="observedAt") String sort,@RequestParam(defaultValue="desc") String direction,
@@ -81,29 +93,41 @@ public class FindingWorkspaceController {
         return ResponseEntity.ok(ApiResponse.ok(workspace.data(sectionId,auth,page,Math.max(1,Math.min(1000,size)),sort,direction,ip,application,appTag,riskRating,severity,compliance,environment,query),correlation()));
     }
 @GetMapping("/api/reports/{reportType}/data/filter-options")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<java.util.Map<String,List<String>>>> dataFilterOptions(
             @PathVariable("reportType") String sectionId, Authentication auth) {
         return ResponseEntity.ok(ApiResponse.ok(workspace.filterOptions(sectionId, auth), correlation()));
     }
 @GetMapping("/api/reports/{reportType}/history")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<PageResponse<FindingRowDto>>> history(@PathVariable("reportType") String sectionId,Authentication auth,
             @RequestParam(required=false) Instant asOf,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="50") int size) {
         return ResponseEntity.ok(ApiResponse.ok(workspace.history(sectionId,auth,asOf,page,size),correlation()));
     }
 @GetMapping("/api/reports/{reportType}/comments")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<PageResponse<FindingCommentDto>>> comments(@PathVariable("reportType") String sectionId,Authentication auth,
             @RequestParam String ip,@RequestParam String application,@RequestParam String appTag,
             @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="50") int size) {
         return ResponseEntity.ok(ApiResponse.ok(workflow.comments(sectionId,ip,application,appTag,auth,page,size),correlation()));
     }
 @GetMapping("/api/reports/{reportType}/comments/ips")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<PageResponse<CommentIpDto>>> commentIps(@PathVariable("reportType") String sectionId,
             Authentication auth, @RequestParam(defaultValue="0") int page,
             @RequestParam(defaultValue="50") int size) {
         return ResponseEntity.ok(ApiResponse.ok(workspace.commentIps(sectionId,auth,page,size),correlation()));
     }
 
+@GetMapping("/api/reports/{reportType}/comments/ips/summary")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
+    public ResponseEntity<ApiResponse<FindingWorkspaceService.CommentIpSummary>> commentIpSummary(
+            @PathVariable("reportType") String sectionId, Authentication auth) {
+        return ResponseEntity.ok(ApiResponse.ok(workspace.commentIpSummary(sectionId,auth),correlation()));
+    }
+
 @GetMapping("/api/reports/{reportType}/comments/applications")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<PageResponse<CommentApplicationDto>>> commentApplications(@PathVariable("reportType") String sectionId,
             @RequestParam String ip, Authentication auth, @RequestParam(defaultValue="0") int page,
             @RequestParam(defaultValue="50") int size) {
@@ -111,6 +135,7 @@ public class FindingWorkspaceController {
     }
 
 @GetMapping("/api/reports/{reportType}/comments/groups")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<PageResponse<CommentGroupDto>>> commentGroups(@PathVariable("reportType") String sectionId,Authentication auth,
             @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="50") int size,
             @RequestParam(required=false) String ip,@RequestParam(required=false) String application,
@@ -120,25 +145,30 @@ public class FindingWorkspaceController {
         return ResponseEntity.ok(ApiResponse.ok(workspace.commentGroups(sectionId,auth,page,size,ip,application,appTag,riskRating,severity,compliance,environment,query),correlation()));
     }
 @PostMapping("/api/reports/{reportType}/comments")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<FindingCommentDto>> addComment(@PathVariable("reportType") String sectionId,Authentication auth,@Valid @RequestBody CommentRequest request) {
         var saved=workflow.addComment(sectionId,request.ipAddress(),request.applicationName(),request.appTag(),request.findingId(),request.text(),auth);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(saved,correlation()));
     }
     @PutMapping("/api/findings/comments/{commentId}")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<FindingCommentDto>> editComment(@PathVariable UUID commentId, Authentication auth, @Valid @RequestBody EditCommentRequest request) {
         return ResponseEntity.ok(ApiResponse.ok(workflow.editComment(commentId,request.text(),auth),correlation()));
     }
     @DeleteMapping("/api/findings/comments/{commentId}")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<String>> deleteComment(@PathVariable UUID commentId, Authentication auth) {
         workflow.deleteComment(commentId,auth);
         return ResponseEntity.ok(ApiResponse.ok("DELETED",correlation()));
     }
     @GetMapping("/api/findings/comments/{commentId}/history")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<List<FindingCommentRevisionDto>>> commentHistory(@PathVariable UUID commentId, Authentication auth) {
         return ResponseEntity.ok(ApiResponse.ok(workflow.commentHistory(commentId,auth),correlation()));
     }
 
     @GetMapping("/api/findings/{findingId}/comments")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<PageResponse<FindingCommentDto>>> findingComments(@PathVariable UUID findingId,
             Authentication auth, @RequestParam(defaultValue="0") int page,
             @RequestParam(defaultValue="50") int size) {
@@ -146,27 +176,34 @@ public class FindingWorkspaceController {
     }
 
     @PostMapping("/api/findings/{findingId}/remediation")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<RemediationDto>> remediation(@PathVariable UUID findingId,Authentication auth,@Valid @RequestBody RemediationRequest request) {
         FindingRemediationAction a=workflow.updateRemediation(findingId,request.action(),request.selectedDate(),auth);
+        unifiedDashboard.invalidate(a.getFinding().getReportSection().getId());
         return ResponseEntity.ok(ApiResponse.ok(new RemediationDto(a.getId(),findingId,
                 FindingRemediationAction.apiActionType(a.getActionType()),a.getSelectedDate(),a.getActorUserId(),a.getCreatedAt()),correlation()));
     }
     @PostMapping("/api/reports/{reportType}/comments/bulk-remediation")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<BulkRemediationDto>> bulkRemediation(@PathVariable("reportType") String sectionId,
             Authentication auth, @Valid @RequestBody BulkRemediationRequest request) {
         int updated = workflow.bulkUpdateRemediationForGroup(sectionId, request.ip(), request.application(),
                 request.appTag(), request.riskRating(), request.action(), request.selectedDate(), request.comment(), auth);
+        unifiedDashboard.invalidate(sectionId);
         return ResponseEntity.ok(ApiResponse.ok(new BulkRemediationDto(updated), correlation()));
     }
     @GetMapping("/api/findings/{findingId}/history")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<List<FindingHistoryItemDto>>> findingHistory(@PathVariable UUID findingId,Authentication auth) {
         return ResponseEntity.ok(ApiResponse.ok(workflow.history(findingId,auth),correlation()));
     }
     @PostMapping("/api/findings/{findingId}/rca")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<FindingRcaDto>> submitRca(@PathVariable UUID findingId,Authentication auth,@Valid @RequestBody RcaRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(workflow.submitRca(findingId,request.narrative(),auth),correlation()));
     }
     @PostMapping("/api/admin/findings/{findingId}/rca/{rcaId}/review")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<FindingRcaDto>> reviewRca(@PathVariable UUID findingId,@PathVariable UUID rcaId,Authentication auth,@Valid @RequestBody RcaReviewRequest request) {
         return ResponseEntity.ok(ApiResponse.ok(workflow.reviewRca(findingId,rcaId,request.approve(),request.note(),auth),correlation()));
     }
@@ -182,7 +219,7 @@ public class FindingWorkspaceController {
     public record CommentRequest(@NotBlank String ipAddress,@NotBlank String applicationName,@NotBlank String appTag,UUID findingId,@NotBlank @Size(max=10000) String text) { }
     public record RemediationRequest(@NotBlank String action,LocalDate selectedDate) { }
     public record BulkRemediationRequest(String ip, String application, @NotBlank String appTag,
-            @NotBlank String riskRating, @NotBlank String action, LocalDate selectedDate,
+            String riskRating, String action, LocalDate selectedDate,
             @jakarta.validation.constraints.Size(max=10000) String comment) { }
     public record BulkRemediationDto(int updatedCount) { }
     public record RcaRequest(@NotBlank @Size(max=10000) String narrative) { }

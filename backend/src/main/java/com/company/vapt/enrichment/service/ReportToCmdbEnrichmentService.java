@@ -156,43 +156,38 @@ public class ReportToCmdbEnrichmentService {
             primedCache = universalCmdbCache.prime(run);
             accumulate(durations, "CACHE_PRIME", stageStarted);
 
-            stage = "LOAD_SOURCE_ROWS";
-            List<ReportImportRecord> allSourceRows = new ArrayList<>();
             int lastRow = 0;
+            final UniversalCmdbCache.PrimedCache activeCache = primedCache;
             while (true) {
+                stage = "LOAD_SOURCE_ROWS";
                 List<ReportImportRecord> page = reportRecords
                         .findByImportBatchIdAndSourceRowNumberGreaterThanOrderBySourceRowNumberAsc(
                                 run.getImportBatch().getId(), lastRow,
                                 org.springframework.data.domain.PageRequest.of(0, 5000));
+                accumulate(durations, "LOAD_SOURCE_ROWS", stageStarted);
                 if (page.isEmpty()) break;
-                allSourceRows.addAll(page);
                 lastRow = page.getLast().getSourceRowNumber();
+                stage = "PARALLEL_ENRICH";
+                List<ChunkOutput> chunkOutputs = parallelEngine.processInParallel(
+                        run.getReportType(), page,
+                        chunk -> enrichChunk(run, chunk, activeCache));
+                List<ReportRecordEnrichment> entities = new ArrayList<>(page.size());
+                long pageMatched = 0L;
+                long pageUnmatched = 0L;
+                long pageAmbiguous = 0L;
+                for (ChunkOutput out : chunkOutputs) {
+                    entities.addAll(out.entities());
+                    pageMatched += out.matched();
+                    pageUnmatched += out.unmatched();
+                    pageAmbiguous += out.ambiguous();
+                }
+                accumulate(durations, "PARALLEL_ENRICH", stageStarted);
+
+                stage = "BULK_WRITE";
+                bulkWriter.writeAll(run.getId(), entities, pageMatched, pageUnmatched, pageAmbiguous);
+                countRows(run.getReportType(), pageMatched, pageUnmatched, pageAmbiguous);
+                accumulate(durations, "BULK_WRITE", stageStarted);
             }
-            accumulate(durations, "LOAD_SOURCE_ROWS", stageStarted);
-
-            stage = "PARALLEL_ENRICH";
-            final UniversalCmdbCache.PrimedCache activeCache = primedCache;
-            List<ChunkOutput> chunkOutputs = parallelEngine.processInParallel(
-                    run.getReportType(),
-                    allSourceRows,
-                    chunk -> enrichChunk(run, chunk, activeCache));
-
-            List<ReportRecordEnrichment> allEntities = new ArrayList<>(allSourceRows.size());
-            long totalMatched = 0L;
-            long totalUnmatched = 0L;
-            long totalAmbiguous = 0L;
-            for (ChunkOutput out : chunkOutputs) {
-                allEntities.addAll(out.entities());
-                totalMatched += out.matched();
-                totalUnmatched += out.unmatched();
-                totalAmbiguous += out.ambiguous();
-            }
-            accumulate(durations, "PARALLEL_ENRICH", stageStarted);
-
-            stage = "BULK_WRITE";
-            bulkWriter.writeAll(run.getId(), allEntities, totalMatched, totalUnmatched, totalAmbiguous);
-            countRows(run.getReportType(), totalMatched, totalUnmatched, totalAmbiguous);
-            accumulate(durations, "BULK_WRITE", stageStarted);
 
             finalizer.complete(run.getId(), durations);
             primedCache.logStatistics(run.getId(), run.getReportType());

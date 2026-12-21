@@ -8,6 +8,7 @@ import com.company.vapt.user.dto.request.CreateUserRequest;
 import com.company.vapt.user.dto.response.AdminCreatedUserDto;
 import com.company.vapt.user.dto.response.UserScopeDto;
 import com.company.vapt.user.service.UserScopeService;
+import com.company.vapt.finding.service.UnifiedDashboardService;
 import jakarta.validation.Valid;
 import org.slf4j.MDC;
 import org.springframework.http.ResponseEntity;
@@ -23,9 +24,11 @@ import java.util.List;
 public class AdminUserController {
 
     private final UserScopeService userScopeService;
+    private final UnifiedDashboardService dashboardService;
 
-    public AdminUserController(UserScopeService userScopeService) {
+    public AdminUserController(UserScopeService userScopeService, UnifiedDashboardService dashboardService) {
         this.userScopeService = userScopeService;
+        this.dashboardService = dashboardService;
     }
 
     @GetMapping
@@ -64,6 +67,7 @@ public class AdminUserController {
         String correlationId = getCorrelationId();
         String adminActor = authentication != null ? authentication.getName() : "ADMIN";
         UserScopeDto scope = userScopeService.assignScope(userId, request, adminActor);
+        dashboardService.invalidateAll();
         return ResponseEntity.ok(ApiResponse.ok(scope, correlationId));
     }
 
@@ -74,6 +78,7 @@ public class AdminUserController {
         String correlationId = getCorrelationId();
         String adminActor = authentication != null ? authentication.getName() : "ADMIN";
         userScopeService.removeScope(scopeId, adminActor);
+        dashboardService.invalidateAll();
         return ResponseEntity.ok(ApiResponse.ok("Scope removed successfully", correlationId));
     }
 

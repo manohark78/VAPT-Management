@@ -123,7 +123,7 @@ public class FindingReconciliationWorker {
             }
 
             Map<String, List<Finding>> candidatesByIdentity = new HashMap<>();
-            if (!validIdentities.isEmpty()) {
+            if (!baseline && !validIdentities.isEmpty()) {
                 for (Finding finding : currentFindings.findByIdentityIn(com.company.vapt.report.domain.ReportType.valueOf(sectionId), validIdentities)) {
                     candidatesByIdentity.computeIfAbsent(finding.getSourceUid(), ignored -> new ArrayList<>())
                             .add(finding);
@@ -143,10 +143,8 @@ public class FindingReconciliationWorker {
             ImportBatch batchRef = batch;
             Set<UUID> knownFindingIds = candidatesByIdentity.values().stream().flatMap(List::stream)
                     .map(Finding::getId).collect(java.util.stream.Collectors.toSet());
-            Set<UUID> priorActionIds = knownFindingIds.isEmpty() ? Set.of()
-                    : remediationActions.findByFindingIdIn(knownFindingIds).stream()
-                        .filter(action -> !"REMEDIATION_DATE".equals(action.getActionType()))
-                        .map(action -> action.getFinding().getId()).collect(java.util.stream.Collectors.toSet());
+            Set<UUID> priorActionIds = baseline ? Set.of() : remediationActions.findIdsWithExistingAction(
+                    com.company.vapt.report.domain.ReportType.valueOf(sectionId), knownFindingIds);
             List<FindingEvent> eventChunk = new ArrayList<>(sourceChunk.size());
             List<ReportFindingRepository.BatchWrite> findingWrites = new ArrayList<>(sourceChunk.size());
             Map<Integer, UUID> findingBySourceRow = new LinkedHashMap<>();
@@ -201,7 +199,8 @@ public class FindingReconciliationWorker {
                         source, classification, observedAt, run.getActorUserId(), null));
             }
             com.company.vapt.report.domain.ReportType reportType = com.company.vapt.report.domain.ReportType.valueOf(sectionId);
-            currentFindings.applyBatch(reportType, batchId, findingWrites);
+            if (baseline) currentFindings.insertBaselineBatch(reportType, batchId, findingWrites);
+            else currentFindings.applyBatch(reportType, batchId, findingWrites);
             if (enrichmentRunId != null) enrichments.linkFindings(reportType, enrichmentRunId, batchId, findingBySourceRow);
             if (!rowOutcomes.isEmpty()) batches.mergeDiagnostics(batchId, Map.of("rowOutcomes", rowOutcomes));
             events.saveAll(eventChunk);
@@ -253,7 +252,6 @@ public class FindingReconciliationWorker {
                     ImportBatch batchRef = batch;
                     finding.close(run.getActorUserId(),
                             "Absent from the latest report; automatically resolved by report reconciliation.", at);
-                    currentFindings.updateLifecycle(reportType, finding, batchId);
                     missingPresence.add(new ReportFindingRepository.Presence(finding.getId(), "MISSING_FROM_COMPLETE_SNAPSHOT"));
                     missingEvents.add(new FindingEvent(UUID.randomUUID(), finding, batchRef, null,
                             "MISSING_FROM_COMPLETE_SNAPSHOT", at, run.getActorUserId(),
@@ -263,6 +261,7 @@ public class FindingReconciliationWorker {
                     missingEvents.add(new FindingEvent(UUID.randomUUID(), finding, batchRef, null,
                             "RESOLVED", at, run.getActorUserId(), "Automatically resolved by report reconciliation."));
                 }
+                currentFindings.updateLifecycleBatch(reportType,missing,batchId);
                 currentFindings.recordPresence(reportType, batchId, missingPresence);
                 events.saveAll(missingEvents);
                 missingRows += missing.size();

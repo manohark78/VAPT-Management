@@ -30,19 +30,30 @@ public class ReportFindingRepository {
 
     public ReportFindingRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
+    public List<String> findMappedOwnerEmails(ReportType type, UUID batchId) {
+        String sql = "select distinct lower(trim(f.owner_email)) from " + findingTable(type) + " f "
+                + "join " + type.name() + "_batch_presence_all p on p.finding_id=f.id "
+                + "where p.batch_id=? and p.classification not in ('MISSING_FROM_COMPLETE_SNAPSHOT','RESOLVED') "
+                + "and f.owner_email is not null and trim(f.owner_email)<>'' "
+                + "and lower(trim(f.owner_email))<>'unidentified' and position('@' in f.owner_email)>1 "
+                + "order by lower(trim(f.owner_email))";
+        return jdbc.queryForList(sql, String.class, batchId);
+    }
+
     /** Finds only open findings visible to this actor in the requested remediation group. */
     public List<UUID> findCurrentFindingIdsForRemediationGroup(ReportType type, String appTag, String riskRating,
             String ip, String application, boolean admin, Long userId) {
         String sql = "select f.id from " + findingTable(type) + " f where f.lifecycle_state='OPEN' "
-                + "and lower(f.app_tag)=lower(?) and lower(f.risk_rating)=lower(?) "
+                + "and lower(f.app_tag)=lower(?) and (? is null or lower(f.risk_rating)=lower(?)) "
                 + "and (? is null or lower(f.ip_address)=lower(?)) "
                 + "and (? is null or lower(f.application_name)=lower(?)) "
                 + "and (?=true or exists (select 1 from user_scope s where s.user_id=? and "
                 + "((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) "
-                + "or (s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) "
+                + "or (s.application_name is not null and lower(s.application_name)=lower(f.application_name)))) "
+                + "or (f.owner_email is not null and lower(trim(f.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=?))) "
                 + "order by f.id";
-        return jdbc.query(sql, (rs, row) -> rs.getObject(1, UUID.class), appTag, riskRating,
-                ip, ip, application, application, admin, userId);
+        return jdbc.query(sql, (rs, row) -> rs.getObject(1, UUID.class), appTag, riskRating, riskRating,
+                ip, ip, application, application, admin, userId, userId);
     }
 
 
@@ -126,6 +137,38 @@ public class ReportFindingRepository {
         if (!newPresence.isEmpty()) jdbc.batchUpdate("insert into " + presenceTable + " (finding_id,batch_id,classification) values (?,?,?)", newPresence);
     }
 
+    /** Inserts a first-report baseline without querying for prior findings or field deltas. */
+    public void insertBaselineBatch(ReportType type, UUID batchId, List<BatchWrite> writes) {
+        if (writes.isEmpty()) return;
+        String table = findingTable(type);
+        String identityColumn = type.getIdentityColumn();
+        List<String> columns = new ArrayList<>(List.of("id", identityColumn));
+        columns.addAll(TRACKED_FIELDS);
+        columns.addAll(List.of("lifecycle_state", "first_seen_batch_id", "last_seen_batch_id", "closed_batch_id",
+                "reopen_count", "enrichment_batch_id", "created_at", "updated_at", "closed_at",
+                "closed_by_user_id", "closed_reason"));
+        List<Object[]> inserts = new ArrayList<>(writes.size());
+        List<Object[]> presence = new ArrayList<>(writes.size());
+        Instant now = Instant.now();
+        for (BatchWrite write : writes) {
+            Finding finding = write.finding();
+            Map<String,Object> values = values(write.snapshot());
+            values.put("enrichment_run_id", write.enrichmentRunId());
+            List<Object> args = new ArrayList<>(columns.size());
+            args.add(finding.getId());
+            args.add(finding.getSourceUid());
+            for (String field : TRACKED_FIELDS) args.add(values.get(field));
+            args.add("OPEN"); args.add(batchId); args.add(batchId); args.add(null); args.add(0);
+            args.add(batchId); args.add(Timestamp.from(finding.getCreatedAt())); args.add(Timestamp.from(now));
+            args.add(null); args.add(null); args.add(null);
+            inserts.add(args.toArray());
+            presence.add(new Object[]{finding.getId(), batchId, write.classification()});
+        }
+        jdbc.batchUpdate("insert into " + table + " (" + String.join(",", columns) + ") values ("
+                + String.join(",", Collections.nCopies(columns.size(), "?")) + ")", inserts);
+        jdbc.batchUpdate("insert into " + type.name() + "_batch_presence (finding_id,batch_id,classification) values (?,?,?)", presence);
+    }
+
     private static String updateSql(String table) {
         List<String> sets = new ArrayList<>();
         for (String field : TRACKED_FIELDS) sets.add(field + "=?");
@@ -176,9 +219,28 @@ public class ReportFindingRepository {
                 Timestamp.from(finding.getUpdatedAt()), finding.getLifecycleState(), finding.getId());
     }
 
+    public void updateLifecycleBatch(ReportType type, Collection<Finding> findings, UUID batchId) {
+        if (findings == null || findings.isEmpty()) return;
+        String sql = "update " + findingTable(type)
+                + " set lifecycle_state=?,closed_batch_id=?,closed_at=?,closed_by_user_id=?,closed_reason=?,updated_at=?,"
+                + "reopen_count=case when lifecycle_state='CLOSED' and ?='OPEN' then reopen_count+1 else reopen_count end where id=?";
+        int batchSize=Math.min(500,findings.size());
+        jdbc.batchUpdate(sql,findings,batchSize,(ps,finding)->{
+            String state=finding.getLifecycleState();
+            ps.setString(1,state);
+            ps.setObject(2,"CLOSED".equals(state)?batchId:null);
+            ps.setTimestamp(3,timestamp(finding.getClosedAt()));
+            ps.setString(4,finding.getClosedByUserId());
+            ps.setString(5,finding.getClosedReason());
+            ps.setTimestamp(6,Timestamp.from(finding.getUpdatedAt()));
+            ps.setString(7,state);
+            ps.setObject(8,finding.getId());
+        });
+    }
+
     public boolean existsCurrentContext(ReportType type,String ip,String application,String tag,boolean admin,Long userId) {
-        String sql="select count(*) from "+findingTable(type)+" f where lower(f.ip_address)=lower(?) and lower(f.application_name)=lower(?) and lower(f.app_tag)=lower(?) and (?=true or exists(select 1 from user_scope s where s.user_id=? and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or (s.application_name is not null and lower(s.application_name)=lower(f.application_name)))))";
-        return jdbc.queryForObject(sql,Long.class,ip,application,tag,admin,userId)>0;
+        String sql="select count(*) from "+findingTable(type)+" f where lower(f.ip_address)=lower(?) and lower(f.application_name)=lower(?) and lower(f.app_tag)=lower(?) and (?=true or exists(select 1 from user_scope s where s.user_id=? and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or (s.application_name is not null and lower(s.application_name)=lower(f.application_name)))) or (f.owner_email is not null and lower(trim(f.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=?)))";
+        return jdbc.queryForObject(sql,Long.class,ip,application,tag,admin,userId,userId)>0;
     }
 
     public Optional<UUID> latestMissingBatch(ReportType type,UUID findingId) {

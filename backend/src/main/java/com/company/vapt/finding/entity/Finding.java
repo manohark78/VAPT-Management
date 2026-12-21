@@ -20,12 +20,12 @@ import java.util.UUID;
 @BatchSize(size = 100)
 @Immutable
 @Subselect("""
-        select id,'internal_va' as report_section_id,coalesce(uid,record_id) as source_uid,lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag from internal_va_finding
-        union all select id,'gcp_va',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag from gcp_va_finding
-        union all select id,'wiz_va',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag from wiz_va_finding
-        union all select id,'verizon_network_pt',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag from verizon_network_pt_finding
-        union all select id,'verizon_gcp_pt',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag from verizon_gcp_pt_finding
-        union all select id,'appsec_findings_pt',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag from appsec_findings_pt_finding
+        select id,'internal_va' as report_section_id,coalesce(uid,record_id) as source_uid,lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag,owner_email from internal_va_finding
+        union all select id,'gcp_va',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag,owner_email from gcp_va_finding
+        union all select id,'wiz_va',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag,owner_email from wiz_va_finding
+        union all select id,'verizon_network_pt',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag,owner_email from verizon_network_pt_finding
+        union all select id,'verizon_gcp_pt',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag,owner_email from verizon_gcp_pt_finding
+        union all select id,'appsec_findings_pt',coalesce(uid,record_id),lifecycle_state,created_at,updated_at,closed_at,closed_by_user_id,closed_reason,ip_address,application_name,app_tag,owner_email from appsec_findings_pt_finding
         """)
 @Synchronize({"internal_va_finding","gcp_va_finding","wiz_va_finding","verizon_network_pt_finding","verizon_gcp_pt_finding","appsec_findings_pt_finding"})
 public class Finding {
@@ -61,6 +61,7 @@ public class Finding {
     @Column(name = "ip_address") private String ipAddress;
     @Column(name = "application_name") private String applicationName;
     @Column(name = "app_tag") private String appTag;
+    @Column(name = "owner_email") private String ownerEmail;
 
     protected Finding() { }
 
@@ -85,6 +86,7 @@ public class Finding {
     public String getIpAddress() { return ipAddress; }
     public String getApplicationName() { return applicationName; }
     public String getAppTag() { return appTag; }
+    public String getOwnerEmail() { return ownerEmail; }
     public void restoreLifecycle(String state, Instant updated, Instant closedAt, String closedBy, String reason) {
         this.lifecycleState = state;
         this.updatedAt = updated;

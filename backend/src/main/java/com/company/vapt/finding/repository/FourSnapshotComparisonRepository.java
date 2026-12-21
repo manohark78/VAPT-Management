@@ -154,7 +154,8 @@ public class FourSnapshotComparisonRepository {
                 + "from " + presenceTable + " p "
                 + "join " + findingTable + " f on f.id=p.finding_id "
                 + "where p.batch_id in (:batchIds) "
-                + "and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or (s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) "
+                + "and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or (s.application_name is not null and lower(s.application_name)=lower(f.application_name)))) "
+                + "or (f.owner_email is not null and lower(trim(f.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=:userId))) "
                 + "), pivot_rows as (select finding_id, identity_key");
         for (int i = 0; i < 4; i++) {
             sql.append(",max(case when batch_id=:s").append(i)

@@ -176,6 +176,14 @@ public class FindingWorkspaceService {
     }
 
     @Transactional(readOnly=true)
+    public CommentIpSummary commentIpSummary(String sectionId, Authentication auth) {
+        String section=resolve(sectionId); UserContext user=context(auth);
+        requireCommentsEnabled(section);
+        long[] counts=findingReads.commentIpSummary(section,user.admin(),user.userId());
+        return new CommentIpSummary(counts[0],counts[1]);
+    }
+
+    @Transactional(readOnly=true)
     public PageResponse<CommentApplicationDto> commentApplications(String sectionId, String ipAddress,
             Authentication auth, int page, int size) {
         long started=System.nanoTime();
@@ -232,8 +240,11 @@ public class FindingWorkspaceService {
     public UserContext context(Authentication auth) {
         if(auth==null || auth.getName()==null) throw new org.springframework.security.access.AccessDeniedException("Authentication required");
         AppUser user=users.findByEmail(auth.getName().trim().toLowerCase(Locale.ROOT)).orElseThrow(()->new ResourceNotFoundException("User",auth.getName()));
-        boolean admin="ADMIN".equalsIgnoreCase(user.getRole());
-        return new UserContext(user.getId(),user.getId().toString(),admin);
+        // Executive accounts have global read access to dashboards only. Their write and
+        // finding workspace endpoints are blocked at the controller method level.
+        boolean globalDashboardScope="ADMIN".equalsIgnoreCase(user.getRole())
+                || "EXECUTIVE".equalsIgnoreCase(user.getRole());
+        return new UserContext(user.getId(),user.getId().toString(),globalDashboardScope);
     }
     private String resolve(String sectionId) { String id=sections.resolve(sectionId).name(); if(!SECTIONS.contains(id)) throw new ValidationException("Unsupported report section: " + id); return id; }
     private String blankToNull(String value) { return value==null||value.isBlank()?null:value.trim(); }
@@ -280,4 +291,5 @@ public class FindingWorkspaceService {
     }
     private void duration(String name,String section,String result,long started) { timer.recordDuration(name,section,result,java.time.Duration.ofNanos(Math.max(0,System.nanoTime()-started))); }
     public record UserContext(Long userId,String actorId,boolean admin) { }
+    public record CommentIpSummary(long totalIps,long totalRecords) { }
 }

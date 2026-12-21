@@ -54,9 +54,9 @@ management:
 
 vapt:
   ingestion:
-    max-concurrent: ${VAPT_IMPORT_MAX_CONCURRENT:2}
+    max-concurrent: ${VAPT_IMPORT_MAX_CONCURRENT:1}
   security:
-    admin-initial-password: ${VAPT_ADMIN_INITIAL_PASSWORD:mk123}
+    admin-initial-password: ${VAPT_ADMIN_INITIAL_PASSWORD:}
     allowed-email-domain: ${VAPT_ALLOWED_EMAIL_DOMAIN:transunion.com}
     activation-token-ttl-hours: ${VAPT_ACTIVATION_TOKEN_TTL_HOURS:24}
   storage:

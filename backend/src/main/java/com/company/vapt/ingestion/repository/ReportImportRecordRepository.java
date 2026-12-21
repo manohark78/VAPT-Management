@@ -111,15 +111,11 @@ public class ReportImportRecordRepository {
     public int scrubDuplicateSourceValues(UUID batchId) {
         ReportType type = reportType(batchId);
         String column = type.getStageIdentityColumn();
-        List<String> duplicates = jdbc.query("select " + column + " from " + stage(type)
-                        + " where batch_id=? and " + column + " is not null group by " + column + " having count(*)>1",
-                (rs,n) -> rs.getString(1), batchId);
-        if (duplicates.isEmpty()) return 0;
-        String marks = String.join(",", Collections.nCopies(duplicates.size(), "?"));
-        String sql = "update " + stage(type) + " set source_values=? where batch_id=? and " + column + " in (" + marks + ")";
-        Object[] args = new Object[duplicates.size()+2]; args[0]="{\"_outcome\":\"DUPLICATE_UID\"}"; args[1]=batchId;
-        for(int i=0;i<duplicates.size();i++)args[i+2]=duplicates.get(i);
-        return jdbc.update(sql,args);
+        String sql = "update " + stage(type) + " staged set source_values=? where staged.batch_id=? and staged." + column
+                + " is not null and staged." + column + " in (select duplicate_identity." + column + " from " + stage(type)
+                + " duplicate_identity where duplicate_identity.batch_id=? and duplicate_identity." + column
+                + " is not null group by duplicate_identity." + column + " having count(*)>1)";
+        return jdbc.update(sql, "{\"_outcome\":\"DUPLICATE_UID\"}", batchId, batchId);
     }
 
     public long count() {

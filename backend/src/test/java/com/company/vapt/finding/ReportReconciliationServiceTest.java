@@ -36,7 +36,7 @@ class ReportReconciliationServiceTest {
         when(sections.resolve("gcp_va")).thenReturn(ReportType.gcp_va);
         when(batches.getCommittedVersions(ReportType.gcp_va)).thenReturn(versions);
         when(workspace.context(authentication)).thenReturn(new FindingWorkspaceService.UserContext(2L, "2", true));
-        when(trends.findByBatches(ReportType.gcp_va, ids)).thenReturn(java.util.Map.of(
+        when(trends.findByBatches(ReportType.gcp_va, ids, true, 2L)).thenReturn(java.util.Map.of(
                 ids.get(0), new ReconciliationTrendRepository.TrendCounts(10, 2, 3, 1, 4),
                 ids.get(1), new ReconciliationTrendRepository.TrendCounts(8, 4, 1, 2, 3)));
 

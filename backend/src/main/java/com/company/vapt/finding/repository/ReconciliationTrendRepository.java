@@ -16,18 +16,23 @@ public class ReconciliationTrendRepository {
         this.jdbc = jdbc;
     }
 
-    public Map<UUID, TrendCounts> findByBatches(ReportType type, Collection<UUID> batchIds) {
+    public Map<UUID, TrendCounts> findByBatches(ReportType type, Collection<UUID> batchIds, boolean admin, Long userId) {
         if (batchIds == null || batchIds.isEmpty()) return Map.of();
         String table = type.name() + "_batch_presence_all";
-        String sql = "select batch_id, "
-                + "count(*) filter (where classification in ('BASELINE','NEW','CARRIED','RETURNED_UNRESOLVED','REOPENED')) as open_count, "
-                + "count(*) filter (where classification in ('MISSING_FROM_COMPLETE_SNAPSHOT','RESOLVED')) as closed_count, "
-                + "count(*) filter (where classification in ('BASELINE','NEW')) as new_count, "
-                + "count(*) filter (where classification='REOPENED') as reopened_count, "
-                + "count(*) filter (where classification in ('CARRIED','RETURNED_UNRESOLVED')) as carried_count "
-                + "from " + table + " where batch_id in (:batchIds) group by batch_id";
+        String sql = "select p.batch_id, "
+                + "count(*) filter (where p.classification in ('BASELINE','NEW','CARRIED','RETURNED_UNRESOLVED','REOPENED')) as open_count, "
+                + "count(*) filter (where p.classification in ('MISSING_FROM_COMPLETE_SNAPSHOT','RESOLVED')) as closed_count, "
+                + "count(*) filter (where p.classification='NEW') as new_count, "
+                + "count(*) filter (where p.classification='REOPENED') as reopened_count, "
+                + "count(*) filter (where p.classification in ('CARRIED','RETURNED_UNRESOLVED')) as carried_count "
+                + "from " + table + " p join " + type.name() + "_finding f on f.id=p.finding_id "
+                + "where p.batch_id in (:batchIds) and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId "
+                + "and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) "
+                + "or (s.application_name is not null and lower(s.application_name)=lower(f.application_name)))) "
+                + "or (f.owner_email is not null and lower(trim(f.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=:userId))) "
+                + "group by p.batch_id";
         Map<UUID, TrendCounts> result = new HashMap<>();
-        jdbc.query(sql, new MapSqlParameterSource("batchIds", batchIds), rs -> {
+        jdbc.query(sql, new MapSqlParameterSource("batchIds", batchIds).addValue("admin", admin).addValue("userId", userId), rs -> {
             result.put(rs.getObject("batch_id", UUID.class), new TrendCounts(rs.getLong("open_count"),
                     rs.getLong("closed_count"), rs.getLong("new_count"), rs.getLong("reopened_count"),
                     rs.getLong("carried_count")));

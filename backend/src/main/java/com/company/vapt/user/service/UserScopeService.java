@@ -18,9 +18,11 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.time.Instant;
 import java.util.stream.Collectors;
 
 @Service
@@ -33,18 +35,21 @@ public class UserScopeService {
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
     private final AccountActivationService activationService;
+    private final JdbcTemplate jdbc;
     @Value("${vapt.security.allowed-email-domain:transunion.com}") private String allowedEmailDomain;
 
     public UserScopeService(AppUserRepository userRepository,
                             UserScopeRepository userScopeRepository,
                             PasswordEncoder passwordEncoder,
                             AuditService auditService,
-                            AccountActivationService activationService) {
+                            AccountActivationService activationService,
+                            JdbcTemplate jdbc) {
         this.userRepository = userRepository;
         this.userScopeRepository = userScopeRepository;
         this.passwordEncoder = passwordEncoder;
         this.auditService = auditService;
         this.activationService = activationService;
+        this.jdbc = jdbc;
     }
 
     @Transactional(readOnly = true)
@@ -82,6 +87,31 @@ public class UserScopeService {
         log.info("Admin {} created pending user account id={}", adminActorId, saved.getId());
         AccountActivationService.IssuedToken token=activationService.issue(saved,adminActorId);
         return new AdminCreatedUserDto(mapUserToDto(saved),token.activationPath(),token.expiresAt());
+    }
+
+    /** Creates regular pending accounts for valid, CMDB-mapped associate emails. */
+    @Transactional
+    public int provisionMappedOwnerUsers(List<String> mappedEmails) {
+        if (mappedEmails == null || mappedEmails.isEmpty()) return 0;
+        int created = 0;
+        String domain=allowedEmailDomain==null?"":allowedEmailDomain.trim().toLowerCase(java.util.Locale.ROOT);
+        for (String candidate : mappedEmails) {
+            if (candidate == null) continue;
+            String email=candidate.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$") || email.equals("unidentified")) continue;
+            if (!domain.isBlank() && !email.endsWith("@"+domain)) continue;
+            byte[] randomPassword=new byte[48]; new java.security.SecureRandom().nextBytes(randomPassword);
+            String passwordHash=passwordEncoder.encode(java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(randomPassword));
+            Instant now=Instant.now();
+            List<Long> ids=jdbc.query("insert into app_user(email,password_hash,full_name,role,status,created_at,updated_at) "
+                            + "values(?,?,?,'USER','PENDING',?,?) on conflict(email) do nothing returning id",
+                    (rs,row)->rs.getLong(1),email,passwordHash,email,now,now);
+            if (ids.isEmpty()) continue;
+            auditService.record("SYSTEM","SYSTEM","OWNER_USER_AUTO_PROVISION","USER",String.valueOf(ids.get(0)),
+                    "Created a pending regular account from a CMDB owner email mapping");
+            created++;
+        }
+        return created;
     }
 
     @Transactional
@@ -141,11 +171,21 @@ public class UserScopeService {
 
     @Transactional(readOnly = true)
     public boolean hasAccess(Long userId, String ipAddress, String applicationName) {
+        return hasAccess(userId, ipAddress, applicationName, null);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean hasAccess(Long userId, String ipAddress, String applicationName, String ownerEmail) {
         AppUser user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("AppUser", String.valueOf(userId)));
 
         // ADMIN has universal access
         if ("ADMIN".equalsIgnoreCase(user.getRole())) {
+            return true;
+        }
+
+        if (ownerEmail != null && !ownerEmail.isBlank()
+                && ownerEmail.trim().equalsIgnoreCase(user.getEmail().trim())) {
             return true;
         }
 

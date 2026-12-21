@@ -12,6 +12,8 @@ import com.company.vapt.ingestion.storage.StoredFile;
 import com.company.vapt.report.domain.ReportType;
 import com.company.vapt.enrichment.service.ReportToCmdbEnrichmentService;
 import com.company.vapt.finding.service.FindingReconciliationService;
+import com.company.vapt.finding.repository.ReportFindingRepository;
+import com.company.vapt.user.service.UserScopeService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -30,7 +32,9 @@ import java.util.UUID;
 public class ReportIngestionService {
 
     private static final Logger log = LoggerFactory.getLogger(ReportIngestionService.class);
-    private static final int CHUNK_SIZE = 250;
+    private static final int CHUNK_SIZE = 1000;
+    private static final int PROGRESS_ROW_INTERVAL = 2000;
+    private static final long PROGRESS_TIME_INTERVAL_NANOS = java.time.Duration.ofSeconds(1).toNanos();
 
     private final ImportBatchService importBatchService;
     private final ReportRecordPersistenceService recordPersistenceService;
@@ -38,19 +42,25 @@ public class ReportIngestionService {
     private final FileStorageService fileStorageService;
     private final ReportToCmdbEnrichmentService enrichmentService;
     private final FindingReconciliationService reconciliationService;
+    private final ReportFindingRepository reportFindings;
+    private final UserScopeService userScopeService;
 
     public ReportIngestionService(ImportBatchService importBatchService,
                                   ReportRecordPersistenceService recordPersistenceService,
                                   ReportFileParser parser,
                                   FileStorageService fileStorageService,
                                   ReportToCmdbEnrichmentService enrichmentService,
-                                  FindingReconciliationService reconciliationService) {
+                                  FindingReconciliationService reconciliationService,
+                                  ReportFindingRepository reportFindings,
+                                  UserScopeService userScopeService) {
         this.importBatchService = importBatchService;
         this.recordPersistenceService = recordPersistenceService;
         this.parser = parser;
         this.fileStorageService = fileStorageService;
         this.enrichmentService = enrichmentService;
         this.reconciliationService = reconciliationService;
+        this.reportFindings = reportFindings;
+        this.userScopeService = userScopeService;
     }
 
     public ImportBatch process(ImportBatch createdBatch, StoredFile sourceFile) {
@@ -84,6 +94,8 @@ public class ReportIngestionService {
 
             failedStage.set("STAGING");
             flush(batchId, sectionId, chunk, counters);
+            persistProgress(batchId, counters.total, counters.accepted,
+                    Math.max(0, counters.total - counters.accepted), counters, true);
             if (counters.total == 0) {
                 throw new ImportProcessingException("STAGING", "NO_DATA_ROWS", "The report contains no non-empty data rows.");
             }
@@ -91,7 +103,6 @@ public class ReportIngestionService {
             if (duplicateRows > 0) log.info("operation=report.validation event=duplicate_identity_rows status=RECORDED batchId={} reportType={} outcome=DUPLICATE_UID rows={} sourcePayloadStored=false",
                     batchId, sectionId, duplicateRows);
             if (!createdBatch.isCompleteSnapshot()) {
-                importBatchService.updateImportCounts(batchId, counters.total, counters.accepted, 0);
                 log.info("operation=report.staging event=completed status=WAITING_FOR_COMPLETE batchId={} reportType={} reportDate={} acceptedRows={}",
                         batchId, sectionId, createdBatch.getReportDate(), counters.accepted);
                 complete(batchId, "STAGING", ImportStatus.STAGED_PARTIAL, stageStartedNanos.get(),
@@ -104,8 +115,8 @@ public class ReportIngestionService {
             int baseTotalRows = counters.total;
             int baseAcceptedRows = counters.accepted;
             int appendedRows = recordPersistenceService.appendPartialBatches(batchId, partialIds,
-                    appended -> importBatchService.updateImportCounts(batchId, baseTotalRows + appended,
-                            baseAcceptedRows + appended, 0));
+                    appended -> persistProgress(batchId, baseTotalRows + appended,
+                            baseAcceptedRows + appended, 0, counters, false));
             counters.total += appendedRows;
             counters.accepted += appendedRows;
             importBatchService.updateImportCounts(batchId, counters.total, counters.accepted, 0);
@@ -149,6 +160,13 @@ public class ReportIngestionService {
                             + ";existingOpen=" + result.existingOpen()
                             + ";unmatchedIdentity=" + result.unmatchedIdentity());
             ImportBatch committed = published.batch();
+            try {
+                int createdUsers=userScopeService.provisionMappedOwnerUsers(reportFindings.findMappedOwnerEmails(sectionId,batchId));
+                if (createdUsers > 0) log.info("operation=owner.account.provision event=completed status=SUCCESS batchId={} reportType={} createdUsers={}",batchId,sectionId,createdUsers);
+            } catch (Exception provisioningFailure) {
+                log.warn("operation=owner.account.provision event=completed status=PARTIAL batchId={} reportType={} errorType={}",
+                        batchId,sectionId,provisioningFailure.getClass().getSimpleName());
+            }
             finalizeMergedPartials(batchId);
             try {
                 recordPersistenceService.deleteBatchRows(batchId);
@@ -266,9 +284,9 @@ public class ReportIngestionService {
                 counters.jdbcBatchNanos += writeStats.jdbcBatchNanos();
             }
             int accepted = counters.accepted + chunk.size();
-            importBatchService.updateImportCounts(batchId, counters.total, accepted,
-                    Math.max(0, counters.total - accepted));
             counters.accepted = accepted;
+            persistProgress(batchId, counters.total, counters.accepted,
+                    Math.max(0, counters.total - counters.accepted), counters, false);
             chunk.clear();
         } catch (ImportProcessingException e) {
             throw e;
@@ -278,6 +296,16 @@ public class ReportIngestionService {
             throw new ImportProcessingException("STAGING", "DUPLICATE_IDENTITY",
                     "Rows " + first + "–" + last + " contain a duplicate UID or Record Id.", e);
         }
+    }
+
+    private void persistProgress(UUID batchId, int totalRows, int acceptedRows, int rejectedRows,
+                                 Counters counters, boolean force) {
+        long now = System.nanoTime();
+        if (!force && acceptedRows - counters.lastProgressRows < PROGRESS_ROW_INTERVAL
+                && now - counters.lastProgressNanos < PROGRESS_TIME_INTERVAL_NANOS) return;
+        importBatchService.updateImportCounts(batchId, totalRows, acceptedRows, rejectedRows);
+        counters.lastProgressRows = acceptedRows;
+        counters.lastProgressNanos = now;
     }
 
     private void complete(UUID batchId, String stage, ImportStatus next, long startedNanos, String details) {
@@ -323,6 +351,8 @@ public class ReportIngestionService {
         long persistenceChunks;
         long rowPreparationNanos;
         long jdbcBatchNanos;
+        int lastProgressRows;
+        long lastProgressNanos;
     }
 }
 

@@ -1,7 +1,50 @@
 # VAPT Management Platform — Bug Tracking
 
-**Last Updated:** 2026-12-10  
-**Status:** Performance paths are implemented; performance/runtime validation remains pending. Logic and frontend findings are audited below.  
+**Last Updated:** 2026-12-20
+**Status:** Source fixes are in progress; runtime validation remains pending.
+
+## Executive read-only role and loading path — 2026-12-20
+
+Added an `EXECUTIVE` account role for department HODs. Executives can open Executive Summary and every report section dashboard; Comments, Data, export, upload, administration, and finding workflow endpoints remain blocked. Report dashboard summaries now load independently from reconciliation details so summary metrics can render first. The Executive Summary requests cached summary-only data, and Data filter options are fetched only when a permitted user opens Data. The Environment KPI's asset-type selector is limited to Internal VA.
+
+The first committed report still needs baseline finding, presence, and event rows. It does not need a comparison against an earlier report. The baseline path now skips previous-finding and remediation-action lookups and writes baseline findings/presence directly in batches. The log reviewed before this change showed a 150,000-row first Internal VA report spending 809.5 seconds in reconciliation; this optimization has not been measured, so no latency reduction is claimed yet. Maven is unavailable in this environment; backend compilation and runtime validation remain pending.
+
+## Excel export follows the Data view and Comments pivot — 2026-12-20
+
+Excel export now carries the Data view's IP, application, AppTag, risk, severity, compliance, environment, search, and sort selections into the export query. The Data sheet contains every matching row across server pages, uses the report's mapped columns, and includes remediation status/date and latest comment details. A `Comments Pivot` sheet uses the same IP/application/AppTag rows, severity counts, comments, and remediation summary as the Comments view. Sheets have frozen headers, filters, readable widths, and styled rows. Frontend build is required; backend compile/runtime validation remains pending because Maven is unavailable.
+
+## Bulk comment and remediation updates — 2026-12-20
+
+The Comments pivot now offers a bulk action for each IP/application/AppTag/risk group with more than one open finding. Users can apply a comment only, a remediation date only, or combine a comment with a remediation action. Bulk comments are saved against every finding in the group so the originating pivot reflects them and per-finding comment history remains available. Existing single-finding comment and remediation actions remain available. Bulk status changes still require the group to have a consistent current remediation state; mixed-state groups can still receive comments and dates. The backend resolves the target findings through the existing user/admin scope checks.
+
+Source implementation is complete; runtime validation is pending. No tests or benchmarks were run, consistent with the project instructions.
+
+## Current workspace review — 2026-12-20
+
+Fixed in the current working tree:
+
+- Data and Comments views now show open findings only, so findings absent from the latest complete report no longer appear as current rows or groups.
+- The compliance donut can filter null or blank compliance values as “Unspecified”; the active label and count match that selection.
+- Dashboard cache entries are invalidated after scope assignment/removal and remediation updates.
+- Login rotates the session ID, report-date validation uses the application’s IST business date, and first-start admin provisioning no longer has a checked-in default password.
+- Upload copy matches the configured 1 GiB file limit. The report Data table keeps AppSec’s own columns and orders the two sticky columns first for other report types. Unused progress styles were removed.
+- Import staging reduces write/progress round trips, enrichment processes bounded pages, and reconciliation batches action lookups and missing-finding lifecycle writes.
+- The six previously requested UI fixes and associate-email scope path remain in the working tree; owner scope uses the email resolved from CMDB mapping rather than the display-only `OwnedBy` name.
+
+Still open by design or requiring a separate architecture decision:
+
+- Upload processing remains synchronous with the upload request; proxy timeouts and restart recovery need an asynchronous job design.
+- Reconciliation still uses a long outer transaction. Its saved chunk position is not durable until that transaction commits.
+- A mistaken “complete snapshot” can close absent findings; a confirmation/hold workflow is not implemented.
+- Failed uploads do not have a general retry path, and multi-file partial snapshots do not have a finalize-set operation.
+- The frontend TypeScript/Vite build passed and synced the Spring static bundle. ECharts uses modular imports and lazy loading; the initial JS chunk is 222.60 kB, with dashboard/chart engine/renderer chunks of 14.27/381.65/176.95 kB. Vite no longer warns about chunks above 500 kB. Backend compilation was unavailable because Maven is not installed. No tests or benchmarks were run. Existing test evidence below describes an earlier run and must not be treated as validation of the current working tree.
+
+## User review findings — 2026-12-20
+
+- The Data table is now contained by the report card and its own scroll region. The first two columns stay frozen while the remaining columns scroll inside the table viewport.
+- Bulk actions now live in the Comments and Remediation columns for the whole IP/application/AppTag group. Opening a risk count leads to a filtered Data view with a bulk action for that risk group. Individual rows in Data also offer comment actions; comment creation uses the finding's own IP/application identity so it does not depend on Comments-tab navigation state.
+- Import progress is now section-specific. Stage progress is shown inside the upload dialog, so ENRICHING and RECONCILING progress remain visible while the dialog is open. The default application limit is one active import; the UI identifies the busy report and blocks another upload, and the API returns a report-specific 429 message. No upload queue or scheduling workflow exists yet.
+- Log review for Internal VA batch `e443be1a-f44d-4a10-a92b-2e9c7f3dc462` found a successful 150,000-row run: validation 0.093 s, staging 39.466 s, enrichment 40.086 s, reconciliation 809.515 s, total import 889.213 s (about 14m49s), upload request 895.269 s. Enrichment processed all rows (36,601 matched, 59,682 unmatched, 53,717 ambiguous). Its backend progress stage existed; the modal covered the page-level progress display. Reconciliation is the dominant stage. Concurrent Wiz dashboard summaries took 5.162–6.458 s, with aggregate queries around 2.27 s and the configured 2 s threshold exceeded. Backend compile/runtime verification was unavailable because Maven is not installed; frontend production build passed. No tests were run.
 
 ## Current audit and implementation status — 2026-12-10
 
@@ -14,7 +57,7 @@ This status supersedes stale proposed code snippets and root-cause claims in the
 | 500-row throughput concern | The supplied log includes a 565,757-byte CSV with 500 rows and 8,721 ms total import time. Enrichment took 706 ms and reconciliation 708 ms. The reported 7,068 ms `file.parsing` duration includes its row-consumer callback, which synchronously persists staging chunks; it is not parser-only time. A timing reset also caused the STAGING stage to omit most parse-and-persist time. Stage boundaries are corrected, and new logs split parser work from row callbacks and row preparation from JDBC batch time. The full parse/enrich/reconcile pipeline currently runs synchronously in the upload HTTP request, and reconciliation holds one transaction up to two hours. No 50k/500k benchmark or deployment-capacity evidence exists, so a three-to-five-minute large-report target cannot yet be claimed. | Measurement correction implemented; next representative large-data run is required to identify and optimize the dominant stage. |
 | BUG-002 — dashboard/chart mismatch | The trend is one point per committed upload, not a monthly aggregate. A full report resolves prior identities absent from it; a partial/filtered report leaves absent identities unchanged. Accepted rows per upload and current open findings are separate metrics. | Report-to-report trend and full/partial behavior implemented; runtime validation pending. |
 | SLA totals | The compliance donut groups the imported `Compliance Status` field and its center total counts findings in the current dashboard population. No SLA policy/threshold or calculated due-date logic exists; these values must not be presented as a computed SLA total. | UI relabeled to identify source compliance values; computed SLA remains a product requirement gap until rules are defined. |
-| Upload limit and resume action | Spring multipart defaults allowed 1 GB while the UI claimed 50 MB; local storage also used a 1 GiB default. Defaults are now aligned at 750,000,000 bytes (750 MB) with multipart request overhead. Import history already offered retry for `RECONCILING` batches for all six report types; it now shows an in-progress state and prevents duplicate clicks. The whole reconciliation remains one atomic transaction, so an abrupt server stop rolls back uncommitted work and retry replays from the durable initial checkpoint. | 750 MB cap aligned; resumable history action is available for each report type. Resume behavior is implemented; tests deferred to user. |
+| Upload limit and resume action | Spring multipart and local storage default to 1 GiB (1,073,741,824 bytes), with a 1,100,000,000-byte request allowance; the upload dialog now reports the same 1 GiB limit. Import history offers retry for `RECONCILING` batches for all six report types and prevents duplicate clicks. The whole reconciliation remains one atomic transaction, so an abrupt server stop rolls back uncommitted work and retry replays from the durable initial checkpoint. | Upload limit text matches the configured cap; resumable history action is available. Runtime validation remains pending. |
 | BUG-003 — slow pages | Workspace data and point-in-time history use bounded JDBC DTO projections; comments hierarchy is database-paged; dashboard startup uses the combined `/dashboard/full` endpoint. The finding read path does not load JPA entity graphs for these views, and no eager relationships were found in the audited code. | Implemented; page-load targets remain unmeasured. |
 | BUG-005 — archive migrations | H2 and PostgreSQL V4 migrations create the archive tables and historical union views used by the service. The suggested generic `finding_archive` / `comment_archive` tables do not match this application's report-specific schema. Review found and fixed a real retention bug: `NOT IN` could suppress all reconciliation archival when the RCA subquery contained a NULL reopen event ID. The service now uses correlated `NOT EXISTS` predicates. | Migration support exists; NULL-safe archival selection is implemented. Runtime migration/retention testing remains with the user's testing pass. |
 | BUG-004 — scale | Composite indexes, archival, and PostgreSQL pool/batch settings are implemented. | Load and PostgreSQL runtime validation remain pending. |

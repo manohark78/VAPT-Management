@@ -78,7 +78,7 @@ public class ReportReconciliationService {
                 ? committed.stream().skip(Math.max(0, committed.size() - 8L)).toList()
                 : committed.stream().filter(batch -> selectedIds.contains(batch.getId())).toList();
         Map<UUID, ReconciliationTrendRepository.TrendCounts> trendCounts = trends.findByBatches(section, trendBatches.stream()
-                .map(ImportBatch::getId).toList());
+                .map(ImportBatch::getId).toList(), user.admin(), user.userId());
         List<TrendPoint> trend = trendBatches.stream()
                 .map(batch -> {
                     java.time.LocalDate reportDate = batch.getReportDate() != null ? batch.getReportDate()

@@ -74,7 +74,8 @@ public class FindingReadRepository {
         String table = type.name() + "_finding";
         String scope = " and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId and "
                 + "((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or "
-                + "(s.application_name is not null and lower(s.application_name)=lower(f.application_name)))))";
+                + "(s.application_name is not null and lower(s.application_name)=lower(f.application_name)))) "
+                + "or (f.owner_email is not null and lower(trim(f.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=:userId)))";
         MapSqlParameterSource params = new MapSqlParameterSource("admin", admin).addValue("userId", userId);
         Map<String, List<String>> result = new LinkedHashMap<>();
         Map<String, String> columns = new LinkedHashMap<>();
@@ -98,7 +99,8 @@ public class FindingReadRepository {
         String identityExpr = type == ReportType.appsec_findings_pt ? "f.record_id" : "f.uid";
         String tagExpr = type == ReportType.appsec_findings_pt ? "f.record_id" : "f.app_tag";
 
-        String where = "where (cast(:ip as varchar) is null or lower(f.ip_address)=lower(cast(:ip as varchar))) "
+        String where = "where f.lifecycle_state='OPEN' "
+                + "and (cast(:ip as varchar) is null or lower(f.ip_address)=lower(cast(:ip as varchar))) "
                 + "and (cast(:application as varchar) is null or lower(f.application_name)=lower(cast(:application as varchar))) "
                 + "and (cast(:appTag as varchar) is null or lower(" + tagExpr + ")=lower(cast(:appTag as varchar))) "
                 + "and (cast(:riskRating as varchar) is null or lower(f.risk_rating)=lower(cast(:riskRating as varchar))) "
@@ -110,7 +112,8 @@ public class FindingReadRepository {
                 + "     or lower(coalesce(" + identityExpr + ",'')) like concat('%',lower(cast(:query as varchar)),'%')) "
                 + "and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId "
                 + "     and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) "
-                + "       or (s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) ";
+                + "       or (s.application_name is not null and lower(s.application_name)=lower(f.application_name)))) "
+                + "or (f.owner_email is not null and lower(trim(f.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=:userId))) ";
 
         String sortCol = SORT_COLUMNS.getOrDefault(sortBy, "f.updated_at");
         String dir = "asc".equalsIgnoreCase(direction) ? "asc" : "desc";
@@ -232,7 +235,8 @@ public class FindingReadRepository {
         String where = "where coalesce(b.completed_at, b.created_at) <= :asOf "
                 + "and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId "
                 + "and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) "
-                + "or (s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) ";
+                + "or (s.application_name is not null and lower(s.application_name)=lower(f.application_name)))) "
+                + "or (f.owner_email is not null and lower(trim(f.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=:userId))) ";
 
         String dataSql = "select " + findingProjection(type) + ", p.classification as batch_classification "
                 + "from " + findingTable + " f "
@@ -280,7 +284,8 @@ public class FindingReadRepository {
         String riskExpr = appSec ? "f.severity" : "f.risk_rating";
         String identityExpr = appSec ? "f.record_id" : "f.uid";
 
-        String where = "where (cast(:ip as varchar) is null or lower(f.ip_address)=lower(cast(:ip as varchar))) "
+        String where = "where f.lifecycle_state='OPEN' "
+                + "and (cast(:ip as varchar) is null or lower(f.ip_address)=lower(cast(:ip as varchar))) "
                 + "and (cast(:application as varchar) is null or lower(f.application_name)=lower(cast(:application as varchar))) "
                 + "and (cast(:appTag as varchar) is null or lower(" + tagExpr + ")=lower(cast(:appTag as varchar))) "
                 + "and (cast(:riskRating as varchar) is null or lower(f.risk_rating)=lower(cast(:riskRating as varchar))) "
@@ -291,12 +296,18 @@ public class FindingReadRepository {
                 + "     or lower(coalesce(" + identityExpr + ",'')) like concat('%',lower(cast(:query as varchar)),'%')) "
                 + "and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId and "
                 + "((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or "
-                + "(s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) ";
+                + "(s.application_name is not null and lower(s.application_name)=lower(f.application_name)))) "
+                + "or (f.owner_email is not null and lower(trim(f.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=:userId))) ";
 
-        String latestCommentFilter = "where c2.deleted=false "
+        String latestCommentFilter = "where c2.deleted=false and f2.lifecycle_state='OPEN' "
                 + "and lower(coalesce(f2.ip_address,''))=lower(g.ip_addr) "
                 + "and lower(coalesce(f2.application_name,''))=lower(g.app_name) "
-                + "and lower(coalesce(f2.app_tag,''))=lower(g.tag_val) order by c2.created_at desc, c2.id desc limit 1";
+                + "and lower(coalesce(f2.app_tag,''))=lower(g.tag_val) "
+                + "and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId and "
+                + "((s.ip_address is not null and lower(s.ip_address)=lower(f2.ip_address)) or "
+                + "(s.application_name is not null and lower(s.application_name)=lower(f2.application_name)))) "
+                + "or (f2.owner_email is not null and lower(trim(f2.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=:userId))) "
+                + "order by c2.created_at desc, c2.id desc limit 1";
 
         String groupedSql = "select coalesce(f.ip_address,'') as ip_addr, coalesce(f.application_name,'') as app_name, " + tagExpr + " as tag_val, "
                 + "count(distinct case when lower(" + riskExpr + ")='critical' then f.id end) as crit_cnt, "
@@ -338,10 +349,11 @@ public class FindingReadRepository {
     public Page<Object[]> commentIpGroups(String sectionId, boolean admin, Long userId, Pageable pageable) {
         ReportType type = ReportType.valueOf(sectionId);
         String findingTable = type.name() + "_finding";
-        String where = "where f.ip_address is not null "
+        String where = "where f.lifecycle_state='OPEN' and f.ip_address is not null and trim(f.ip_address)<>'' "
                 + "and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId and "
                 + "((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or "
-                + "(s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) ";
+                + "(s.application_name is not null and lower(s.application_name)=lower(f.application_name)))) "
+                + "or (f.owner_email is not null and lower(trim(f.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=:userId))) ";
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("admin", admin)
                 .addValue("userId", userId)
@@ -357,14 +369,29 @@ public class FindingReadRepository {
         return new PageImpl<>(rows, pageable, total == null ? 0 : total);
     }
 
+    public long[] commentIpSummary(String sectionId, boolean admin, Long userId) {
+        ReportType type = ReportType.valueOf(sectionId);
+        String sql = "select count(distinct f.ip_address), count(*) from " + type.name() + "_finding f "
+                + "where f.lifecycle_state='OPEN' and f.ip_address is not null and trim(f.ip_address)<>'' "
+                + "and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId and "
+                + "((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or "
+                + "(s.application_name is not null and lower(s.application_name)=lower(f.application_name)))) "
+                + "or (f.owner_email is not null and lower(trim(f.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=:userId)))";
+        Long[] counts = jdbc.queryForObject(sql,
+                new MapSqlParameterSource("admin", admin).addValue("userId", userId),
+                (rs, row) -> new Long[]{rs.getLong(1), rs.getLong(2)});
+        return counts == null ? new long[]{0, 0} : new long[]{counts[0], counts[1]};
+    }
+
     public Page<Object[]> commentApplicationGroups(String sectionId, String ipAddress, boolean admin, Long userId, Pageable pageable) {
         ReportType type = ReportType.valueOf(sectionId);
         String findingTable = type.name() + "_finding";
-        String where = "where f.ip_address is not null and f.application_name is not null "
+        String where = "where f.lifecycle_state='OPEN' and f.ip_address is not null and f.application_name is not null "
                 + "and lower(f.ip_address)=lower(cast(:ipAddress as varchar)) "
                 + "and (:admin=true or exists(select 1 from user_scope s where s.user_id=:userId and "
                 + "((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) or "
-                + "(s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) ";
+                + "(s.application_name is not null and lower(s.application_name)=lower(f.application_name)))) "
+                + "or (f.owner_email is not null and lower(trim(f.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=:userId))) ";
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("ipAddress", ipAddress)
                 .addValue("admin", admin)
@@ -488,25 +515,29 @@ public class FindingReadRepository {
                 + "(cast(:application as varchar) is null or lower(f.application_name)=lower(cast(:application as varchar))) "
                 + "and (cast(:appTag as varchar) is null or lower(f.app_tag)=lower(cast(:appTag as varchar))) "
                 + "and (cast(:riskRating as varchar) is null or lower(f.risk_rating)=lower(cast(:riskRating as varchar))) "
-                + "and (cast(:compliance as varchar) is null or lower(f.compliance_status)=lower(cast(:compliance as varchar))) "
+                + "and ((:complianceUnspecified=true and (f.compliance_status is null or trim(f.compliance_status)='')) "
+                + "or (:complianceUnspecified=false and (cast(:compliance as varchar) is null or lower(f.compliance_status)=lower(cast(:compliance as varchar))))) "
                 + "and (cast(:environment as varchar) is null or lower(f.environment)=lower(cast(:environment as varchar))) "
                 + "and (cast(:asset as varchar) is null or lower(f.asset)=lower(cast(:asset as varchar))) "
                 + "and (cast(:publicFacing as varchar) is null or lower(f.public_facing_application)=lower(cast(:publicFacing as varchar))) "
                 + "and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId "
                 + "and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) "
-                + "or (s.application_name is not null and lower(s.application_name)=lower(f.application_name))))) ";
+                + "or (s.application_name is not null and lower(s.application_name)=lower(f.application_name)))) "
+                + "or (f.owner_email is not null and lower(trim(f.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=:userId))) ";
     }
 
     private static MapSqlParameterSource dashboardParams(boolean admin, Long userId,
             String application, String appTag, String riskRating, String compliance, String environment,
             String asset, String publicFacing) {
+        boolean complianceUnspecified = "__UNSPECIFIED__".equals(compliance);
         return new MapSqlParameterSource()
                 .addValue("admin", admin)
                 .addValue("userId", userId)
                 .addValue("application", application)
                 .addValue("appTag", appTag)
                 .addValue("riskRating", riskRating)
-                .addValue("compliance", compliance)
+                .addValue("compliance", complianceUnspecified ? null : compliance)
+                .addValue("complianceUnspecified", complianceUnspecified)
                 .addValue("environment", environment)
                 .addValue("asset", asset)
                 .addValue("publicFacing", publicFacing);

@@ -210,46 +210,59 @@ public class FindingWorkflowService {
         sectionId = ReportType.valueOf(sectionId.trim().replace('-', '_').toLowerCase(Locale.ROOT)).name();
         if (!Set.of("gcp_va", "internal_va", "wiz_va", "verizon_network_pt", "verizon_gcp_pt").contains(sectionId))
             throw new ValidationException("Bulk remediation is not enabled for this report section");
-        if (blank(appTag) || blank(riskRating)) throw new ValidationException("AppTag and risk rating are required");
+        if (blank(appTag)) throw new ValidationException("AppTag is required");
         ReportType type = ReportType.valueOf(sectionId);
+        String selectedRiskRating = blank(riskRating) ? null : riskRating.trim();
         List<UUID> ids = reportFindings.findCurrentFindingIdsForRemediationGroup(type, appTag.trim(),
-                riskRating.trim(), blank(ip) ? null : ip.trim(), blank(application) ? null : application.trim(),
+                selectedRiskRating, blank(ip) ? null : ip.trim(), blank(application) ? null : application.trim(),
                 actor.admin(), actor.userId());
-        if (ids.isEmpty()) throw new ResourceNotFoundException("RemediationGroup", appTag + "/" + riskRating);
+        if (ids.isEmpty()) throw new ResourceNotFoundException("RemediationGroup", appTag + "/" + Objects.toString(selectedRiskRating, "all-risks"));
+
+        action = blank(action) ? null : action.trim();
+        String cleanComment = blank(comment) ? null : comment.trim();
+        if (action == null && cleanComment == null)
+            throw new ValidationException("Choose a remediation action or enter a comment");
+        if (cleanComment != null && cleanComment.length() > 10000)
+            throw new ValidationException("Comment must contain 1 to 10000 characters");
 
         Set<String> allowed = Set.of("FALSE_POSITIVE_RAISED", "FALSE_POSITIVE_APPROVED", "REMEDIATION_DATE", "REMEDIATED");
-        if (!allowed.contains(action)) throw new ValidationException("Unknown remediation action");
+        if (action != null && !allowed.contains(action)) throw new ValidationException("Unknown remediation action");
         if ("FALSE_POSITIVE_APPROVED".equals(action) && !actor.admin())
             throw new org.springframework.security.access.AccessDeniedException("Administrator approval is required");
-        if ("REMEDIATION_DATE".equals(action) != (date != null))
+        if ("REMEDIATION_DATE".equals(action) && date == null)
+            throw new ValidationException("Choose a date for the Remediation Date action");
+        if (!"REMEDIATION_DATE".equals(action) && date != null)
             throw new ValidationException("Choose a date only for the Remediation Date action");
 
         List<Finding> group = findings.findByIdIn(ids);
         Set<UUID> resolvedIds = new HashSet<>();
         group.forEach(f -> resolvedIds.add(f.getId()));
         if (resolvedIds.size() != ids.size()) throw new IllegalStateException("Remediation group changed during update");
-        Map<UUID, String> current = actions.findCurrentStatusTypes(type, ids);
-        Set<String> states = new HashSet<>();
-        ids.forEach(id -> states.add(current.getOrDefault(id, "<EMPTY>")));
-        if (states.size() > 1)
-            throw new ValidationException("INCONSISTENT_REMEDIATION_STATE: These findings have different remediation states. Update individually.");
+        if (action != null && !"REMEDIATION_DATE".equals(action)) {
+            Map<UUID, String> current = actions.findCurrentStatusTypes(type, ids);
+            Set<String> states = new HashSet<>();
+            ids.forEach(id -> states.add(current.getOrDefault(id, "<EMPTY>")));
+            if (states.size() > 1)
+                throw new ValidationException("INCONSISTENT_REMEDIATION_STATE: These findings have different remediation states. Apply comments or dates in bulk, or update statuses individually.");
+        }
 
         String storedAction = "REMEDIATED".equals(action) ? "ALREADY_REMEDIATED" : action;
         Instant now = Instant.now();
         String details = "action=" + action + ";selectedDate=" + (date == null ? "" : date)
-                + ";groupCount=" + ids.size() + ";comment=" + (comment == null ? "" : comment.trim());
+                + ";groupCount=" + ids.size() + ";comment=" + (cleanComment == null ? "" : cleanComment);
         List<FindingRemediationAction> newActions = new ArrayList<>(group.size());
         for (Finding finding : group) {
-            newActions.add(new FindingRemediationAction(UUID.randomUUID(), finding, storedAction, date, actor.actorId(), now));
-            audit.recordInWorkflowTransaction(actor.actorId(), actor.admin() ? "ADMIN" : "USER",
-                    "FINDING_REMEDIATION_UPDATED", "FINDING", finding.getId().toString(), details);
-            if (!blank(comment)) {
-                if (comment.length() > 10000) throw new ValidationException("Comment must contain 1 to 10000 characters");
+            if (action != null) {
+                newActions.add(new FindingRemediationAction(UUID.randomUUID(), finding, storedAction, date, actor.actorId(), now));
+                audit.recordInWorkflowTransaction(actor.actorId(), actor.admin() ? "ADMIN" : "USER",
+                        "FINDING_REMEDIATION_UPDATED", "FINDING", finding.getId().toString(), details);
+            }
+            if (cleanComment != null) {
                 addComment(sectionId, finding.getIpAddress(), finding.getApplicationName(), finding.getAppTag(),
-                        finding.getId(), comment, auth);
+                        finding.getId(), cleanComment, auth);
             }
         }
-        actions.saveAll(type, newActions);
+        if (!newActions.isEmpty()) actions.saveAll(type, newActions);
         return group.size();
     }
 
@@ -329,7 +342,7 @@ public class FindingWorkflowService {
         Finding finding = findings.findById(id).orElseThrow(() -> new ResourceNotFoundException("Finding", id.toString()));
         if (!ReportType.appsec_findings_pt.name().equals(finding.getReportSection().getId())) {
             // Return the same not-found response for unknown and out-of-scope IDs to avoid IDOR probing.
-            if (!scopes.hasAccess(actor.userId(), finding.getIpAddress(), finding.getApplicationName()))
+            if (!scopes.hasAccess(actor.userId(), finding.getIpAddress(), finding.getApplicationName(), finding.getOwnerEmail()))
                 throw new ResourceNotFoundException("Finding", id.toString());
         } else {
             // AppSec has no approved USER scope mapping. Keep its identity-based workflow ADMIN-only.

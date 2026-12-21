@@ -112,6 +112,7 @@ public class AuthenticationService {
         SecurityContextHolder.setContext(securityContext);
 
         HttpSession session = httpRequest.getSession(true);
+        httpRequest.changeSessionId();
         session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, securityContext);
 
         auditService.record(String.valueOf(user.getId()), user.getRole(), "LOGIN_SUCCESS", "AUTH", normalizedEmail, "Login successful");

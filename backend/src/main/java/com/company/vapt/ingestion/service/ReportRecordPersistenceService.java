@@ -85,7 +85,7 @@ public class ReportRecordPersistenceService {
         java.util.Set<String> identities = recordRepository.findNonNullSourceIdentities(targetBatchId);
         int[] nextRow = {recordRepository.maxSourceRowNumber(targetBatchId)};
         int[] appended = {0};
-        List<SourceRow> chunk = new java.util.ArrayList<>(250);
+        List<SourceRow> chunk = new java.util.ArrayList<>(1000);
         for (UUID partialBatchId : partialBatchIds) {
             java.util.Set<String> thisBatchIdentities = new java.util.HashSet<>();
             int afterRow = 0;
@@ -100,7 +100,7 @@ public class ReportRecordPersistenceService {
                     if (identity != null && identities.contains(identity)) continue;
                     if (identity != null) thisBatchIdentities.add(identity);
                     chunk.add(new SourceRow(++nextRow[0], identity, decodeFields(row.getSourceValues())));
-                    if (chunk.size() == 250) {
+                    if (chunk.size() == 1000) {
                         saveChunk(targetBatchId, List.copyOf(chunk));
                         appended[0] += chunk.size();
                         chunk.clear();

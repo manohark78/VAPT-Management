@@ -1,11 +1,11 @@
-import React, {DragEvent, useCallback, useEffect, useRef, useState} from 'react';
+import React, {DragEvent, Suspense, lazy, useCallback, useEffect, useRef, useState} from 'react';
 import {ApiResponse, request, upload} from '../../api/httpClient';
-import {ReportDashboard} from './ReportDashboard';
+const ReportDashboard = lazy(() => import('./ReportDashboard').then(module => ({default: module.ReportDashboard})));
 import {buildReportRouteParams, parseReportRoute} from './reportRouteState';
 import {canSaveRemediation, remediationActionsForRole} from './remediationActions';
 import type {CommentRoute, ReportFilters, ReportTab} from './reportRouteState';
 import {reportColumnsForSection} from './reportColumns';
-import type {ReportSection} from './reportTypes';
+import {REPORT_SECTIONS, type ReportSection} from './reportTypes';
 import {reportApiPath} from './reportApi';
 import {useImportProgress} from './useImportProgress';
 import {formatApplicationTimestamp} from '../../shared/formatApplicationTimestamp';
@@ -98,6 +98,11 @@ interface IpGroup {
     findingCount: number;
 }
 
+interface CommentIpSummary {
+    totalIps: number;
+    totalRecords: number;
+}
+
 interface ApplicationGroup {
     applicationName: string;
     findingCount: number;
@@ -175,10 +180,11 @@ function message(error: unknown): string {
 }
 
 const localDateInputValue = (date = new Date()) => {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(date);
+    const value = (type: string) => parts.find(part => part.type === type)?.value || '';
+    return `${value('year')}-${value('month')}-${value('day')}`;
 };
 const qs = (values: Record<string, string | number | undefined>) => new URLSearchParams(Object.entries(values).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => [k, String(v)])).toString();
 const SORTABLE_FIELDS: Record<string, string> = {
@@ -233,11 +239,15 @@ function outputValue(finding: Finding, column: string): string {
 
 export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     const initialParams = new URLSearchParams(window.location.search);
-    const initialRoute = parseReportRoute(initialParams, section.id, section.id !== 'appsec-findings-pt');
-    const [tab, setTab] = useState<ReportTab>(initialRoute.tab);
+    const executive = role === 'EXECUTIVE';
+    const canViewComments = !executive && section.id !== 'appsec-findings-pt';
+    const canViewData = !executive;
+    const initialRoute = parseReportRoute(initialParams, section.id, canViewComments);
+    const [tab, setTab] = useState<ReportTab>(executive ? 'Dashboard' : initialRoute.tab);
     const [rows, setRows] = useState<Page<Finding> | null>(null);
     const [groups, setGroups] = useState<Page<Group> | null>(null);
     const [commentIps, setCommentIps] = useState<Page<IpGroup> | null>(null);
+    const [commentIpSummary, setCommentIpSummary] = useState<CommentIpSummary | null>(null);
     const [commentApplications, setCommentApplications] = useState<Page<ApplicationGroup> | null>(null);
     const [commentFindings, setCommentFindings] = useState<Page<Finding> | null>(null);
     const [commentIp, setCommentIp] = useState<string | null>(initialRoute.comments.ip);
@@ -257,6 +267,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     const [active, setActive] = useState<ImportBatch | null>(null);
     const [batchDetail, setBatchDetail] = useState<ImportBatchDetail | null>(null);
     const [modal, setModal] = useState<'upload' | 'history' | null>(null);
+    const [uploadModalMinimized, setUploadModalMinimized] = useState(false);
     const [selectedCommentFinding, setSelectedCommentFinding] = useState<Finding | null>(null);
     const [comments, setComments] = useState<Page<Comment> | null>(null);
     const [commentText, setCommentText] = useState('');
@@ -270,7 +281,8 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         ipAddress: string;
         applicationName: string;
         appTag: string;
-        riskRating: string
+        riskRating: string | null;
+        findingCount: number;
     } | null>(null);
     const [bulkRemediationAction, setBulkRemediationAction] = useState('');
     const [bulkRemediationDate, setBulkRemediationDate] = useState('');
@@ -284,6 +296,8 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     const [error, setError] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const [uploading, setUploading] = useState(false);
+    const [activeImportSectionId, setActiveImportSectionId] = useState<string | null>(
+        () => window.localStorage.getItem('vapt:active-import-report'));
     const [resumingBatchId, setResumingBatchId] = useState<string | null>(null);
     const [progress, setProgress] = useState(0);
     const [reportDate, setReportDate] = useState(() => localDateInputValue());
@@ -293,15 +307,54 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     const [expandedCells, setExpandedCells] = useState<Set<string>>(() => new Set());
     const fileInput = useRef<HTMLInputElement>(null);
     const admin = role === 'ADMIN';
-    const supportsComments = section.id !== 'appsec-findings-pt';
-    const supportsData = true;
+    const supportsComments = canViewComments;
+    const supportsData = canViewData;
     const appSec = section.id === 'appsec-findings-pt';
     const {progress: importProgress, pollRevision, completionRevision} = useImportProgress(section.id, admin);
-    const dataColumns = reportColumnsForSection(section.id);
+    const otherImportSection = activeImportSectionId && activeImportSectionId !== section.id
+        ? REPORT_SECTIONS.find(item => item.id === activeImportSectionId) : null;
+    useEffect(() => {
+        const onStarted = (event: Event) => {
+            const reportType = (event as CustomEvent<{ reportType?: string }>).detail?.reportType;
+            if (reportType) setActiveImportSectionId(reportType);
+        };
+        const onFinished = (event: Event) => {
+            const reportType = (event as CustomEvent<{ reportType?: string }>).detail?.reportType;
+            if (reportType && window.localStorage.getItem('vapt:active-import-report') === reportType)
+                window.localStorage.removeItem('vapt:active-import-report');
+            if (!reportType || activeImportSectionId === reportType) setActiveImportSectionId(null);
+        };
+        const onStorage = (event: StorageEvent) => {
+            if (event.key === 'vapt:active-import-report') setActiveImportSectionId(event.newValue);
+        };
+        window.addEventListener('vapt:import-started', onStarted);
+        window.addEventListener('vapt:import-finished', onFinished);
+        window.addEventListener('storage', onStorage);
+        return () => {
+            window.removeEventListener('vapt:import-started', onStarted);
+            window.removeEventListener('vapt:import-finished', onFinished);
+            window.removeEventListener('storage', onStorage);
+        };
+    }, [activeImportSectionId]);
+    useEffect(() => {
+        if (pollRevision > 0 && !uploading && !importProgress && activeImportSectionId === section.id) {
+            if (window.localStorage.getItem('vapt:active-import-report') === section.id)
+                window.localStorage.removeItem('vapt:active-import-report');
+            setActiveImportSectionId(null);
+        }
+    }, [activeImportSectionId, importProgress, pollRevision, section.id, uploading]);
+    const configuredDataColumns = reportColumnsForSection(section.id);
+    const dataColumns = section.id === 'appsec-findings-pt'
+        ? [...configuredDataColumns]
+        : ['IP Address', 'Tu_AppName', ...configuredDataColumns.filter(column =>
+            column !== 'IP Address' && column !== 'Tu_AppName')];
     useEffect(() => setExpandedCells(new Set()), [rows]);
     const renderDataCell = (finding: Finding, rowIndex: number, column: string) => {
         const value = outputValue(finding, column);
-        const className = `data-col data-col-${column.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+        const columnClass = column === 'IP Address' ? 'data-col-ip-address'
+            : column === 'Tu_AppName' ? 'data-col-application-name'
+                : `data-col-${column.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+        const className = `data-col ${columnClass}`;
         const canExpand = ['Display name', 'Results', 'Targets', 'Detailed Finding Description'].includes(column) && value.length > 150;
         if (!canExpand) return <td key={column} className={className}>{value}</td>;
         const cellKey = `${finding.findingId || finding.sourceUid || rowIndex}:${column}`;
@@ -362,11 +415,12 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         setRows(response.data || null);
     }, [filters, page, section.id, sorting, supportsData]);
     const loadCommentIps = useCallback(async () => {
-        const response = await request<ApiResponse<Page<IpGroup>>>(`${reportApiPath(section.id, 'comments/ips')}?${qs({
-            page: commentPage,
-            size: 50
-        })}`);
+        const [response, summary] = await Promise.all([
+            request<ApiResponse<Page<IpGroup>>>(`${reportApiPath(section.id, 'comments/ips')}?${qs({page: commentPage, size: 50})}`),
+            request<ApiResponse<CommentIpSummary>>(reportApiPath(section.id, 'comments/ips/summary'))
+        ]);
         setCommentIps(response.data || null);
+        setCommentIpSummary(summary.data || null);
     }, [commentPage, section.id]);
     const loadCommentApplications = useCallback(async () => {
         if (!commentIp) return;
@@ -463,6 +517,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         void work.catch((e: unknown) => setError(message(e))).finally(() => setLoading(false));
     }, [tab, loadRows, loadCommentIps, loadCommentApplications, loadGroups, loadCommentFindings, commentIp, commentApplication, commentAppTag]);
     useEffect(() => {
+        if (tab !== 'Data' || !supportsData) return;
         let cancelled = false;
         void request<ApiResponse<DataFilterOptions>>(reportApiPath(section.id, 'data/filter-options'))
             .then(response => {
@@ -474,13 +529,13 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         return () => {
             cancelled = true;
         };
-    }, [section.id]);
+    }, [section.id, supportsData, tab]);
     useEffect(() => {
         const onPopState = () => {
             const params = new URLSearchParams(window.location.search);
             if (params.get('section') !== section.id) return;
             const route = parseReportRoute(params, section.id, supportsComments);
-            setTab(route.tab);
+            setTab(role === 'EXECUTIVE' ? 'Dashboard' : route.tab);
             setFilters(route.filters);
             setSorting(route.sorting);
             setCommentIp(route.comments.ip);
@@ -491,9 +546,17 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         };
         window.addEventListener('popstate', onPopState);
         return () => window.removeEventListener('popstate', onPopState);
-    }, [section.id, supportsComments]);
+    }, [role, section.id, supportsComments]);
     const submitFile = async (file?: File) => {
         if (!file) return;
+        if (otherImportSection) {
+            setError(`${otherImportSection.name} is currently importing. This report can be uploaded after it finishes.`);
+            return;
+        }
+        if (!reportDate) {
+            setError('Report date is required.');
+            return;
+        }
         setError(null);
         setNotice(null);
         const extension = file.name.toLowerCase().split('.').pop();
@@ -503,13 +566,11 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         }
         setUploading(true);
         setProgress(0);
-        window.dispatchEvent(new Event('vapt:import-started'));
+        setActiveImportSectionId(section.id);
+        window.localStorage.setItem('vapt:active-import-report', section.id);
+        window.dispatchEvent(new CustomEvent('vapt:import-started', {detail: {reportType: section.id}}));
         let importCommitted = false;
         try {
-            if (!reportDate) {
-                setError('Report date is required.');
-                return;
-            }
             const response = await upload<ApiResponse<ImportBatch>>(reportApiPath(section.id, 'imports'), file,
                 setProgress, {reportDate, completeSnapshot: String(isCompleteReport)});
             const batch = response.data;
@@ -533,9 +594,15 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                 setError(message(e));
             }
         } finally {
-            window.dispatchEvent(new CustomEvent('vapt:import-finished', {detail: {committed: importCommitted}}));
+            window.dispatchEvent(new CustomEvent('vapt:import-finished', {
+                detail: {reportType: section.id, committed: importCommitted}
+            }));
+            if (window.localStorage.getItem('vapt:active-import-report') === section.id)
+                window.localStorage.removeItem('vapt:active-import-report');
+            setActiveImportSectionId(current => current === section.id ? null : current);
             setUploading(false);
             setModal(null);
+            setUploadModalMinimized(false);
         }
     };
     const dropFile = (event: DragEvent<HTMLDivElement>) => {
@@ -560,18 +627,24 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         }
     };
     const postComment = async () => {
-        if (savingComment || !selectedCommentFinding?.findingId || !commentIp || !commentApplication || !selectedCommentFinding.appTag || !commentText.trim()) return;
+        const finding = selectedCommentFinding;
+        if (savingComment || !finding?.findingId || !commentText.trim()) return;
+        if (!finding.ipAddress || !finding.applicationName || !finding.appTag) {
+            setError('Comments require a finding with IP address, application, and AppTag values.');
+            return;
+        }
         setSavingComment(true);
         try {
             await request(reportApiPath(section.id, 'comments'), {
                 method: 'POST', body: JSON.stringify({
-                    ipAddress: commentIp, applicationName: commentApplication, appTag: selectedCommentFinding.appTag,
-                    findingId: selectedCommentFinding.findingId, text: commentText,
+                    ipAddress: finding.ipAddress, applicationName: finding.applicationName, appTag: finding.appTag,
+                    findingId: finding.findingId, text: commentText.trim(),
                 })
             });
             setCommentText('');
-            await openComments(selectedCommentFinding);
-            await loadCommentFindings();
+            await openComments(finding);
+            if (tab === 'Data') await loadRows();
+            else await loadCommentFindings();
             setNotice('Comment added to this finding.');
         } catch (e: unknown) {
             setError(message(e));
@@ -644,18 +717,26 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         }
     };
     const saveBulkRemediation = async () => {
-        if (!bulkRemediationTarget || !canSaveRemediation(bulkRemediationAction, bulkRemediationDate)) return;
+        const hasAction = Boolean(bulkRemediationAction);
+        const hasComment = Boolean(bulkRemediationComment.trim());
+        if (!bulkRemediationTarget || (!hasAction && !hasComment)
+            || (hasAction && !canSaveRemediation(bulkRemediationAction, bulkRemediationDate))) return;
         try {
             const response = await request<ApiResponse<{
                 updatedCount: number
             }>>(reportApiPath(section.id, 'comments/bulk-remediation'), {
                 method: 'POST', body: JSON.stringify({
-                    ...bulkRemediationTarget, action: bulkRemediationAction,
+                    ip: bulkRemediationTarget.ipAddress,
+                    application: bulkRemediationTarget.applicationName,
+                    appTag: bulkRemediationTarget.appTag,
+                    riskRating: bulkRemediationTarget.riskRating,
+                    ...(hasAction ? {action: bulkRemediationAction} : {}),
                     ...(bulkRemediationAction === 'REMEDIATION_DATE' ? {selectedDate: bulkRemediationDate} : {}),
-                    comment: bulkRemediationComment.trim() || undefined
+                    ...(hasComment ? {comment: bulkRemediationComment.trim()} : {})
                 }),
             });
-            setNotice(`Updated ${response.data?.updatedCount ?? 0} findings.`);
+            const operations = [hasAction ? 'remediation' : '', hasComment ? 'comment' : ''].filter(Boolean).join(' and ');
+            setNotice(`Applied ${operations} to ${response.data?.updatedCount ?? 0} findings. The comment is visible in this AppTag pivot.`);
             setBulkRemediationTarget(null);
             setBulkRemediationAction('');
             setBulkRemediationDate('');
@@ -700,15 +781,25 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
             compliance: filters.compliance,
             environment: filters.environment,
             ipAddress: filters.ip,
-            query: filters.query
+            query: filters.query,
+            sort: sorting.sort,
+            direction: sorting.direction
         });
         window.location.assign(`${reportApiPath(section.id, `exports/${kind}`)}?${params}`);
     };
     const drillDown = (group: Group, severity: string) => {
         if (!group.findingCount) return;
         const next = {
-            ...filters, ip: group.ipAddress, application: group.applicationName, appTag: group.appTag,
-            riskRating: appSec ? '' : severity, severity: appSec ? severity : ''
+            ip: group.ipAddress,
+            application: group.applicationName,
+            appTag: group.appTag,
+            riskRating: appSec ? '' : severity,
+            severity: appSec ? severity : '',
+            compliance: '',
+            environment: '',
+            publicFacing: '',
+            asset: '',
+            query: ''
         };
         setFilters(next);
         setPage(0);
@@ -721,6 +812,19 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         appTag: group.appTag,
         page: 0
     });
+    const openBulkUpdate = (group: Pick<Group, 'ipAddress' | 'applicationName' | 'appTag'>,
+                            riskRating: string | null, findingCount: number) => {
+        setBulkRemediationTarget({
+            ipAddress: group.ipAddress,
+            applicationName: group.applicationName,
+            appTag: group.appTag,
+            riskRating,
+            findingCount
+        });
+        setBulkRemediationAction('');
+        setBulkRemediationDate('');
+        setBulkRemediationComment('');
+    };
 
     return <section className="report-page">
         <div className="report-page-heading">
@@ -734,21 +838,24 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
             </>}{admin && <>
                 <button className="secondary-button" onClick={() => setModal('history')}>History</button>
                 <button className="primary-button"
-                        disabled={uploading || importProgress?.processing === true || importProgress?.status === 'RECONCILING'}
+                        disabled={uploading || Boolean(otherImportSection) || importProgress?.processing === true || importProgress?.status === 'RECONCILING'}
+                        title={otherImportSection ? `${otherImportSection.name} is importing. Try again when it completes.` : undefined}
                         onClick={() => {
                             setIsCompleteReport(false);
                             setReportDate(localDateInputValue());
+                            setUploadModalMinimized(false);
                             setModal('upload');
                         }}>Upload
                 </button>
             </>}</div>
         </div>
+        {otherImportSection && admin && <div className="import-lock-notice" role="status">
+            <strong>{otherImportSection.name} is currently importing.</strong> Another report upload is unavailable until it finishes. Try again afterward.
+        </div>}
         <UploadProgressSection progress={importProgress}/>
         <nav className="report-tabs"
-             aria-label="Report views">{(supportsComments ? ['Dashboard', 'Comments', 'Data'] as ReportTab[] : ['Dashboard', 'Data'] as ReportTab[]).map(name => {
-            const disabled = uploading || (importProgress?.processing === true && name !== 'Dashboard');
-            return <button key={name} className={tab === name ? 'active' : ''} disabled={disabled}
-                           title={disabled ? 'Report data is locked while an import is processing.' : ''}
+             aria-label="Report views">{(supportsComments ? ['Dashboard', 'Comments', 'Data'] as ReportTab[] : supportsData ? ['Dashboard', 'Data'] as ReportTab[] : ['Dashboard'] as ReportTab[]).map(name => {
+            return <button key={name} className={tab === name ? 'active' : ''}
                            onClick={() => {
                                setTab(name);
                                if (name === 'Data') setPage(0);
@@ -805,7 +912,9 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
             </button>
         </div>}
         {loading && <p className="muted">Loading {tab.toLowerCase()}…</p>}
-        {tab === 'Dashboard' && <ReportDashboard section={section} refreshKey={dashboardRevision}/>}
+        {tab === 'Dashboard' && <Suspense fallback={<p className="muted">Loading dashboard charts…</p>}>
+            <ReportDashboard section={section} refreshKey={dashboardRevision}/>
+        </Suspense>}
         {tab === 'Comments' && supportsComments && <div className="report-card comment-workspace">
             <nav className="comment-breadcrumbs" aria-label="Comments navigation">
                 <button className={!commentIp ? 'active' : ''}
@@ -830,7 +939,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                 </>}
                 {commentAppTag && <><span>›</span><strong>{commentAppTag}</strong></>}
             </nav>
-            {!commentIp && <><h3>IP Addresses</h3><p>Only IP addresses within your assigned report scope are listed.</p>
+            {!commentIp && <><h3>IP Addresses</h3><p>Only findings available through your assigned scope or mapped associate email are listed.</p>
                 <div className="history-table-wrap">
                     <table className="history-table">
                         <thead>
@@ -856,7 +965,8 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                     </table>
                     {commentIps?.content.length === 0 && !loading &&
                         <p className="empty-state muted">No accessible IP addresses found.</p>}</div>
-                <Pager page={commentIps} current={commentPage} setPage={setCommentPageAndUrl}/></>}
+                <Pager page={commentIps} current={commentPage} setPage={setCommentPageAndUrl}
+                    summary={commentIpSummary ? `${commentIpSummary.totalIps.toLocaleString()} total IPs · ${commentIpSummary.totalRecords.toLocaleString()} records` : undefined}/></>}
             {commentIp && !commentApplication && <><h3>Applications for {commentIp}</h3>
                 <div className="history-table-wrap">
                     <table className="history-table">
@@ -911,26 +1021,11 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                                     Medium: g.medium,
                                     Low: g.low
                                 })[level];
-                                const bulkAllowed = g.bulkRemediationAvailableByRisk?.[level] === true;
                                 return <td key={level}>
                                     <button className="pivot-count" disabled={count === 0}
                                             aria-label={`Show ${count} ${level} findings for ${g.appTag}`}
                                             onClick={() => drillDown(g, level)}>{count}</button>
-                                    {count > 1 && <button className="text-button" type="button" disabled={!bulkAllowed}
-                                                          title={bulkAllowed ? undefined : "These findings have different remediation states. Update individually."}
-                                                          onClick={() => {
-                                                              setBulkRemediationTarget({
-                                                                  ipAddress: g.ipAddress,
-                                                                  applicationName: g.applicationName,
-                                                                  appTag: g.appTag,
-                                                                  riskRating: level
-                                                              });
-                                                              setBulkRemediationAction('');
-                                                              setBulkRemediationDate('');
-                                                              setBulkRemediationComment('');
-                                                          }}>Bulk update</button>}{count > 1 && !bulkAllowed &&
-                                    <small className="muted">These findings have different remediation states. Update
-                                        individually.</small>}</td>;
+                                </td>;
                             })}
                             <td>
                                 <div
@@ -941,6 +1036,8 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                                     <span className="muted">No comment yet</span>}
                                     <button className="text-button"
                                             onClick={() => openTagFindings(g)}>{g.commentCount > 0 ? 'View / edit' : 'Add comment'}</button>
+                                    {g.findingCount > 1 && <button className="text-button" type="button"
+                                            onClick={() => openBulkUpdate(g, null, g.findingCount)}>Bulk comment · {g.findingCount.toLocaleString()}</button>}
                                 </div>
                             </td>
                             <td>
@@ -949,6 +1046,8 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                                     <button className="text-button" onClick={() => openTagFindings(g)}>Review findings /
                                         edit
                                     </button>
+                                    {g.findingCount > 1 && <button className="text-button" type="button"
+                                            onClick={() => openBulkUpdate(g, null, g.findingCount)}>Bulk update · {g.findingCount.toLocaleString()}</button>}
                                 </div>
                             </td>
                         </tr>)}</tbody>
@@ -957,8 +1056,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                         <p className="empty-state muted">No findings found for this application.</p>}</div>
                 <Pager page={groups} current={commentPage} setPage={setCommentPageAndUrl}/></>}
             {commentIp && commentApplication && commentAppTag && <><h3>Individual findings · {commentAppTag}</h3>
-                <p>Select a specific finding before adding a comment. Comments are saved against the finding identity,
-                    not the AppTag.</p>
+                <p>Comments are saved against this finding identity and will appear in its AppTag pivot.</p>
                 <div className="history-table-wrap">
                     <table className="history-table">
                         <thead>
@@ -981,7 +1079,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                                         <p>{finding.latestCommentText}</p>
                                         <small>{finding.latestCommentActorDisplayName || 'Unknown user'} · {finding.latestCommentCreatedAt ? formatApplicationTimestamp(finding.latestCommentCreatedAt) : 'Time unavailable'}</small></> :
                                     <span className="muted">No comment yet</span>}
-                                    <button className="text-button" disabled={!finding.findingId}
+                                    <button className="text-button" disabled={!finding.findingId || !finding.ipAddress || !finding.applicationName || !finding.appTag}
                                             onClick={() => void openComments(finding)}>{finding.latestCommentText ? 'View / edit comments' : 'Add comment'}</button>
                                 </div>
                             </td>
@@ -1020,14 +1118,26 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         {tab === 'Data' && supportsData && <div className="report-card"><h3>Final mapped finding data</h3>
             <p>{rows?.totalElements.toLocaleString() ?? 0} matching findings · displaying one server-paginated page at a
                 time.</p>
+            {supportsComments && filters.ip && filters.application && filters.appTag && filters.riskRating
+                && (rows?.totalElements || 0) > 1 && <div className="data-bulk-actions">
+                    <span>Bulk actions for this {filters.riskRating} risk group</span>
+                    <button type="button" className="secondary-button" onClick={() => openBulkUpdate({
+                        ipAddress: filters.ip,
+                        applicationName: filters.application,
+                        appTag: filters.appTag
+                    }, filters.riskRating, rows?.totalElements || 0)}>Bulk update {rows?.totalElements.toLocaleString()} findings</button>
+                </div>}
             <div className="history-table-wrap mapped-table-wrap" role="region"
                  aria-label="Finding data table. Scroll horizontally to view all columns." tabIndex={0}>
                 <table className="history-table mapped-findings-table">
                     <thead>
                     <tr>{dataColumns.map(column => {
                         const field = SORTABLE_FIELDS[column];
+                        const columnClass = column === 'IP Address' ? 'data-col-ip-address'
+                            : column === 'Tu_AppName' ? 'data-col-application-name'
+                                : `data-col-${column.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
                         return <th key={column}
-                                   className={`data-col data-col-${column.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`}>{field ?
+                                   className={`data-col ${columnClass}`}>{field ?
                             <button className="table-sort-button" onClick={() => {
                                 const direction = sorting.sort === field && sorting.direction === 'asc' ? 'desc' : 'asc';
                                 const next = {sort: field, direction};
@@ -1053,6 +1163,8 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                         <td>{f.remediationDate || '—'}</td>
                         <td>
                             <div className="row-actions">
+                                {supportsComments && <button disabled={!f.findingId || !f.ipAddress || !f.applicationName || !f.appTag}
+                                        onClick={() => void openComments(f)}>{f.latestCommentText ? 'View / edit comments' : 'Add comment'}</button>}
                                 <button disabled={!f.findingId} onClick={() => openRemediationEditor(f)}>Edit
                                     remediation
                                 </button>
@@ -1065,14 +1177,18 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                     <p className="empty-state muted">No findings match the selected filters.</p>}</div>
             <Pager page={rows} current={page} setPage={setPage}/></div>}
 
-        {modal === 'upload' && admin && <div className="modal-backdrop" role="presentation" onMouseDown={e => {
+        {modal === 'upload' && uploadModalMinimized && <button type="button" className="upload-modal-restore"
+            onClick={() => setUploadModalMinimized(false)}>Upload dialog · {uploading ? `${progress}% uploaded` : 'Restore'}</button>}
+        {modal === 'upload' && !uploadModalMinimized && admin && <div className="modal-backdrop" role="presentation" onMouseDown={e => {
             if (e.target === e.currentTarget && !uploading) setModal(null);
         }}>
             <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="upload-title">
                 <div className="modal-heading"><h3 id="upload-title">Upload {section.name}</h3>
+                    <button type="button" disabled={!uploading} onClick={() => setUploadModalMinimized(true)}
+                            aria-label="Minimize upload dialog" title="Minimize">−</button>
                     <button disabled={uploading} onClick={() => setModal(null)} aria-label="Close">×</button>
                 </div>
-                <p>Maximum file size: 1 GB.</p><p className="muted">Upload partial files throughout the day with this
+                <p>Maximum file size: 1 GiB.</p><p className="muted">Upload partial files throughout the day with this
                 box unchecked. Partial files are staged and do not change findings. Check “Mark as Complete Report” only
                 on the final file for this report date; the system combines its findings with staged partial files, then
                 reconciles and closes findings absent from the combined report. Reports must be uploaded in report-date
@@ -1100,7 +1216,8 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                             onClick={() => fileInput.current?.click()}>{uploading ? 'Uploading…' : 'Choose file'}</button>
                     {uploading && <>
                         <progress max="100" value={progress}/>
-                        <span>{progress}%</span></>}</div>
+                        <span>File transfer · {progress}%</span></>}
+                    {importProgress && <UploadProgressSection progress={importProgress}/>}</div>
             </div>
         </div>}
         {modal === 'history' && admin && <div className="modal-backdrop" role="presentation" onMouseDown={e => {
@@ -1204,14 +1321,19 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         </div>}
         {bulkRemediationTarget && <div className="modal-backdrop" role="presentation">
             <div className="modal-card" role="dialog" aria-modal="true">
-                <div className="modal-heading"><h3>Bulk remediation
-                    · {bulkRemediationTarget.appTag} · {bulkRemediationTarget.riskRating}</h3>
+                <div className="modal-heading"><h3>Bulk update
+                    · {bulkRemediationTarget.appTag}{bulkRemediationTarget.riskRating ? ` · ${bulkRemediationTarget.riskRating}` : ' · All risk ratings'}</h3>
                     <button onClick={() => setBulkRemediationTarget(null)} aria-label="Close">×</button>
                 </div>
-                <p>Updates all visible findings in this AppTag and risk group. The server rejects groups with mixed
-                    current remediation states.</p><label>Remediation action<select value={bulkRemediationAction}
-                                                                                    onChange={e => setBulkRemediationAction(e.target.value)}>
-                <option value="">Choose action</option>
+                <p>Applies to {bulkRemediationTarget.findingCount.toLocaleString()} open findings matching this IP,
+                    application, and AppTag{bulkRemediationTarget.riskRating ? ` at ${bulkRemediationTarget.riskRating} risk` : ' across all risk ratings'}. Comments and dates can be applied to mixed remediation
+                    states; status changes require the findings to share the same current state.</p>
+                <label>Remediation action (optional)<select value={bulkRemediationAction}
+                                                              onChange={e => {
+                                                                  setBulkRemediationAction(e.target.value);
+                                                                  setBulkRemediationDate('');
+                                                              }}>
+                <option value="">Comment or date only</option>
                 {remediationActionsForRole(admin).map(option => <option key={option.value}
                                                                         value={option.value}>{option.label}</option>)}
             </select></label>{bulkRemediationAction === 'REMEDIATION_DATE' &&
@@ -1221,8 +1343,9 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                                     onChange={e => setBulkRemediationComment(e.target.value)}/></label>
                 <div className="row-actions">
                     <button className="primary-button"
-                            disabled={!canSaveRemediation(bulkRemediationAction, bulkRemediationDate)}
-                            onClick={() => void saveBulkRemediation()}>Apply to group
+                            disabled={(!bulkRemediationAction && !bulkRemediationComment.trim())
+                                || (Boolean(bulkRemediationAction) && !canSaveRemediation(bulkRemediationAction, bulkRemediationDate))}
+                            onClick={() => void saveBulkRemediation()}>Apply to {bulkRemediationTarget.findingCount.toLocaleString()} findings
                     </button>
                     <button onClick={() => setBulkRemediationTarget(null)}>Cancel</button>
                 </div>
@@ -1265,7 +1388,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                     }} aria-label="Close">×
                     </button>
                 </div>
-                <p>{commentIp} · {commentApplication} · {selectedCommentFinding.appTag}</p>
+                <p>{selectedCommentFinding.ipAddress} · {selectedCommentFinding.applicationName} · {selectedCommentFinding.appTag}</p>
                 <div
                     className="comment-list">{comments?.content.filter(c => c.findingId === selectedCommentFinding.findingId).map(c =>
                     <article key={c.id}
@@ -1337,16 +1460,18 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     </section>;
 };
 
-function Pager({page, current, setPage}: {
+function Pager({page, current, setPage, summary}: {
     page: Page<unknown> | null;
     current: number;
     setPage: React.Dispatch<React.SetStateAction<number>>
+    summary?: string
 }) {
     if (!page) return null;
-    return <div className="pagination-row"><span>{page.totalElements.toLocaleString()} records</span>
+    const pageLabel = `Page ${page.pageNumber + 1} of ${Math.max(1, page.totalPages)}`;
+    return <div className="pagination-row"><span>{summary ? `${pageLabel} · ${summary}` : `${page.totalElements.toLocaleString()} records`}</span>
         <div>
             <button disabled={current <= 0} onClick={() => setPage(p => Math.max(0, p - 1))}>Previous</button>
-            <span>Page {page.pageNumber + 1} of {Math.max(1, page.totalPages)}</span>
+            {!summary && <span>{pageLabel}</span>}
             <button disabled={page.last} onClick={() => setPage(p => p + 1)}>Next</button>
         </div>
     </div>;
