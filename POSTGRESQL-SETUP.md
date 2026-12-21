@@ -1,6 +1,6 @@
 # PostgreSQL setup and migrations
 
-The application has one PostgreSQL migration chain at `backend/src/main/resources/db/migration/postgresql/`. V1–V8 create the current schema, normalized CMDB lookups, performance indexes, archive tables and views, effective dates, and upload locks. H2 and its migration scripts, driver, and console have been removed.
+The application has one PostgreSQL migration chain at `backend/src/main/resources/db/migration/postgresql/`. V1–V10 create the current schema, normalized CMDB lookups, performance indexes, archive tables and views, effective dates, upload locks, bulk remediation indexes, and owner-email scope indexes. H2 and its migration scripts, driver, and console have been removed.
 
 The `dev` profile starts embedded PostgreSQL 18.7 on port 5432. Its data persists under `backend/data/embedded-postgres-data`; the database is not cleared when the application stops. Automated tests use a separate embedded database directory under `backend/target/`.
 
@@ -13,10 +13,10 @@ $env:SPRING_PROFILES_ACTIVE = 'postgresql'
 $env:VAPT_DB_URL = 'jdbc:postgresql://localhost:5432/vapt_test'
 $env:VAPT_DB_USERNAME = 'vapt_test'
 $env:VAPT_DB_PASSWORD = 'replace-with-test-password'
-$env:VAPT_FLYWAY_TARGET = '4'
+$env:VAPT_FLYWAY_TARGET = 'latest'
 ```
 
-Then start the backend from `backend` with the `postgresql` or `prod` profile. Flyway applies pending PostgreSQL migrations and Hibernate validates entity mappings. Use a backed-up database when upgrading existing data.
+Then start the backend from `backend` with the `postgresql` or `prod` profile. Flyway applies pending PostgreSQL migrations and Hibernate validates entity mappings. Use a backed-up database when upgrading existing data. V1 is a fresh-schema baseline and does not convert the former V1–V23 database layout.
 
 The normal test suite starts embedded PostgreSQL and does not need external database variables:
 

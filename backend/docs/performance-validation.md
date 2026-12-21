@@ -12,8 +12,8 @@ Implementation is in place, but performance targets and migration behavior have 
 
 ## Database checks
 
-1. Apply the H2 V3/V4 migrations on a disposable H2 database.
-2. Apply the PostgreSQL V3/V4 migrations on a disposable PostgreSQL database.
+1. Start from a fresh disposable database and confirm Flyway applies the current PostgreSQL V1–V10 chain.
+2. Confirm PostgreSQL-specific schema behavior against an external PostgreSQL instance; the default embedded PostgreSQL run does not replace deployment-environment validation.
 3. Inspect plans for dashboard filtering, last-seen finding reads, reconciliation timelines, presence lookups, and archived read views.
 4. Invoke one archival run with a short retention period in a disposable database. Confirm source rows move exactly once and historical comparison/event queries still return them.
 5. Test archive pagination and the disabled configuration.
@@ -30,7 +30,7 @@ Use the scripts under `backend/scripts/performance` to generate safe synthetic C
 | Comments hierarchy | under 1.5 seconds |
 | Filtered dashboard at 500k findings | under 3 seconds |
 
-Record database, JVM heap, request concurrency, dataset dimensions, and p50/p95 latency with each measurement. Do not report a target as achieved from a single run or from H2 alone.
+Record database, JVM heap, request concurrency, dataset dimensions, and p50/p95 latency with each measurement. Do not report a target as achieved from one run or from embedded PostgreSQL alone; validate against the intended production database and deployment resources.
 
 ## Performance monitoring
 
