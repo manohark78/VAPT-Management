@@ -764,13 +764,35 @@ pre,
   margin-bottom: 0.5rem;
 }
 
-.dashboard-filters,
 .dashboard-version-selectors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  align-items: end;
+  gap: 0.65rem;
+  margin-top: 0.65rem;
+  width: 100%;
+}
+
+.dashboard-filters {
   display: flex;
   align-items: flex-end;
   flex-wrap: wrap;
   gap: 0.65rem;
   margin-top: 0.65rem;
+}
+
+.report-actions,
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.dashboard-card,
+.comparison-table-wrap {
+  min-width: 0;
+  overflow-x: auto;
 }
 
 .dashboard-version-selectors button {

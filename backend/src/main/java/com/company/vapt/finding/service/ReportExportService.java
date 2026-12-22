@@ -105,8 +105,8 @@ public class ReportExportService {
     }
     private List<String> dataColumns(String section) {
         if("appsec_findings_pt".equals(section))
-            return new ArrayList<>(List.of("Record Id","Primary Owner","Email","Title","Severity",
-                    "Detailed Finding Description","CM4","CM5","CM6","Remediation Status","Remediation Date"));
+            return new ArrayList<>(List.of("Record Id","Primary Owner","Primary Owner Email","IP or URL","Severity",
+                    "Pen Test Number","Detailed Finding","Description","Remediation Status","Remediation Date"));
         List<String> source= new ArrayList<>("internal_va".equals(section)
                 ? List.of("Display name","Type","Risk Score","Risk Rating","Compliance Status","Date Created (UTC)",
                     "Targets","IP Address","Results","UID","Asset","Environment","Tu_AppName","AppTags/Findings",
@@ -153,8 +153,13 @@ public class ReportExportService {
         values.put("Plan Application Owner 2",fallback(finding.planApplicationOwner2(),"Unidentified"));
         values.put("Record Id",source.getOrDefault("Record Id",finding.sourceUid()));
         values.put("Primary Owner",source.getOrDefault("Primary Owner",finding.ownedBy()));
+        values.put("Primary Owner Email",fallback(finding.ownerEmail(),"Unidentified"));
+        values.put("IP or URL",source.getOrDefault("IP or URL",source.getOrDefault("IP or Url",fallback(finding.ipAddress(),""))));
         values.put("Title",source.getOrDefault("Title",finding.displayName()));
         values.put("Severity",source.getOrDefault("Severity",finding.severity()));
+        values.put("Pen Test Number",source.getOrDefault("Pen Test Number",source.getOrDefault("Pen test number","")));
+        values.put("Detailed Finding",source.getOrDefault("Detailed Finding",source.getOrDefault("Detailed Finding Description","")));
+        values.put("Description",source.getOrDefault("Description",source.getOrDefault("Detailed Finding Description","")));
         values.put("Detailed Finding Description",source.get("Detailed Finding Description"));
         values.put("Remediation Status",finding.remediationAction()==null?"Not started":finding.remediationAction().replace('_',' '));
         values.put("Remediation Date",finding.remediationDate());

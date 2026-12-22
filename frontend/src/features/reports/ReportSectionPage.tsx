@@ -240,7 +240,7 @@ function outputValue(finding: Finding, column: string): string {
 export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     const initialParams = new URLSearchParams(window.location.search);
     const executive = role === 'EXECUTIVE';
-    const canViewComments = !executive && section.id !== 'appsec-findings-pt';
+    const canViewComments = !executive;
     const canViewData = !executive;
     const initialRoute = parseReportRoute(initialParams, section.id, canViewComments);
     const [tab, setTab] = useState<ReportTab>(executive ? 'Dashboard' : initialRoute.tab);
@@ -345,7 +345,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     }, [activeImportSectionId, importProgress, pollRevision, section.id, uploading]);
     const configuredDataColumns = reportColumnsForSection(section.id);
     const dataColumns = section.id === 'appsec-findings-pt'
-        ? [...configuredDataColumns]
+        ? ['Record Id', 'Primary Owner', 'Primary Owner Email', 'IP or URL', 'Severity', 'Pen Test Number', 'Detailed Finding', 'Description']
         : ['IP Address', 'Tu_AppName', ...configuredDataColumns.filter(column =>
             column !== 'IP Address' && column !== 'Tu_AppName')];
     useEffect(() => setExpandedCells(new Set()), [rows]);
@@ -915,7 +915,26 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         {tab === 'Dashboard' && <Suspense fallback={<p className="muted">Loading dashboard charts…</p>}>
             <ReportDashboard section={section} refreshKey={dashboardRevision}/>
         </Suspense>}
-        {tab === 'Comments' && supportsComments && <div className="report-card comment-workspace">
+        {tab === 'Comments' && supportsComments && appSec && <div className="report-card comment-workspace">
+            <p className="muted">Click a Record Id to view full finding details in the Data tab.</p>
+            <div className="table-wrap"><table className="data-table"><thead><tr><th>Record Id</th><th>IP or URL</th><th>Severity</th><th>Comments</th><th>Remediation</th></tr></thead><tbody>
+                {(rows?.content || []).map((f, i) => <tr key={f.findingId || f.sourceUid || i}>
+                    <td><button type="button" className="text-button" onClick={() => { const next = { ...filters, appTag: f.sourceUid || f.appTag || '' }; setFilters(next); setPage(0); setTab('Data'); writeUrl('Data', next, 'push'); }}>{f.sourceUid || f.appTag || '—'}</button></td>
+                    <td>{f.sourceValues?.['IP or URL'] || f.sourceValues?.['IP or Url'] || f.ipAddress || '—'}</td>
+                    <td>{f.severity || f.sourceValues?.['Severity'] || '—'}</td>
+                    <td><button type="button" className="secondary-button" disabled={!f.findingId} onClick={() => void openComments(f)}>{f.latestCommentText ? 'View / Edit' : 'Add comment'}</button></td>
+                    <td><div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                        <select value={f.remediationAction || ''} onChange={async e => { const val = e.target.value; if (!f.findingId || !val) return; const dt = val === 'REMEDIATION_DATE' ? (f.remediationDate || new Date().toISOString().slice(0, 10)) : ''; try { await request(`/api/findings/${f.findingId}/remediation`, { method: 'POST', body: JSON.stringify({ action: val, ...(val === 'REMEDIATION_DATE' ? { selectedDate: dt } : {}) }) }); setNotice('Remediation action saved.'); await loadRows(); } catch (err: unknown) { setError(message(err)); } }}>
+                            <option value="">Select…</option>
+                            <option value="REMEDIATED">Remediated</option>
+                            <option value="REMEDIATION_DATE">Remediation Date</option>
+                        </select>
+                        {f.remediationAction === 'REMEDIATION_DATE' && f.findingId && <input type="date" value={f.remediationDate || ''} onChange={async e => { try { await request(`/api/findings/${f.findingId}/remediation`, { method: 'POST', body: JSON.stringify({ action: 'REMEDIATION_DATE', selectedDate: e.target.value }) }); setNotice('Remediation date saved.'); await loadRows(); } catch (err: unknown) { setError(message(err)); } }} />}
+                    </div></td>
+                </tr>)}
+            </tbody></table></div>
+        </div>}
+        {tab === 'Comments' && supportsComments && !appSec && <div className="report-card comment-workspace">
             <nav className="comment-breadcrumbs" aria-label="Comments navigation">
                 <button className={!commentIp ? 'active' : ''}
                         onClick={() => navigateComments({ip: null, application: null, appTag: null, page: 0})}>IP

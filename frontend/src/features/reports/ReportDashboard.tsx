@@ -107,10 +107,12 @@ function Reconciliation({ sectionId, initialData }: { sectionId: string; initial
     setError('');
     if (ids.length === 4) void load(ids, 0);
   }, [initialData, load]);
-  const changeSnapshot = (id: string, checked: boolean) => {
-    const next = [...selected.filter(value => value !== id), ...(checked ? [id] : [])]
+  const changeSnapshot = (index: number, id: string) => {
+    const slots = [selected[0] || '', selected[1] || '', selected[2] || '', selected[3] || ''];
+    slots[index] = id;
+    const next = slots.filter(Boolean)
+      .filter((value, idx, arr) => arr.indexOf(value) === idx)
       .sort((a, b) => data.versions.findIndex(version => version.id === a) - data.versions.findIndex(version => version.id === b));
-    if (next.length > 4) return;
     selectedRef.current = next;
     setSelected(next); setPage(0);
     if (next.length >= 2) void load(next, 0);
@@ -118,7 +120,8 @@ function Reconciliation({ sectionId, initialData }: { sectionId: string; initial
   };
   const option = {
     color: CHART_PALETTE,
-    grid: { left: 40, right: 20, top: 24, bottom: 70, containLabel: true },
+    legend: { top: 0, type: 'scroll', textStyle: { color: '#5c7089', fontSize: 12 } },
+    grid: { left: 48, right: 24, top: 44, bottom: 72, containLabel: true },
     tooltip: { trigger: 'axis', backgroundColor: '#0a2240', borderWidth: 0, textStyle: { color: '#ffffff', fontSize: 12 } },
     xAxis: { type: 'category', data: data.trend.map(value => value.label), axisLine: { lineStyle: { color: '#dce4ee' } }, axisLabel: { rotate: 20, interval: 0, color: '#5c7089' } },
     yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eef2f6' } }, axisLabel: { color: '#5c7089' } },
@@ -134,7 +137,14 @@ function Reconciliation({ sectionId, initialData }: { sectionId: string; initial
     ]
   };
   return <article className="report-card dashboard-card dashboard-card-full"><header className="dashboard-card-header"><div><h3>Report comparison</h3><p className="muted">Select two reports for lifecycle totals, or four reports for identity-level comparison.</p></div><div className="dashboard-version-selectors">
-    {data.versions.filter(version => version.completeSnapshot).map(version => <label key={version.id}><input type="checkbox" checked={selected.includes(version.id)} onChange={event => changeSnapshot(version.id, event.target.checked)} />{version.label}</label>)}
+    {[0, 1, 2, 3].map(index => {
+      const completeVersions = data.versions.filter(version => version.completeSnapshot);
+      const currentVal = selected[index] || '';
+      return <label key={index}>Snapshot {index + 1}<select value={currentVal} onChange={event => changeSnapshot(index, event.target.value)}>
+        <option value="">None</option>
+        {completeVersions.filter(version => version.id === currentVal || !selected.includes(version.id)).map(version => <option key={version.id} value={version.id}>{version.label}</option>)}
+      </select></label>;
+    })}
   </div></header>{error && <div role="alert" className="inline-error">{error}</div>}
     {data.comparison && <><h4>Four-snapshot identity comparison</h4><p className="muted">Classification totals and identity details cover the four selected complete reports.</p><div className="dashboard-recon-metrics">{[['New', data.comparison.newFindings], ['Carried', data.comparison.carriedFindings], ['Resolved', data.comparison.resolvedFindings], ['Returned', data.comparison.returnedFindings], ['Reopened', data.comparison.reopenedFindings]].map(([label, value]) => <div key={String(label)}><span>{label}</span><strong>{value === null ? '—' : Number(value).toLocaleString()}</strong></div>)}</div></>}
     {selected.length === 2 && data.trend.length === 2 && <div className="comparison-table-wrap"><h4>Two-report side-by-side comparison</h4><table className="history-table"><thead><tr><th>Metric</th><th>{data.trend[0].label}</th><th>{data.trend[1].label}</th><th>Difference</th></tr></thead><tbody>{([['Open', 'openFindings'], ['Closed', 'closedFindings'], ['New', 'newFindings'], ['Reopened', 'reopenedFindings'], ['Carried forward', 'carriedForwardFindings']] as const).map(([label, key]) => { const first = data.trend[0][key], second = data.trend[1][key]; return <tr key={key}><th>{label}</th><td>{first.toLocaleString()}</td><td>{second.toLocaleString()}</td><td>{(second - first > 0 ? '+' : '') + (second - first).toLocaleString()}</td></tr>; })}</tbody></table></div>}
@@ -195,7 +205,10 @@ export const ReportDashboard: React.FC<{ section: ReportSection; refreshKey?: nu
     </section>}{error && <div role="alert" className="inline-error">{error}</div>}
     {summary && <div className="metric-grid"><div><span>Open findings</span><strong>{summary.openFindings.toLocaleString()}</strong></div><div><span>Closed findings</span><strong>{summary.closedFindings.toLocaleString()}</strong></div><div><span>New findings</span><strong>{summary.newFindings?.toLocaleString() ?? '—'}</strong></div><div><span>Carried forward</span><strong>{summary.carriedFindings?.toLocaleString() ?? '—'}</strong></div><div><span>Reopened findings</span><strong>{summary.reopenedFindings?.toLocaleString() ?? '—'}</strong></div><div><span>Snapshot as of (UTC)</span><strong>{formatApplicationTimestamp(summary.asOf)}</strong></div></div>}
     <Reconciliation sectionId={section.id} initialData={reconciliation} />
-    {appSec ? <Donut title="Severity" values={summary?.severities || {}} /> : <>
+    {appSec ? <>
+      <Donut title="Severity" values={summary?.severities || {}} />
+      <CountsBar title="Remediation" values={summary?.remediation || {}} />
+    </> : <>
       <Donut title="Source compliance status" values={summary?.complianceStatus || {}}
         description="Latest imported Compliance Status values for open findings; this chart does not calculate SLA due dates."
         onClick={(name) => update('compliance', filters.compliance === name ? '' : name)}
