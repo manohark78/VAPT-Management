@@ -2,7 +2,7 @@
 
 **Status:** Current source-oriented architecture reference
 **Application shape:** Modular monolith with a React single-page application
-**Database:** PostgreSQL; embedded PostgreSQL is used by the default development profile
+**Database:** PostgreSQL; embedded PostgreSQL is available with the explicit development Maven/Spring profiles
 **Runtime target:** Internal deployment on organisation-managed infrastructure
 
 This document describes the implementation present in the repository. It does not describe a future target state unless explicitly marked as a limitation or follow-up.
@@ -100,11 +100,11 @@ sequenceDiagram
 
 The implemented stages are **VALIDATING**, **STAGING**, **ENRICHING**, and **RECONCILING**. Parsing/staging and enrichment are bounded and use batched persistence. Enrichment records which CMDB versions were used, including server/network/GCP inventory, application inventory, and owner email mapping. It uses run-scoped lookup memoization and batch candidate loading.
 
-Uploads currently run synchronously in the HTTP request. The configured import limiter defaults to one concurrent import per application instance. There is no job queue, background scheduler, or upload scheduling UI. Large requests may require matching reverse-proxy and server timeout configuration.
+Upload requests persist source metadata and return a queued import batch. A scheduled worker claims `RECEIVED` batches in the report-specific tables. The configured limiter defaults to one active import per application instance. Queued batches survive restart; active stages older than the stale threshold are marked failed because the import pipeline does not yet have a durable resume boundary.
 
 For a multi-part report date, partial files are staged without changing active findings. A complete upload combines eligible staged partials and runs enrichment/reconciliation once. The final file takes precedence for duplicate identities across files. See the [multi-part upload runbook](backend/docs/runbooks/multipart-report-uploads.md).
 
-Reconciliation is transactionally atomic, but its outer transaction is long-running. Per-chunk progress is useful for observability; it is not a durable independently committed checkpoint until the transaction completes. A reconciliation retry can replay the work after rollback. Changing this boundary requires preserving report publication and rollback semantics.
+Reconciliation is transactionally atomic, but its outer transaction is long-running. Per-chunk progress is useful for observability; it is not a durable independently committed checkpoint until the transaction completes. Readers see the old committed report until the new report commits. A reconciliation retry can replay work after rollback. The planned staging-table publication pipeline is not implemented.
 
 ## 6. Read and workflow paths
 
@@ -112,7 +112,9 @@ Reconciliation is transactionally atomic, but its outer transaction is long-runn
 - Reconciliation trend and selected-snapshot comparisons are separate reads from current dashboard aggregates. The report dashboard can load summary and reconciliation data independently.
 - Data pages use server-side paging, filtering, sorting, JDBC projections, and batched retrieval of latest remediation/comment metadata.
 - The Comments view is a paged IP → Application → AppTag pivot. It shows risk counts, latest comment details, and remediation summaries. Bulk comment/remediation actions are applied to the selected group and preserve individual finding history.
-- Excel export carries current Data filters and ordering into a full multi-page export. Its workbook includes a report summary, a Comments Pivot sheet where supported, and a Data sheet with report-specific fields and latest comment/remediation values. PowerPoint export is also available.
+- Finding comments use a version and idempotency key. Only the author can edit; authors and administrators can delete. Remediation writes lock the finding while checking the client's expected action ID. RCA review is a conditional update from PENDING and active submissions are unique per reopen event.
+- Excel export carries current Data filters and ordering into a full multi-page export. Its workbook includes a report summary, a Comments Pivot sheet where supported, and a Data sheet with report-specific fields and latest comment/remediation values. XLSX export jobs use database queue claims with `SKIP LOCKED`, heartbeats, user ownership checks, `.part` files with rename on completion, and 24-hour expiry.
+- PowerPoint export remains a per-report streaming dashboard export. The combined executive deck, template validation, stored historical summary statistics, SLA calculations, and exposure split are not implemented.
 - Important writes are audited. Logs include correlation IDs and operation/stage timings without intending to log report row payloads.
 
 ## 7. API surface overview
@@ -125,7 +127,7 @@ All business API routes are under `/api` and require an authenticated session un
 | Report dashboard and data | `/api/reports/{type}/dashboard/summary`, `/dashboard/full`, `/dashboard/reconciliation`, `/data` | ADMIN/USER/EXECUTIVE for dashboard; ADMIN/USER for data |
 | Comments and remediation | `/api/reports/{type}/comments/**`, `/api/findings/{id}/remediation` | ADMIN/USER |
 | Imports | `/api/reports/{type}/imports/**` | ADMIN |
-| Exports | `/api/reports/{type}/exports/xlsx`, `/pptx` | ADMIN/USER |
+| Exports | `/api/reports/{type}/exports/xlsx`, `/xlsx/jobs/**`, `/pptx` | ADMIN/USER; EXECUTIVE is not enabled |
 | User and scope management | `/api/admin/users/**` | ADMIN |
 | CMDB | `/api/admin/cmdb/**` | ADMIN |
 | Audit and archival | `/api/admin/audit/events`, `/api/admin/archives/**` | ADMIN |
@@ -152,9 +154,9 @@ Vite builds the SPA, type-checks TypeScript, splits chart code into lazy-loaded 
 
 ## 9. Database and deployment
 
-The default `dev` profile starts embedded PostgreSQL and persists it under `backend/data/embedded-postgres-data`. Automated tests use a separate embedded database location under `backend/target`. The `postgresql` profile connects to an externally managed PostgreSQL database using `VAPT_DB_URL`, `VAPT_DB_USERNAME`, and `VAPT_DB_PASSWORD`. The `prod` profile imports the PostgreSQL settings.
+No Spring profile is active by default. The `dev` Maven profile supplies the embedded PostgreSQL runtime dependency, and the Spring `dev` profile starts it at `backend/data/embedded-postgres-data`. Automated tests use a separate embedded database location under `backend/target`. The `postgresql` profile connects to an externally managed PostgreSQL database using `VAPT_DB_URL`, `VAPT_DB_USERNAME`, and `VAPT_DB_PASSWORD`. The `prod` profile imports the PostgreSQL settings and enables secure, HTTP-only, same-site session cookies and forwarded-header support.
 
-Flyway's active migration location is `classpath:db/migration/postgresql`; the current chain is V1–V10. This is a fresh-schema baseline and not a conversion from the former V1–V23 database design. Existing legacy data needs a separately planned conversion.
+Flyway's active migration location is `classpath:db/migration/postgresql`; the current source chain is V1–V12. V12 adds comment versions/idempotency keys and export heartbeat/expiry fields. This is a fresh-schema baseline and not a conversion from the former V1–V23 database design. Existing legacy data needs a separately planned conversion. V12 has not been runtime-applied or migration-validated in this implementation pass.
 
 For internal production deployment:
 
@@ -162,8 +164,10 @@ For internal production deployment:
 2. Provide an organisation-managed PostgreSQL database, database credentials, TLS, backups, and a tested restore process.
 3. Store the initial admin secret, database credentials, and allowed-domain settings in an approved secret store.
 4. Set file upload storage on protected persistent storage outside the web root; restrict filesystem access and include it in backup/retention procedures.
-5. Align reverse-proxy upload/request timeouts with the synchronous import duration. Current large-report processing is not an asynchronous job system.
-6. Configure database pool, JVM heap, thread, upload-size, import-concurrency, and archival settings for the target environment.
+5. Configure the reverse proxy for HTTPS; the production profile expects secure cookies and forwarded headers.
+6. Keep uploaded files, exports, and templates on protected persistent storage. Run one application instance until sessions, cache invalidation, and worker coordination use shared infrastructure.
+7. Schedule PostgreSQL backups and perform a restore drill on a separate database.
+8. Configure database pool, JVM heap, thread, upload-size, import-concurrency, and archival settings for the target environment.
 
 No external cloud service, hosted identity provider, telemetry service, or CDN is required at runtime.
 
@@ -177,6 +181,9 @@ No external cloud service, hosted identity provider, telemetry service, or CDN i
 | `VAPT_FLYWAY_TARGET` | `latest`; migration target override. |
 | `VAPT_MAX_UPLOAD_SIZE` | `1073741824B` (1 GiB). |
 | `VAPT_STORAGE_ROOT` | `./data/storage/uploads`. |
+| `VAPT_EXPORT_STORAGE_ROOT` | `./data/storage/exports`; completed XLSX files are retained for 24 hours. |
+| `VAPT_PPTX_TEMPLATE` | Optional template path; the combined executive deck is not implemented. |
+| `VAPT_SCHEDULER_THREADS` | `4`; scheduled worker thread pool. |
 | `VAPT_IMPORT_MAX_CONCURRENT` | `1` import per application instance. |
 | `VAPT_ENRICHMENT_BATCH_SIZE` | `250` rows unless profile-specific tuning overrides it. |
 | `VAPT_RECONCILIATION_BATCH_SIZE` | `250` rows by default; the dev profile uses `1000`. |
@@ -191,7 +198,7 @@ The implementation contains bounded data projections, SQL aggregation, dashboard
 
 A reviewed 150,000-row Internal VA log run completed successfully but took about 14m49s; reconciliation dominated at about 13m30s. A first report still needs baseline finding/history creation even though it has no prior snapshot to compare. A baseline-only write path now skips previous-finding and remediation-action lookups, but its improvement has not been measured. Dashboard and API latency also require representative database and deployment measurements.
 
-Use [backend/docs/performance-validation.md](backend/docs/performance-validation.md) for the validation plan. PostgreSQL profile behavior, migration upgrade paths, representative throughput, proxy timeouts, backup/restore, and production load remain deployment validation items.
+Use [backend/docs/performance-validation.md](backend/docs/performance-validation.md) for the validation plan. PostgreSQL profile behavior, V12 migration application, representative throughput, proxy configuration, backup/restore, and production load remain deployment validation items.
 
 ## 12. Related documents
 

@@ -93,8 +93,14 @@ public class FindingWorkflowService {
 
     @Transactional
     public FindingCommentDto addComment(String sectionId, String ip, String application, String tag, UUID findingId, String text, UUID idempotencyKey, Authentication auth) {
+        return addComment(sectionId, ip, application, tag, findingId, text, idempotencyKey, auth, true);
+    }
+
+    private FindingCommentDto addComment(String sectionId, String ip, String application, String tag,
+            UUID findingId, String text, UUID idempotencyKey, Authentication auth, boolean checkImport) {
         FindingWorkspaceService.UserContext actor = workspace.context(auth);
         validateContext(sectionId, ip, application, tag, actor);
+        if (checkImport) ensureNoImportInProgress(sectionId);
         if (text == null || text.isBlank() || text.length() > 10000)
             throw new ValidationException("Comment must contain 1 to 10000 characters");
         Finding finding = null;
@@ -305,7 +311,7 @@ public class FindingWorkflowService {
             }
             if (cleanComment != null) {
                 addComment(sectionId, finding.getIpAddress(), finding.getApplicationName(), finding.getAppTag(),
-                        finding.getId(), cleanComment, UUID.randomUUID(), auth);
+                        finding.getId(), cleanComment, UUID.randomUUID(), auth, false);
             }
         }
         if (!newActions.isEmpty()) actions.saveAll(type, newActions);

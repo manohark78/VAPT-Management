@@ -1,9 +1,11 @@
 # VAPT Management Platform — Product Requirements Document (PRD)
 
-**Document status:** Draft v1.2 — Greenfield build; H2-first testing decision recorded  
+**Document status:** Product requirements and decision register; implementation is ongoing
 **Product:** VAPT Management Platform  
 **Primary users:** VAPT administrators, application/server owners, security stakeholders, executive readers  
 **Implementation principle:** Build a secure, auditable, self-hosted application. No hosted third-party APIs or SaaS services are required at runtime.
+
+> **As-built status (2026-12-23):** This document includes both product requirements and deferred proposals; it is not a claim that every requirement is implemented. Current source has queued import jobs, atomic whole-import reconciliation, per-finding comments/remediation, persistent XLSX jobs, an EXECUTIVE dashboard role, and per-report PPT export. Safe durable import resume/publication, computed SLA, AppSec exposure classification, and the combined executive deck are not implemented. See [HANDOFF.md](HANDOFF.md) for current implementation and validation status.
 
 ---
 
@@ -41,8 +43,7 @@ The application is being created from the beginning. There is no legacy VAPT cod
 - Corporate SSO integration. The initial release uses locally managed application accounts; SSO can be added later.
 - External vulnerability scanner integrations or direct connections to vendor clouds.
 - Automatic AI-based vulnerability triage or remediation recommendations.
-- Partial-report imports; each accepted report is treated as the full authoritative snapshot for its section.
-- AppSec-specific comment/mapping workflow before its source-to-CMDB mapping is defined.
+- AppSec exposure classification and executive reporting until its source values and ownership mapping are defined.
 - Microservice architecture. Start as a modular monolith.
 - Public internet hosting or third-party analytics/telemetry SaaS.
 
@@ -59,7 +60,7 @@ The left navigation contains these six independent report sections. Each section
 5. **PT Verizon GCP**
 6. **AppSec Findings PT**
 
-The first five are general VA/PT report sources and use the common report-field, UID-based reconciliation and remediation model, subject to source-file validation. **Internal VA Brinqa and GCP VA Report are distinct report sections and must never be treated as aliases or combined imports.** AppSec Findings PT has its own source schema and Finding ID-based identity workflow. The AppSec Comments/mapping workflow is out of scope until its mapping logic is confirmed.
+The first five are general VA/PT report sources and use the common report-field, UID-based reconciliation and remediation model, subject to source-file validation. **Internal VA Brinqa and GCP VA Report are distinct report sections and must never be treated as aliases or combined imports.** AppSec Findings PT has its own source schema and Record Id-based identity workflow. AppSec row workflows remain ADMIN-only until ownership/scope mapping is confirmed.
 
 ### 4.2 CMDB section
 
@@ -309,7 +310,7 @@ The reopened-finding workflow must capture an RCA record. The initial requiremen
 
 ### 10.1 Scope
 
-Comments workflow is enabled for:
+Finding-level Comments and remediation workflows are enabled for:
 
 - GCP VA Report
 - Internal VA Brinqa
@@ -317,7 +318,7 @@ Comments workflow is enabled for:
 - VERIZON 26 Network PT
 - PT Verizon GCP
 
-AppSec Findings PT is explicitly excluded until its mapping and ownership logic is defined.
+AppSec row workflows remain ADMIN-only until its ownership/scope mapping is defined.
 
 ### 10.2 Navigation hierarchy
 
@@ -346,9 +347,9 @@ Record actor, action, optional selected date, server-generated timestamp, previo
 
 ### 10.4 Data model behaviour
 
-The AppTag table is an aggregated user interface. Finding recurrence and remediation dates are finding-level facts. Therefore, remediation state must be traceable to the individual finding UID (or AppSec Finding ID when AppSec workflow is later enabled), even if the user starts the action from an AppTag summary row.
+The AppTag table is an aggregated user interface. Finding recurrence and remediation dates are finding-level facts. Remediation is stored per finding in its report section. Bulk actions from a group resolve each matching in-scope finding; they do not save status on the AppTag row. AppSec uses its report-specific Record Id identity.
 
-Comments may be associated with the selected report/IP/application/AppTag context; the exact policy for whether a comment applies to the entire AppTag group or an individual finding must be confirmed in UX design. Every comment/change must retain author and timestamp.
+Comments can be attached to an individual finding. A group comment action creates a comment for each selected in-scope finding. Comments retain author, timestamp, a version, and an idempotency key. Only the author can edit; the author or an administrator can delete.
 
 ### 10.5 Audit visibility
 
@@ -420,7 +421,7 @@ Support filtered export and authorised full export. Large exports must use strea
 
 ### 13.3 PowerPoint export
 
-Generate an executive presentation from a predefined, approved template with report-section graphs and dashboard analysis. Template and slide-by-slide content rules will be specified before implementation.
+**Deferred:** Generate a combined executive presentation from an approved template with report-section graphs and analysis. The current implementation provides a per-report streaming dashboard export. The combined deck requires the approved template, authoritative SLA and exposure definitions, historical report statistics, data consistency validation, and ADMIN/EXECUTIVE authorization.
 
 ## 14. Performance, logging and observability requirements
 

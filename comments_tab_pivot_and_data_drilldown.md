@@ -1,5 +1,7 @@
 # Comments Tab Pivot Summary and Data Tab Drill-Down
 
+> **Current implementation note (2026-12-23):** This document records pivot and drill-down requirements. The current UI groups by IP → Application → AppTag for the five non-AppSec sections, with risk-rating counts, group remediation summaries/actions, and finding-level comments. Group comments are written to each selected finding. AppSec remains ADMIN-only for row workflows. The implementation has not been fully validated against every acceptance criterion below. Comment edits are author-only and version-checked; deletes are author/admin-only; repeated comment creates use an idempotency key. For current gaps, see [HANDOFF.md](HANDOFF.md).
+
 ## 1. Purpose
 
 Implement an interactive, pivot-style summary in the existing **Comments** tab. The summary must let users click a severity count and navigate directly to the existing **Data** tab, where they can inspect the matching individual findings with all final mapped columns.
@@ -124,7 +126,7 @@ Remediation status must be stored for each individual finding, not for an AppTag
 ### Stable identity
 
 - **VA/PT:** use the finding's stable `UID` as its primary finding identity.
-- **AppSec:** use `Finding ID` as the primary identity; retain `Record Id` as an additional reference, consistent with the finalized AppSec reconciliation identity.
+- **AppSec:** current reconciliation uses `Record Id`; the proposed `Finding ID` mapping is unresolved and must not be assumed to be equivalent.
 - Include the applicable tenant/user scope and report section/type in the persisted identity or lookup constraints so identical identifiers from different scopes or unrelated datasets cannot share remediation state.
 - Do not key remediation by a transient database row ID, display name, AppTag, severity, row position, or import ID.
 
@@ -141,10 +143,10 @@ The supported remediation statuses are:
 ### Persistence and display
 
 - Save and retrieve remediation state by the stable finding identity above.
-- A status change made from an individual finding must affect that finding only, not every finding grouped under the same AppTag.
+- A status change made from an individual finding affects that finding only. The current Comments pivot also exposes an explicit group action that resolves to individual open findings and applies the chosen status to each finding in the group.
 - Preserve remediation status across later imports when the same stable finding identity is present, following the application's existing persistence and scope rules.
 - Show the saved remediation status when the finding is displayed in the Data tab.
-- In the summary table, the Remediation action must not imply that one status applies to every finding in an AppTag group. Keep the existing summary-table interaction, but any status management must resolve to individual findings and their own identities. Do not bulk-apply a group status unless a separate, explicit bulk-action requirement is approved.
+- In the summary table, the Remediation action must not imply that one status is stored for an AppTag group. Group status updates resolve to each individual finding and are allowed only when the current remediation state is consistent. Group comment-only and remediation-date-only actions can apply when current statuses differ.
 - Keep the existing audit/update conventions if available; do not bypass established backend validation or authorization.
 
 ## 7. Scope, Security and Data Consistency
@@ -209,7 +211,7 @@ Add or update automated tests for the following behaviours.
 ### Remediation persistence
 
 - VA/PT remediation is persisted and retrieved by UID within the correct scope/report context.
-- AppSec remediation is persisted and retrieved by Finding ID, with Record Id retained as an additional reference.
+- AppSec remediation acceptance remains unresolved: current import identity is `Record Id`, while the requested `Finding ID` mapping is an open product question. Do not claim this acceptance criterion is implemented until that mapping is approved.
 - Changing one finding's status does not modify another finding in the same AppTag group.
 - Supported statuses are exactly False Positive Raised, False Positive Approved and Remediated.
 - Remediation Date is stored as a separate date value.

@@ -19,6 +19,20 @@ The import path already reconciles a complete report inside one outer database t
 
 The complete executive deck is still blocked on the approved PowerPoint template, SLA day values and reopen-date rule, and the meaning of AppSec exposure values such as Yes/No. Existing PPT export remains a scoped section dashboard export. No SLA or Internal/External totals were invented. Maven is unavailable, and project instructions reserve test, benchmark, and migration runs for the user's validation pass; compilation, migration application, and runtime behavior remain unverified.
 
+### Remaining plan work
+
+| Plan area | Status |
+|---|---|
+| Build and migration verification | Pending: Maven is unavailable here; apply V12 and validate fresh plus existing data in disposable databases during the validation pass. |
+| Production config | Source changes complete; production environment variables, HTTPS proxy, persistent-volume setup, single-instance deployment, scheduled `pg_dump`, and a restore drill remain operational work. |
+| Comments/concurrency | Source changes complete; compile/runtime verification pending. |
+| API errors | Common request, conflict, upload-size, and storage cases handled; file-content 422 mapping, auth filter envelopes, and job/import error UI details need validation/refinement. |
+| Background jobs | Export worker hardened. Import jobs still have no heartbeat during long processing and are marked failed after restart; durable staging and safe resume remain open. |
+| Safe import publishing | Current outer transaction keeps old-or-new visibility, but long transaction/checkpoint and replay gaps remain. The planned staging-table publication architecture is not implemented. |
+| SLA and exposure | Pending approved SLA rules and AppSec exposure mapping; no computed SLA or Internal/External figures are currently safe to display. |
+| Combined PPT and executive view | Not implemented: needs the approved template, report history/SLA data service, admin/executive authorization, validation, job endpoints, UI and the slide set. Current PPT is a per-section export. |
+| Performance and release checklist | Pending representative load, database, role/scope, failure, restore, and cross-report number validation. |
+
 ## Implementation pass — durable imports and admin/executive updates
 
 The import HTTP request now persists the source batch and returns `202 Accepted`; `ImportJobWorker` claims queued `RECEIVED` batches from the report-specific batch tables and processes them after the request. Queued batches survive application restart. The scheduled stale-job check marks abandoned active stages as failed with a recovery explanation, while queued batches remain eligible for dispatch. Stale active stages are not replayed automatically because the current staging/reconciliation flow does not have a safe resumable checkpoint boundary.

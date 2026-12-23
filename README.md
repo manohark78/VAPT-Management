@@ -28,7 +28,7 @@ User scope checks are enforced by the backend. `OwnedBy` is a display name; the 
 
 - **Backend:** Java 21, Spring Boot 4.1.2, Spring MVC, Spring Security, Spring Data JPA, JDBC, Flyway, Apache POI, and Micrometer.
 - **Frontend:** React 18, TypeScript, Vite, and Apache ECharts.
-- **Database:** PostgreSQL. The default `dev` profile starts embedded PostgreSQL; automated tests use an isolated embedded PostgreSQL instance.
+- **Database:** PostgreSQL. The Spring `dev`/`test` profiles start embedded PostgreSQL when the Maven `dev` profile is enabled; no Spring profile is selected by default.
 - **File storage:** Local application-managed storage outside the web root. Report uploads are limited to 1 GiB by default.
 - **Authentication:** Application-managed accounts, BCrypt password hashes, session cookies, and CSRF protection. Company SSO is not currently integrated.
 
@@ -100,9 +100,13 @@ Flyway uses the PostgreSQL migration chain at `backend/src/main/resources/db/mig
 
 ## Report import behavior
 
-Import processing currently runs synchronously in the upload request. One heavy report import is allowed per application instance by default; there is no upload queue or scheduling UI. The stages are validation, staging, enrichment, and reconciliation.
+Import uploads are persisted and queued for a background worker. One heavy import is allowed per application instance by default. Queued batches survive restart; an interrupted active batch is marked failed because safe durable resume is not implemented. Reconciliation runs as one long transaction, so database readers see the previous committed data until the full snapshot commits.
 
 Partial reports are staged without changing current findings. Upload the final file for the same report date with **Mark as Complete Report** selected to combine eligible partials and process the complete snapshot once. A complete snapshot may close findings that are absent from it. Review the [multi-part upload runbook](backend/docs/runbooks/multipart-report-uploads.md) before using this workflow.
+
+Large XLSX exports use persistent jobs with one active job per user, atomic database queue claiming, heartbeats, owner-checked downloads, temporary `.part` files, and 24-hour expiry. The current PPT export remains a per-report streaming summary and is restricted to ADMIN/USER. EXECUTIVE export access and the combined deck are not implemented.
+
+Finding comments are versioned and created idempotently. Only the author can edit; the author or an administrator can delete. Stale comment writes and competing remediation/RCA updates return conflict responses. AppSec imports accept an optional `Public Facing Application` column; exposure classification and computed SLA are not enabled.
 
 ## Configuration and operations
 
@@ -115,11 +119,12 @@ Important environment variables include:
 - `VAPT_PPTX_TEMPLATE` — optional PowerPoint template path. The current PPT export is a section dashboard export; the combined executive deck still needs the approved template and data definitions.
 - `VAPT_SCHEDULER_THREADS` — scheduler pool size for import and export workers (default 4).
 
-Run one application instance until sessions, cache invalidation, and worker coordination use shared infrastructure. Configure the reverse proxy for HTTPS and take scheduled PostgreSQL backups; prove restore on a separate database before go-live.
 - `VAPT_IMPORT_MAX_CONCURRENT` — concurrent import limit; defaults to `1`.
 - `VAPT_DB_URL`, `VAPT_DB_USERNAME`, `VAPT_DB_PASSWORD` — external PostgreSQL connection settings.
 - `VAPT_PERFORMANCE_*` — performance monitoring and warning thresholds.
 - `VAPT_ARCHIVAL_*` — historical lineage retention settings.
+
+Run one application instance until sessions, cache invalidation, and worker coordination use shared infrastructure. Configure the reverse proxy for HTTPS and take scheduled PostgreSQL backups; prove restore on a separate database before go-live.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md), [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md), the [finding archival runbook](backend/docs/runbooks/finding-archival.md), and the [performance validation guide](backend/docs/performance-validation.md).
 
