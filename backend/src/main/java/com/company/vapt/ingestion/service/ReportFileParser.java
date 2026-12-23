@@ -72,7 +72,8 @@ public class ReportFileParser {
     );
     private static final Map<String, String> APPSEC_FIELDS = Map.of(
             "record id", "Record Id", "primary owner", "Primary Owner",
-            "title", "Title", "severity", "Severity", "detailed finding description", "Detailed Finding Description");
+            "title", "Title", "severity", "Severity", "detailed finding description", "Detailed Finding Description",
+            "public facing application", "Public Facing Application");
 
     private final FileStorageService fileStorageService;
 

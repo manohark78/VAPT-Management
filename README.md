@@ -54,10 +54,10 @@ Prerequisites: Java 21, Maven, Node.js, and npm. This repository does not includ
    ```powershell
    $env:VAPT_ADMIN_INITIAL_PASSWORD = '<choose-a-secret>'
    Set-Location backend
-   mvn spring-boot:run
+   mvn -Pdev spring-boot:run -Dspring-boot.run.profiles=dev
    ```
 
-   The default `dev` profile starts embedded PostgreSQL. Its database persists under `backend/data/embedded-postgres-data`. The bootstrap password is only used when the administrator account is first created; it is not reapplied on later starts.
+   The `dev` Maven profile adds embedded PostgreSQL, and the Spring `dev` profile starts it. Its database persists under `backend/data/embedded-postgres-data`. The application has no default Spring profile; a production deployment must set `SPRING_PROFILES_ACTIVE=prod` explicitly so it cannot silently start against an embedded database. The bootstrap password is only used when the administrator account is first created; it is not reapplied on later starts.
 
 2. In a second PowerShell window, install frontend dependencies and start Vite:
 
@@ -75,7 +75,7 @@ To run the built application from Spring Boot, use `npm run build` from `fronten
 
 | Task | Command | Directory |
 | --- | --- | --- |
-| Start backend with embedded PostgreSQL | `mvn spring-boot:run` | `backend/` |
+| Start backend with embedded PostgreSQL | `mvn -Pdev spring-boot:run -Dspring-boot.run.profiles=dev` | `backend/` |
 | Start frontend dev server | `npm run dev` | `frontend/` |
 | Build and sync frontend assets | `npm run build` | `frontend/` |
 | Run backend tests | `mvn test` | `backend/` |
@@ -85,10 +85,10 @@ The production frontend build is also a TypeScript check. Review [HANDOFF.md](HA
 
 ## Database configuration
 
-The `dev` profile uses embedded PostgreSQL. For an external PostgreSQL database, configure the `postgresql` profile and provide connection credentials outside source control:
+The `dev` Maven and Spring profiles use embedded PostgreSQL. For a production or UAT deployment, set the Spring `prod` profile and provide connection credentials outside source control:
 
 ```powershell
-$env:SPRING_PROFILES_ACTIVE = 'postgresql'
+$env:SPRING_PROFILES_ACTIVE = 'prod'
 $env:VAPT_DB_URL = 'jdbc:postgresql://localhost:5432/vapt_dev'
 $env:VAPT_DB_USERNAME = 'vapt_dev'
 $env:VAPT_DB_PASSWORD = '<secret>'
@@ -96,7 +96,7 @@ Set-Location backend
 mvn spring-boot:run
 ```
 
-Flyway uses the PostgreSQL migration chain at `backend/src/main/resources/db/migration/postgresql/` (currently V1–V10). V1 is a fresh-schema baseline; it is **not** an upgrade path from the former V1–V23 schema. Do not point it at a database with the older schema or use Flyway repair to bypass the mismatch. See [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md) before working with an existing database.
+Flyway uses the PostgreSQL migration chain at `backend/src/main/resources/db/migration/postgresql/` (currently V1–V12). V1 is a fresh-schema baseline; it is **not** an upgrade path from the former V1–V23 schema. Do not point it at a database with the older schema or use Flyway repair to bypass the mismatch. See [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md) before working with an existing database.
 
 ## Report import behavior
 
@@ -111,6 +111,11 @@ Important environment variables include:
 - `VAPT_ADMIN_INITIAL_PASSWORD` — required when provisioning the first administrator.
 - `VAPT_ALLOWED_EMAIL_DOMAIN` — allowed account domain; defaults to `transunion.com`.
 - `VAPT_STORAGE_ROOT` and `VAPT_STORAGE_MAX_FILE_SIZE_BYTES` — upload storage and limit.
+- `VAPT_EXPORT_STORAGE_ROOT` — persistent storage for completed spreadsheet exports; retain it across restarts.
+- `VAPT_PPTX_TEMPLATE` — optional PowerPoint template path. The current PPT export is a section dashboard export; the combined executive deck still needs the approved template and data definitions.
+- `VAPT_SCHEDULER_THREADS` — scheduler pool size for import and export workers (default 4).
+
+Run one application instance until sessions, cache invalidation, and worker coordination use shared infrastructure. Configure the reverse proxy for HTTPS and take scheduled PostgreSQL backups; prove restore on a separate database before go-live.
 - `VAPT_IMPORT_MAX_CONCURRENT` — concurrent import limit; defaults to `1`.
 - `VAPT_DB_URL`, `VAPT_DB_USERNAME`, `VAPT_DB_PASSWORD` — external PostgreSQL connection settings.
 - `VAPT_PERFORMANCE_*` — performance monitoring and warning thresholds.

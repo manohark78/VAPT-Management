@@ -136,6 +136,9 @@ interface Comment {
     updatedAt?: string | null;
     deleted?: boolean;
     carriedForward?: boolean;
+    version: number;
+    canEdit: boolean;
+    canDelete: boolean;
 }
 
 interface CommentRevision {
@@ -273,6 +276,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     const [commentText, setCommentText] = useState('');
     const [savingComment, setSavingComment] = useState(false);
     const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+    const [commentIdempotencyKey, setCommentIdempotencyKey] = useState(() => crypto.randomUUID());
     const [commentRevisions, setCommentRevisions] = useState<CommentRevision[]>([]);
     const [revisionCommentId, setRevisionCommentId] = useState<string | null>(null);
     const [selectedFinding, setSelectedFinding] = useState<Finding | null>(null);
@@ -295,6 +299,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
+    const [remediationExpectedActionId, setRemediationExpectedActionId] = useState<string | null>(null);
     const [uploading, setUploading] = useState(false);
     const [activeImportSectionId, setActiveImportSectionId] = useState<string | null>(
         () => window.localStorage.getItem('vapt:active-import-report'));
@@ -578,6 +583,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
             if (batch?.status === 'FAILED') setError(batch.errorMessage || 'The import failed.');
             else if (batch?.status === 'RECONCILING') setNotice('The report is staged and waiting for reconciliation to resume. Open Import history to retry.');
             else if (batch?.status === 'STAGED_PARTIAL') setNotice(`${batch.acceptedRows.toLocaleString()} rows staged for ${batch.reportDate || reportDate}. Findings are unchanged until you upload the complete report.`);
+            else if (batch?.status === 'RECEIVED' || batch?.status === 'VALIDATING' || batch?.status === 'STAGING') setNotice('Upload received. Import continues in the background; progress and completion will update here.');
             else setNotice(`${batch?.acceptedRows?.toLocaleString() ?? 0} rows accepted. Findings absent from the complete report were closed.`);
             if (batch?.status === 'COMMITTED') setDashboardRevision(revision => revision + 1);
             setPage(0);
@@ -616,6 +622,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         setComments(null);
         setCommentText('');
         setEditingCommentId(null);
+        setCommentIdempotencyKey(crypto.randomUUID());
         setCommentRevisions([]);
         setRevisionCommentId(null);
         setError(null);
@@ -636,11 +643,12 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         setSavingComment(true);
         try {
             await request(reportApiPath(section.id, 'comments'), {
-                method: 'POST', body: JSON.stringify({
+                method: 'POST', headers: {'Idempotency-Key': commentIdempotencyKey}, body: JSON.stringify({
                     ipAddress: finding.ipAddress, applicationName: finding.applicationName, appTag: finding.appTag,
                     findingId: finding.findingId, text: commentText.trim(),
                 })
             });
+            setCommentIdempotencyKey(crypto.randomUUID());
             setCommentText('');
             await openComments(finding);
             if (tab === 'Data') await loadRows();
@@ -654,11 +662,16 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     };
     const saveCommentEdit = async () => {
         if (savingComment || !editingCommentId || !commentText.trim()) return;
+        const expectedVersion = comments?.content.find(comment => comment.id === editingCommentId)?.version;
+        if (expectedVersion === undefined) {
+            setError('This comment is no longer loaded. Reload the comments before editing.');
+            return;
+        }
         setSavingComment(true);
         try {
             await request(`/api/findings/comments/${editingCommentId}`, {
                 method: 'PUT',
-                body: JSON.stringify({text: commentText.trim()})
+                body: JSON.stringify({text: commentText.trim(), version: expectedVersion})
             });
             setCommentText('');
             setEditingCommentId(null);
@@ -674,9 +687,14 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         }
     };
     const deleteComment = async (commentId: string) => {
+        const expectedVersion = comments?.content.find(comment => comment.id === commentId)?.version;
+        if (expectedVersion === undefined) {
+            setError('This comment is no longer loaded. Reload the comments before deleting.');
+            return;
+        }
         if (!window.confirm('Delete this comment? It will be hidden from the active view but retained in the audit history.')) return;
         try {
-            await request(`/api/findings/comments/${commentId}`, {method: 'DELETE'});
+            await request(`/api/findings/comments/${commentId}?version=${expectedVersion}`, {method: 'DELETE'});
             if (selectedCommentFinding) {
                 await openComments(selectedCommentFinding);
                 await loadCommentFindings();
@@ -695,8 +713,12 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
             setError(message(e));
         }
     };
-    const openRemediationEditor = (finding: Finding) => {
+    const openRemediationEditor = async (finding: Finding) => {
         if (!finding.findingId) return;
+        try {
+            const version=await request<ApiResponse<string|null>>(`/api/findings/${finding.findingId}/remediation/version`);
+            setRemediationExpectedActionId(version.data||null);
+        } catch(e) { setError(message(e));return; }
         setSelectedRemediationFinding(finding);
         setRemediationAction(finding.remediationAction || '');
         setRemediationDate(finding.remediationDate || '');
@@ -706,7 +728,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         try {
             await request(`/api/findings/${selectedRemediationFinding.findingId}/remediation`, {
                 method: 'POST',
-                body: JSON.stringify({action: remediationAction, ...(remediationAction === 'REMEDIATION_DATE' ? {selectedDate: remediationDate} : {})}),
+                body: JSON.stringify({action: remediationAction, expectedActionId:remediationExpectedActionId, ...(remediationAction === 'REMEDIATION_DATE' ? {selectedDate: remediationDate} : {})}),
             });
             setNotice('Remediation action saved. The authenticated user is recorded as the audit actor.');
             setSelectedRemediationFinding(null);
@@ -715,6 +737,10 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         } catch (e: unknown) {
             setError(message(e));
         }
+    };
+    const saveInlineRemediation = async (findingId:string, action:string, selectedDate?:string) => {
+        const version=await request<ApiResponse<string|null>>(`/api/findings/${findingId}/remediation/version`);
+        return request(`/api/findings/${findingId}/remediation`,{method:'POST',body:JSON.stringify({action,expectedActionId:version.data||null,...(selectedDate?{selectedDate}:{})})});
     };
     const saveBulkRemediation = async () => {
         const hasAction = Boolean(bulkRemediationAction);
@@ -772,7 +798,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
             setError(message(e));
         }
     };
-    const exportFile = (kind: 'xlsx' | 'pptx') => {
+    const exportFile = async (kind: 'xlsx' | 'pptx') => {
         const params = qs({
             application: filters.application,
             appTag: filters.appTag,
@@ -785,7 +811,20 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
             sort: sorting.sort,
             direction: sorting.direction
         });
-        window.location.assign(`${reportApiPath(section.id, `exports/${kind}`)}?${params}`);
+        if (kind === 'pptx') { window.location.assign(`${reportApiPath(section.id, 'exports/pptx')}?${params}`); return; }
+        try {
+            const created = await request<ApiResponse<{id:string}>>(`${reportApiPath(section.id, 'exports/xlsx/jobs')}?${params}`, {method:'POST'});
+            const jobId=created.data?.id;
+            if(!jobId)throw new Error('Export job could not be created.');
+            setNotice('Excel export queued. You can continue working while it is prepared.');
+            for(let attempt=0;attempt<600;attempt++) {
+                await new Promise(resolve=>window.setTimeout(resolve,2000));
+                const status=await request<ApiResponse<{status:string;errorMessage:string|null}>>(reportApiPath(section.id,`exports/xlsx/jobs/${jobId}`));
+                if(status.data?.status==='COMPLETED') { window.location.assign(reportApiPath(section.id,`exports/xlsx/jobs/${jobId}/download`));setNotice('Excel export is ready and downloading.');return; }
+                if(status.data?.status==='FAILED'||status.data?.status==='EXPIRED')throw new Error(status.data.errorMessage||'Excel export failed or expired.');
+            }
+            throw new Error('Excel export is still running. Reopen the export action to check again.');
+        } catch(e) { setError(message(e)); }
     };
     const drillDown = (group: Group, severity: string) => {
         if (!group.findingCount) return;
@@ -924,12 +963,12 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                     <td>{f.severity || f.sourceValues?.['Severity'] || '—'}</td>
                     <td><button type="button" className="secondary-button" disabled={!f.findingId} onClick={() => void openComments(f)}>{f.latestCommentText ? 'View / Edit' : 'Add comment'}</button></td>
                     <td><div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                        <select value={f.remediationAction || ''} onChange={async e => { const val = e.target.value; if (!f.findingId || !val) return; const dt = val === 'REMEDIATION_DATE' ? (f.remediationDate || new Date().toISOString().slice(0, 10)) : ''; try { await request(`/api/findings/${f.findingId}/remediation`, { method: 'POST', body: JSON.stringify({ action: val, ...(val === 'REMEDIATION_DATE' ? { selectedDate: dt } : {}) }) }); setNotice('Remediation action saved.'); await loadRows(); } catch (err: unknown) { setError(message(err)); } }}>
+                        <select value={f.remediationAction || ''} onChange={async e => { const val = e.target.value; if (!f.findingId || !val) return; const dt = val === 'REMEDIATION_DATE' ? (f.remediationDate || new Date().toISOString().slice(0, 10)) : ''; try { await saveInlineRemediation(f.findingId,val,dt||undefined); setNotice('Remediation action saved.'); await loadRows(); } catch (err: unknown) { setError(message(err)); } }}>
                             <option value="">Select…</option>
                             <option value="REMEDIATED">Remediated</option>
                             <option value="REMEDIATION_DATE">Remediation Date</option>
                         </select>
-                        {f.remediationAction === 'REMEDIATION_DATE' && f.findingId && <input type="date" value={f.remediationDate || ''} onChange={async e => { try { await request(`/api/findings/${f.findingId}/remediation`, { method: 'POST', body: JSON.stringify({ action: 'REMEDIATION_DATE', selectedDate: e.target.value }) }); setNotice('Remediation date saved.'); await loadRows(); } catch (err: unknown) { setError(message(err)); } }} />}
+                        {f.remediationAction === 'REMEDIATION_DATE' && f.findingId && <input type="date" value={f.remediationDate || ''} onChange={async e => { const findingId=f.findingId; if(!findingId)return; try { await saveInlineRemediation(findingId,'REMEDIATION_DATE',e.target.value); setNotice('Remediation date saved.'); await loadRows(); } catch (err: unknown) { setError(message(err)); } }} />}
                     </div></td>
                 </tr>)}
             </tbody></table></div>
@@ -1415,13 +1454,12 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                         <span className="carried-forward-badge">Carried from previous report</span>}<p>{c.text}</p>
                         <small>{c.actorDisplayName || c.actorUserId} · {formatApplicationTimestamp(c.createdAt)}{c.updatedAt ? ` · Edited ${formatApplicationTimestamp(c.updatedAt)}` : ''}</small>
                         <div className="row-actions">
-                            <button onClick={() => {
+                            {c.canEdit && <button onClick={() => {
                                 setEditingCommentId(c.id);
                                 setCommentText(c.text);
-                            }}>Edit
-                            </button>
+                            }}>Edit</button>}
                             <button onClick={() => void loadCommentHistory(c.id)}>Revision history</button>
-                            <button onClick={() => void deleteComment(c.id)}>Delete</button>
+                            {c.canDelete && <button onClick={() => void deleteComment(c.id)}>Delete</button>}
                         </div>
                         {revisionCommentId === c.id &&
                             <div className="comment-revisions"><b>Revision history</b>{commentRevisions.map(revision =>

@@ -15,6 +15,7 @@ import com.company.vapt.audit.service.AuditService;
 import com.company.vapt.common.response.PageResponse;
 import com.company.vapt.common.exception.ResourceNotFoundException;
 import com.company.vapt.common.exception.ValidationException;
+import com.company.vapt.common.exception.ConflictException;
 import com.company.vapt.finding.dto.response.*;
 import com.company.vapt.finding.repository.*;
 import com.company.vapt.user.service.UserScopeService;
@@ -72,10 +73,11 @@ public class FindingWorkflowService {
     public PageResponse<FindingCommentDto> comments(String sectionId, String ip, String application, String tag, Authentication auth, int page, int size) {
         FindingWorkspaceService.UserContext actor = workspace.context(auth);
         validateContext(sectionId, ip, application, tag, actor);
+        ensureNoImportInProgress(sectionId);
         Page<FindingComment> commentPage = comments.findByReportTypeAndIpAddressIgnoreCaseAndApplicationNameIgnoreCaseAndAppTagIgnoreCaseOrderByCreatedAtDesc(
                 sectionId, ip, application, tag, PageRequest.of(Math.max(0, page), Math.max(1, Math.min(100, size)), Sort.by("createdAt").descending()));
         Map<String, String> names = actorDisplayNames(commentPage.getContent().stream().map(FindingComment::getActorUserId).toList());
-        return PageResponse.from(commentPage.map(c -> FindingCommentDto.from(c, names.get(c.getActorUserId()))));
+        return PageResponse.from(commentPage.map(c -> commentDto(c, names, actor)));
     }
 
     @Transactional(readOnly = true)
@@ -86,11 +88,11 @@ public class FindingWorkflowService {
         Page<FindingComment> commentPage = comments.findByFindingIdAndDeletedFalseOrderByCreatedAtDesc(findingId,
                 PageRequest.of(Math.max(0, page), Math.max(1, Math.min(100, size)), Sort.by("createdAt").descending()));
         Map<String, String> names = actorDisplayNames(commentPage.getContent().stream().map(FindingComment::getActorUserId).toList());
-        return PageResponse.from(commentPage.map(c -> FindingCommentDto.from(c, names.get(c.getActorUserId()))));
+        return PageResponse.from(commentPage.map(c -> commentDto(c, names, actor)));
     }
 
     @Transactional
-    public FindingCommentDto addComment(String sectionId, String ip, String application, String tag, UUID findingId, String text, Authentication auth) {
+    public FindingCommentDto addComment(String sectionId, String ip, String application, String tag, UUID findingId, String text, UUID idempotencyKey, Authentication auth) {
         FindingWorkspaceService.UserContext actor = workspace.context(auth);
         validateContext(sectionId, ip, application, tag, actor);
         if (text == null || text.isBlank() || text.length() > 10000)
@@ -103,48 +105,73 @@ public class FindingWorkflowService {
         }
         var section = sections.findById(sectionId).orElseThrow(() -> new ResourceNotFoundException("ReportSection", sectionId));
         Instant createdAt = Instant.now();
-        FindingComment saved = comments.save(new FindingComment(UUID.randomUUID(), section, finding, ip, application, tag, text, actor.actorId(), createdAt));
-        if (finding != null)
+        FindingComment pending = new FindingComment(UUID.randomUUID(), section, finding, ip, application, tag, text, actor.actorId(), createdAt, idempotencyKey);
+        FindingCommentRepository.SaveResult result = comments.insertIdempotently(pending);
+        FindingComment saved = result.comment();
+        if (result.inserted() && finding != null)
             commentRevisions.save(new FindingCommentRevision(UUID.randomUUID(), saved, 1, "CREATED", text, actor.actorId(), createdAt));
+        if (!result.inserted()) return FindingCommentDto.from(saved, actorDisplayName(saved.getActorUserId()), actor.actorId(), actor.admin());
         audit.recordInWorkflowTransaction(actor.actorId(), actor.admin() ? "ADMIN" : "USER", "FINDING_COMMENT_CREATED", "FINDING_COMMENT", saved.getId().toString(), "section=" + sectionId + ";findingId=" + (findingId == null ? "GROUP" : findingId));
-        return FindingCommentDto.from(saved, actorDisplayName(saved.getActorUserId()));
+        return FindingCommentDto.from(saved, actorDisplayName(saved.getActorUserId()), actor.actorId(), actor.admin());
     }
 
     @Transactional
-    public FindingCommentDto editComment(UUID commentId, String text, Authentication auth) {
+    public FindingCommentDto editComment(UUID commentId, String text, long expectedVersion, Authentication auth) {
         FindingWorkspaceService.UserContext actor = workspace.context(auth);
         if (text == null || text.isBlank() || text.length() > 10000)
             throw new ValidationException("Comment must contain 1 to 10000 characters");
         FindingComment comment = comments.findById(commentId).orElseThrow(() -> new ResourceNotFoundException("Comment", commentId.toString()));
         if (comment.getFinding() == null)
             throw new ValidationException("Legacy group comments cannot be edited as finding comments");
+        ensureNoImportInProgress(comment.getReportSection().getId());
+        if (!actor.actorId().equals(comment.getActorUserId()))
+            throw new org.springframework.security.access.AccessDeniedException("Only the comment author can edit this comment");
         authorizedFinding(comment.getFinding().getId(), actor);
         validateContext(comment.getReportSection().getId(), comment.getIpAddress(), comment.getApplicationName(), comment.getAppTag(), actor);
-        if (comment.isDeleted()) throw new ValidationException("Deleted comments cannot be edited");
+        if (comment.isDeleted()) throw new ConflictException("COMMENT_DELETED", "This comment was deleted. Reload the comments.");
+        if (comment.getVersion() != expectedVersion)
+            throw new ConflictException("COMMENT_VERSION_CONFLICT", "This comment changed. Reload it before saving.");
         Instant now = Instant.now();
         String updatedText = text.trim();
         comment.updateText(updatedText, now);
-        comments.save(comment);
+        if (!comments.updateTextIfVersion(comment, expectedVersion, java.sql.Timestamp.from(now)))
+            throw new ConflictException("COMMENT_VERSION_CONFLICT", "This comment changed. Reload it before saving.");
         commentRevisions.save(new FindingCommentRevision(UUID.randomUUID(), comment, (int) commentRevisions.countByCommentId(commentId) + 1, "EDITED", updatedText, actor.actorId(), now));
         audit.recordInWorkflowTransaction(actor.actorId(), actor.admin() ? "ADMIN" : "USER", "FINDING_COMMENT_EDITED", "FINDING_COMMENT", commentId.toString(), "findingId=" + comment.getFinding().getId());
-        return FindingCommentDto.from(comment, actorDisplayName(comment.getActorUserId()));
+        return FindingCommentDto.from(comment, actorDisplayName(comment.getActorUserId()), actor.actorId(), actor.admin());
     }
 
     @Transactional
-    public void deleteComment(UUID commentId, Authentication auth) {
+    public void deleteComment(UUID commentId, long expectedVersion, Authentication auth) {
         FindingWorkspaceService.UserContext actor = workspace.context(auth);
         FindingComment comment = comments.findById(commentId).orElseThrow(() -> new ResourceNotFoundException("Comment", commentId.toString()));
         if (comment.getFinding() == null)
             throw new ValidationException("Legacy group comments cannot be deleted through the finding workflow");
+        ensureNoImportInProgress(comment.getReportSection().getId());
+        if (!actor.admin() && !actor.actorId().equals(comment.getActorUserId()))
+            throw new org.springframework.security.access.AccessDeniedException("Only the comment author or an administrator can delete this comment");
         authorizedFinding(comment.getFinding().getId(), actor);
         validateContext(comment.getReportSection().getId(), comment.getIpAddress(), comment.getApplicationName(), comment.getAppTag(), actor);
+        if (comment.isDeleted()) throw new ConflictException("COMMENT_DELETED", "This comment was already deleted. Reload the comments.");
+        if (comment.getVersion() != expectedVersion)
+            throw new ConflictException("COMMENT_VERSION_CONFLICT", "This comment changed. Reload it before deleting.");
         if (!comment.isDeleted()) {
             Instant now = Instant.now();
             commentRevisions.save(new FindingCommentRevision(UUID.randomUUID(), comment, (int) commentRevisions.countByCommentId(commentId) + 1, "DELETED", comment.getCommentText(), actor.actorId(), now));
+            if (!comments.softDeleteIfVersion(comment, expectedVersion, java.sql.Timestamp.from(now)))
+                throw new ConflictException("COMMENT_VERSION_CONFLICT", "This comment changed. Reload it before deleting.");
             comment.softDelete(now);
-            comments.save(comment);
             audit.recordInWorkflowTransaction(actor.actorId(), actor.admin() ? "ADMIN" : "USER", "FINDING_COMMENT_DELETED", "FINDING_COMMENT", commentId.toString(), "findingId=" + comment.getFinding().getId());
         }
+    }
+
+    private FindingCommentDto commentDto(FindingComment comment, Map<String, String> names, FindingWorkspaceService.UserContext actor) {
+        return FindingCommentDto.from(comment, names.get(comment.getActorUserId()), actor.actorId(), actor.admin());
+    }
+
+    private void ensureNoImportInProgress(String sectionId) {
+        if (batches.findInProgressBatch(sectionId).isPresent())
+            throw new ConflictException("IMPORT_IN_PROGRESS", "Changes are paused while this report import is processing. Try again after it completes.");
     }
 
     @Transactional(readOnly = true)
@@ -188,9 +215,26 @@ public class FindingWorkflowService {
     }
 
     @Transactional
-    public FindingRemediationAction updateRemediation(UUID findingId, String action, LocalDate date, Authentication auth) {
+    public UUID currentRemediationVersion(UUID findingId, Authentication auth) {
         FindingWorkspaceService.UserContext actor = workspace.context(auth);
         Finding finding = authorizedFinding(findingId, actor);
+        return actions.findByFindingIdOrderByCreatedAtDesc(finding.getId()).stream().findFirst()
+                .map(FindingRemediationAction::getId).orElse(null);
+    }
+
+    @Transactional
+    public FindingRemediationAction updateRemediation(UUID findingId, String action, LocalDate date, UUID expectedActionId, Authentication auth) {
+        FindingWorkspaceService.UserContext actor = workspace.context(auth);
+        Finding finding = authorizedFinding(findingId, actor);
+        ReportType reportType = ReportType.valueOf(finding.getReportSection().getId());
+        ensureNoImportInProgress(reportType.name());
+        if (!reportFindings.lockFinding(reportType, findingId))
+            throw new ResourceNotFoundException("Finding", findingId.toString());
+        UUID currentActionId = actions.findByFindingIdOrderByCreatedAtDesc(findingId).stream().findFirst()
+                .map(FindingRemediationAction::getId).orElse(null);
+        if (!Objects.equals(currentActionId, expectedActionId))
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "Remediation changed since this editor was opened. Reload the finding and apply the update again.");
         Set<String> allowed = Set.of("FALSE_POSITIVE_RAISED", "FALSE_POSITIVE_APPROVED", "REMEDIATION_DATE", "REMEDIATED");
         if (!allowed.contains(action)) throw new ValidationException("Unknown remediation action");
         if ("FALSE_POSITIVE_APPROVED".equals(action) && !actor.admin())
@@ -208,6 +252,7 @@ public class FindingWorkflowService {
             String riskRating, String action, LocalDate date, String comment, Authentication auth) {
         FindingWorkspaceService.UserContext actor = workspace.context(auth);
         sectionId = ReportType.valueOf(sectionId.trim().replace('-', '_').toLowerCase(Locale.ROOT)).name();
+        ensureNoImportInProgress(sectionId);
         if (!Set.of("gcp_va", "internal_va", "wiz_va", "verizon_network_pt", "verizon_gcp_pt").contains(sectionId))
             throw new ValidationException("Bulk remediation is not enabled for this report section");
         if (blank(appTag)) throw new ValidationException("AppTag is required");
@@ -217,6 +262,7 @@ public class FindingWorkflowService {
                 selectedRiskRating, blank(ip) ? null : ip.trim(), blank(application) ? null : application.trim(),
                 actor.admin(), actor.userId());
         if (ids.isEmpty()) throw new ResourceNotFoundException("RemediationGroup", appTag + "/" + Objects.toString(selectedRiskRating, "all-risks"));
+        reportFindings.lockFindings(type, ids);
 
         action = blank(action) ? null : action.trim();
         String cleanComment = blank(comment) ? null : comment.trim();
@@ -259,7 +305,7 @@ public class FindingWorkflowService {
             }
             if (cleanComment != null) {
                 addComment(sectionId, finding.getIpAddress(), finding.getApplicationName(), finding.getAppTag(),
-                        finding.getId(), cleanComment, auth);
+                        finding.getId(), cleanComment, UUID.randomUUID(), auth);
             }
         }
         if (!newActions.isEmpty()) actions.saveAll(type, newActions);
@@ -286,6 +332,10 @@ public class FindingWorkflowService {
     public FindingRcaDto submitRca(UUID findingId, String narrative, Authentication auth) {
         FindingWorkspaceService.UserContext actor = workspace.context(auth);
         Finding finding = authorizedFinding(findingId, actor);
+        ReportType reportType = ReportType.valueOf(finding.getReportSection().getId());
+        ensureNoImportInProgress(reportType.name());
+        if (!reportFindings.lockFinding(reportType, findingId))
+            throw new ResourceNotFoundException("Finding", findingId.toString());
         if (narrative == null || narrative.isBlank() || narrative.length() > 10000)
             throw new ValidationException("RCA narrative must contain 1 to 10000 characters");
         FindingEvent reopen = events.findByFindingIdAndEventTypeOrderByOccurredAtDesc(findingId, "REOPENED").stream().findFirst().orElseThrow(() -> new ValidationException("RCA is only accepted for a reopened finding"));
@@ -304,13 +354,15 @@ public class FindingWorkflowService {
         if (!actor.admin())
             throw new org.springframework.security.access.AccessDeniedException("Administrator review is required");
         Finding finding = authorizedFinding(findingId, actor);
+        ensureNoImportInProgress(finding.getReportSection().getId());
         FindingRca rca = rcas.findById(rcaId).filter(r -> r.getFinding().getId().equals(findingId)).orElseThrow(() -> new ResourceNotFoundException("FindingRca", rcaId.toString()));
         if (!"PENDING".equals(rca.getStatus()))
-            throw new ValidationException("Only pending RCA submissions can be reviewed");
+            throw new ConflictException("RCA_ALREADY_REVIEWED", "This RCA was already reviewed. Reload the finding.");
         if (note != null && note.length() > 1000)
             throw new ValidationException("Review note exceeds the supported length");
         rca.review(actor.actorId(), approve, note, Instant.now());
-        rcas.save(rca);
+        if (!rcas.reviewIfPending(rca))
+            throw new ConflictException("RCA_ALREADY_REVIEWED", "This RCA was already reviewed. Reload the finding.");
         events.save(new FindingEvent(UUID.randomUUID(), finding, rca.getReopenEvent().getImportBatch(), rca.getReopenEvent().getSourceRecord(), approve ? "RCA_APPROVED" : "RCA_REJECTED", Instant.now(), actor.actorId(), "RCA review completed"));
         audit.recordInWorkflowTransaction(actor.actorId(), "ADMIN", "FINDING_RCA_REVIEWED", "FINDING", findingId.toString(), "rcaId=" + rcaId + ";decision=" + (approve ? "APPROVED" : "REJECTED"));
         return FindingRcaDto.from(rca);
@@ -323,6 +375,9 @@ public class FindingWorkflowService {
             throw new org.springframework.security.access.AccessDeniedException("Administrator closure review is required");
         Finding finding = authorizedFinding(findingId, actor);
         ReportType reportType=ReportType.valueOf(finding.getReportSection().getId());
+        ensureNoImportInProgress(reportType.name());
+        if (!reportFindings.lockFinding(reportType, findingId))
+            throw new ResourceNotFoundException("Finding", findingId.toString());
         UUID missingBatchId=reportFindings.latestMissingBatch(reportType,findingId).orElseThrow(() -> new ValidationException("Finding is not missing from a complete snapshot"));
         var missingBatch=batches.findById(missingBatchId).orElseThrow(() -> new ResourceNotFoundException("ImportBatch",missingBatchId.toString()));
         if (!missingBatch.isCompleteSnapshot())

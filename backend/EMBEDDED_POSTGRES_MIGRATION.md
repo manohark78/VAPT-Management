@@ -20,7 +20,7 @@ Development and automated tests use Embedded PostgreSQL 18.7. Production uses th
 ## Starting the Application
 
 ```bash
-mvn spring-boot:run -Dspring-boot.run.profiles=dev
+mvn -Pdev spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
 Or using your IDE with the `dev` profile active.
@@ -178,7 +178,7 @@ This approach ensures:
 
 1. **Start Application:**
    ```bash
-   mvn spring-boot:run -Dspring-boot.run.profiles=dev
+   mvn -Pdev spring-boot:run -Dspring-boot.run.profiles=dev
    ```
 
 2. **Upload Test Data:**

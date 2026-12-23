@@ -5,6 +5,30 @@
 **Implemented By:** Kiro AI Agent  
 **Status:** Historical handoff with a newer source-review update below; pending user validation.
 
+## Go-live plan implementation pass — 2026-12-23
+
+Implemented from the supplied go-live plan:
+
+- Removed the default `dev` profile. Embedded PostgreSQL is available through the Maven `dev` profile, while `prod` requires configured PostgreSQL credentials and enables secure, HTTP-only, same-site session cookies plus forwarded HTTPS headers.
+- Added V12 comment versions and idempotency keys. Comment edits are author-only; deletes are author/admin-only. Stale edits and deletes return 409. Remediation workflows lock findings, and RCA reviews use a conditional `PENDING` update with a database uniqueness guard.
+- Added structured API responses for malformed input, unsupported methods/media types, response-status exceptions, storage failures, and concurrent/duplicate writes. The SPA returns to login on 401 and keeps in-progress text after conflict errors.
+- Hardened XLSX jobs with atomic `SKIP LOCKED` claims, one active job per user, independent heartbeats, `.part` output plus atomic rename, owner-checked downloads, and 24-hour expiry. AppSec imports now retain an optional `Public Facing Application` source column.
+- Updated development and production setup documentation.
+
+The import path already reconciles a complete report inside one outer database transaction, so readers see the previous committed state or the new committed state. The per-chunk progress is not durable, and stale active imports still need a fresh upload; converting this flow to staged publication or auto-resume needs a separately designed durable boundary.
+
+The complete executive deck is still blocked on the approved PowerPoint template, SLA day values and reopen-date rule, and the meaning of AppSec exposure values such as Yes/No. Existing PPT export remains a scoped section dashboard export. No SLA or Internal/External totals were invented. Maven is unavailable, and project instructions reserve test, benchmark, and migration runs for the user's validation pass; compilation, migration application, and runtime behavior remain unverified.
+
+## Implementation pass — durable imports and admin/executive updates
+
+The import HTTP request now persists the source batch and returns `202 Accepted`; `ImportJobWorker` claims queued `RECEIVED` batches from the report-specific batch tables and processes them after the request. Queued batches survive application restart. The scheduled stale-job check marks abandoned active stages as failed with a recovery explanation, while queued batches remain eligible for dispatch. Stale active stages are not replayed automatically because the current staging/reconciliation flow does not have a safe resumable checkpoint boundary.
+
+Excel has been reduced to the filtered, server-paged `Data` sheet. The executive summary now renders each report summary as its request completes and shows per-section errors. Admin user management now exposes recent audit events and scope removal controls.
+
+Large XLSX downloads now use persistent export jobs (`QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`) with owner-checked status and download endpoints. Remediation editors fetch the latest action ID and send it as the expected version; stale writes return HTTP 409. Executive summary now loads the latest committed open/closed/new/reopened/carried-forward trends independently per report section.
+
+The frontend production build passed and synced the backend static bundle. Backend compilation and runtime validation were not run because Maven is unavailable. Stale active import stages are surfaced as failed and require a fresh upload; safe automatic replay of an interrupted active stage remains unsupported. PowerPoint work is deferred at the user's direction.
+
 ## Latest source-review update — 2026-12-20
 
 Added an `EXECUTIVE` read-only role for HOD accounts: Executive Summary and all report dashboards are available, while comments, data, exports, uploads, finding workflow actions, CMDB, and user management remain unavailable. Executive dashboard summaries use the summary-only endpoint; report dashboard summaries and reconciliation load independently. Data filter options are deferred until Data is opened. The Environment KPI asset filter appears only in Internal VA. First-report baseline creation now bypasses previous-finding and remediation-action lookups and writes finding/presence rows in batches. The 150,000-row log run measured 809.5 seconds in the old baseline reconciliation path; the new path has not yet been measured, and backend compilation is unavailable because Maven is not installed.

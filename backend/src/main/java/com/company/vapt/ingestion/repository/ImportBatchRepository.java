@@ -139,6 +139,29 @@ public class ImportBatchRepository {
                 mapper(type)).stream().findFirst();
     }
 
+    /** Atomically claims one durable queued batch. Competing app instances cannot claim the same row. */
+    public Optional<ImportBatch> claimNextReceivedBatch(String reportType) {
+        ReportType type = ReportType.valueOf(reportType);
+        String table = table(type);
+        List<UUID> ids = jdbc.query("select id from " + table + " where status='RECEIVED' order by created_at asc,id asc limit 1 for update skip locked",
+                (rs, row) -> rs.getObject(1, UUID.class));
+        if (ids.isEmpty()) return Optional.empty();
+        int claimed = jdbc.update("update " + table + " set status='VALIDATING',stage='VALIDATING',started_at=coalesce(started_at,?),heartbeat_at=?,version_number=version_number+1 where id=? and status='RECEIVED'",
+                Timestamp.from(Instant.now()), Timestamp.from(Instant.now()), ids.get(0));
+        return claimed == 1 ? findById(ids.get(0)) : Optional.empty();
+    }
+
+    /** Marks abandoned non-replayable stage work as failed, while leaving RECEIVED jobs queued for restart. */
+    public int failStaleBatches(Instant cutoff) {
+        int changed = 0;
+        for (ReportType type : ReportType.values()) {
+            changed += jdbc.update("update " + table(type) + " set status='FAILED',stage='FAILED',completed_at=?,heartbeat_at=?,error_message=?,error_details=?,version_number=version_number+1 where status in ('VALIDATING','STAGING','ENRICHING','RECONCILING') and coalesce(heartbeat_at,started_at,created_at)<?",
+                    Timestamp.from(Instant.now()), Timestamp.from(Instant.now()), "Import worker stopped before the stage completed.",
+                    "The batch was marked failed during stale-job recovery. Upload the source again to safely restart parsing and reconciliation.", Timestamp.from(cutoff));
+        }
+        return changed;
+    }
+
     /** Most recent terminal batch within the polling window, used to avoid missing fast completions. */
     public Optional<ImportBatch> findRecentlyFinishedBatch(String reportType, Instant since) {
         ReportType type = ReportType.valueOf(reportType);

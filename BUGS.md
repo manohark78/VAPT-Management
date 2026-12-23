@@ -3,6 +3,29 @@
 **Last Updated:** 2026-12-20
 **Status:** Source fixes are in progress; runtime validation remains pending.
 
+## Go-live implementation pass — 2026-12-23
+
+Implemented fail-closed production profile selection, secure production session cookies, explicit dev-only embedded PostgreSQL dependencies, versioned/author-controlled comments with idempotent creation, locked remediation writes, atomic RCA review, standard 4xx/409/429/507 API envelopes, and durable XLSX job publication with `SKIP LOCKED`, heartbeats, partial-file rename, ownership checks, and expiry. Added PostgreSQL migration V12 for comment and export-job schema updates. AppSec source parsing now preserves an optional Public Facing Application column.
+
+Outstanding release gaps: SLA policy values and false-positive SLA behavior are not defined; AppSec Yes/No exposure mapping is not approved; the combined executive deck has no approved PowerPoint template; the current PPT endpoint is still a per-report streaming export; and performance targets have not been measured. Active imports still recover as failed because their reconciliation checkpoint is only durable at the end of the outer transaction. V12 has not been applied, and no compile/runtime/test validation was run in this pass.
+
+## Durable jobs, export, and admin visibility — 2026-12-21
+
+Implemented in this pass:
+
+- Imports are persisted before processing and dispatched by a scheduled background worker; uploads return `202 Accepted` with a batch ID.
+- Queued imports are dispatched after restart. Active stages stale for 15 minutes are marked failed with an actionable message; safe automatic replay of an interrupted active stage is still not supported.
+- Excel export now contains only the filtered `Data` sheet.
+- Executive section summaries populate independently and report their own errors.
+- Admin user management shows recent audit events and supports removing explicit user scopes.
+- XLSX exports now use persistent job records with queued/running/completed/failed states and owner-checked status/download endpoints.
+- Single-finding remediation writes use the latest action ID as an optimistic version and return HTTP 409 when the editor is stale.
+- Executive Summary loads latest committed lifecycle/reconciliation trend points independently for each report section.
+
+Known limitation: an interrupted active import stage is marked failed for safe re-upload; only durable queued `RECEIVED` imports are automatically dispatched after restart. Safe replay of partially staged/enriched/reconciled work is not supported.
+
+Frontend production build passed. Backend compile/runtime validation and all user-run tests remain pending. PowerPoint tasks are deferred per user direction.
+
 ## Executive read-only role and loading path — 2026-12-20
 
 Added an `EXECUTIVE` account role for department HODs. Executives can open Executive Summary and every report section dashboard; Comments, Data, export, upload, administration, and finding workflow endpoints remain blocked. Report dashboard summaries now load independently from reconciliation details so summary metrics can render first. The Executive Summary requests cached summary-only data, and Data filter options are fetched only when a permitted user opens Data. The Environment KPI's asset-type selector is limited to Internal VA.

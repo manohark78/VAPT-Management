@@ -56,6 +56,23 @@ public class ReportFindingRepository {
                 ip, ip, application, application, admin, userId, userId);
     }
 
+    /** Holds a short row lock across a check-then-write workflow for one finding. */
+    public boolean lockFinding(ReportType type, UUID findingId) {
+        return !jdbc.query("select id from " + findingTable(type) + " where id=? for update",
+                (rs, row) -> rs.getObject(1, UUID.class), findingId).isEmpty();
+    }
+
+    /** Locks groups in UUID order to keep concurrent bulk operations from deadlocking. */
+    public void lockFindings(ReportType type, Collection<UUID> findingIds) {
+        List<UUID> ordered = findingIds.stream().distinct().sorted().toList();
+        for (int from = 0; from < ordered.size(); from += 1000) {
+            List<UUID> chunk = ordered.subList(from, Math.min(ordered.size(), from + 1000));
+            String marks = String.join(",", Collections.nCopies(chunk.size(), "?"));
+            jdbc.query("select id from " + findingTable(type) + " where id in (" + marks + ") order by id for update",
+                    rs -> { }, chunk.toArray());
+        }
+    }
+
 
     public List<Finding> findByIdentityIn(ReportType type, Collection<String> identities) {
         if (identities.isEmpty()) return List.of();

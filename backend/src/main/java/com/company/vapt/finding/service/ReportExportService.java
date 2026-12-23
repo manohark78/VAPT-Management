@@ -35,14 +35,6 @@ public class ReportExportService {
           try {
             book.setCompressTempFiles(true);
             SheetStyles styles=createStyles(book);
-            Sheet pivot=book.createSheet("Summary");
-            writePivot(pivot,workspace.dashboard(section,auth,filter.application(),filter.appTag(),filter.riskRating(),filter.compliance(),filter.environment(),null,null));
-            Sheet pivotRows=null;
-            long pivotGroups=0;
-            if (!"appsec_findings_pt".equals(section)) {
-                pivotRows=book.createSheet("Comments Pivot");
-                pivotGroups=writePivotGroups(section,auth,pivotRows,filter,styles);
-            }
             Sheet data=book.createSheet("Data");
             List<String> columns=dataColumns(section);
             writeHeader(data,0,columns,styles.header());
@@ -58,11 +50,9 @@ public class ReportExportService {
                 }
                 if(result.last()||result.content().isEmpty()) break;
             }
-            formatTable(pivot, Math.max(1,pivot.getLastRowNum()+1), 6, false,styles);
-            if (pivotRows!=null) formatTable(pivotRows,Math.max(1,pivotRows.getLastRowNum()+1),9,true,styles);
             formatTable(data,Math.max(1,data.getLastRowNum()+1),columns.size(),true,styles);
             book.write(output); output.flush();
-            audit.recordInWorkflowTransaction(actor.actorId(),actor.admin()?"ADMIN":"USER","REPORT_EXPORT_XLSX","REPORT_SECTION",section,"dataRows="+rows+";pivotGroups="+pivotGroups);
+            audit.recordInWorkflowTransaction(actor.actorId(),actor.admin()?"ADMIN":"USER","REPORT_EXPORT_XLSX","REPORT_SECTION",section,"dataRows="+rows+";sheet=Data");
             timer.recordDuration("export.xlsx.total",section,"SUCCESS",java.time.Duration.ofNanos(Math.max(0,System.nanoTime()-started)));
           } finally {
             // SXSSF writes worksheet data to temporary files; dispose even when streaming fails.

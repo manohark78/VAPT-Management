@@ -37,6 +37,14 @@ public class FindingRcaRepository {
         return rca;
     }
 
+    /** A review can be applied once only, even when two admins submit at the same time. */
+    public boolean reviewIfPending(FindingRca rca) {
+        ReportType type = ReportType.valueOf(rca.getFinding().getReportSection().getId());
+        int updated = jdbc.update("update " + type.name() + "_rca set status=?,reviewed_by_user_id=?,reviewed_at=?,review_note=? where id=? and status='PENDING'",
+                rca.getStatus(), rca.getReviewedByUserId(), timestamp(rca.getReviewedAt()), rca.getReviewNote(), rca.getId());
+        return updated == 1;
+    }
+
     public List<FindingRca> findByFindingIdOrderBySubmittedAtDesc(UUID findingId) {
         List<FindingRca> results=new ArrayList<>();
         for(ReportType type:ReportType.values())results.addAll(query(type," where r.finding_id=? order by r.submitted_at desc",findingId));

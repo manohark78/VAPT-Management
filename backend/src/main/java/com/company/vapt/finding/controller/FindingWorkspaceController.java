@@ -146,19 +146,20 @@ public class FindingWorkspaceController {
     }
 @PostMapping("/api/reports/{reportType}/comments")
     @PreAuthorize("hasAnyRole('ADMIN','USER')")
-    public ResponseEntity<ApiResponse<FindingCommentDto>> addComment(@PathVariable("reportType") String sectionId,Authentication auth,@Valid @RequestBody CommentRequest request) {
-        var saved=workflow.addComment(sectionId,request.ipAddress(),request.applicationName(),request.appTag(),request.findingId(),request.text(),auth);
+    public ResponseEntity<ApiResponse<FindingCommentDto>> addComment(@PathVariable("reportType") String sectionId,Authentication auth,
+            @RequestHeader("Idempotency-Key") UUID idempotencyKey,@Valid @RequestBody CommentRequest request) {
+        var saved=workflow.addComment(sectionId,request.ipAddress(),request.applicationName(),request.appTag(),request.findingId(),request.text(),idempotencyKey,auth);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(saved,correlation()));
     }
     @PutMapping("/api/findings/comments/{commentId}")
     @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<FindingCommentDto>> editComment(@PathVariable UUID commentId, Authentication auth, @Valid @RequestBody EditCommentRequest request) {
-        return ResponseEntity.ok(ApiResponse.ok(workflow.editComment(commentId,request.text(),auth),correlation()));
+        return ResponseEntity.ok(ApiResponse.ok(workflow.editComment(commentId,request.text(),request.version(),auth),correlation()));
     }
     @DeleteMapping("/api/findings/comments/{commentId}")
     @PreAuthorize("hasAnyRole('ADMIN','USER')")
-    public ResponseEntity<ApiResponse<String>> deleteComment(@PathVariable UUID commentId, Authentication auth) {
-        workflow.deleteComment(commentId,auth);
+    public ResponseEntity<ApiResponse<String>> deleteComment(@PathVariable UUID commentId, @RequestParam long version, Authentication auth) {
+        workflow.deleteComment(commentId,version,auth);
         return ResponseEntity.ok(ApiResponse.ok("DELETED",correlation()));
     }
     @GetMapping("/api/findings/comments/{commentId}/history")
@@ -178,10 +179,15 @@ public class FindingWorkspaceController {
     @PostMapping("/api/findings/{findingId}/remediation")
     @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<RemediationDto>> remediation(@PathVariable UUID findingId,Authentication auth,@Valid @RequestBody RemediationRequest request) {
-        FindingRemediationAction a=workflow.updateRemediation(findingId,request.action(),request.selectedDate(),auth);
+        FindingRemediationAction a=workflow.updateRemediation(findingId,request.action(),request.selectedDate(),request.expectedActionId(),auth);
         unifiedDashboard.invalidate(a.getFinding().getReportSection().getId());
         return ResponseEntity.ok(ApiResponse.ok(new RemediationDto(a.getId(),findingId,
                 FindingRemediationAction.apiActionType(a.getActionType()),a.getSelectedDate(),a.getActorUserId(),a.getCreatedAt()),correlation()));
+    }
+    @GetMapping("/api/findings/{findingId}/remediation/version")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
+    public ResponseEntity<ApiResponse<UUID>> remediationVersion(@PathVariable UUID findingId,Authentication auth) {
+        return ResponseEntity.ok(ApiResponse.ok(workflow.currentRemediationVersion(findingId,auth),correlation()));
     }
     @PostMapping("/api/reports/{reportType}/comments/bulk-remediation")
     @PreAuthorize("hasAnyRole('ADMIN','USER')")
@@ -215,9 +221,9 @@ public class FindingWorkspaceController {
     }
 
     private String correlation(){String id=MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY);return id==null?"unknown":id;}
-    public record EditCommentRequest(@NotBlank @Size(max=10000) String text) { }
+    public record EditCommentRequest(@NotBlank @Size(max=10000) String text, @jakarta.validation.constraints.NotNull Long version) { }
     public record CommentRequest(@NotBlank String ipAddress,@NotBlank String applicationName,@NotBlank String appTag,UUID findingId,@NotBlank @Size(max=10000) String text) { }
-    public record RemediationRequest(@NotBlank String action,LocalDate selectedDate) { }
+    public record RemediationRequest(@NotBlank String action,LocalDate selectedDate,UUID expectedActionId) { }
     public record BulkRemediationRequest(String ip, String application, @NotBlank String appTag,
             String riskRating, String action, LocalDate selectedDate,
             @jakarta.validation.constraints.Size(max=10000) String comment) { }

@@ -1,6 +1,5 @@
 package com.company.vapt.config;
 
-import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.jdbc.DataSourceBuilder;
@@ -16,6 +15,7 @@ import org.springframework.core.annotation.Order;
 
 import javax.sql.DataSource;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Paths;
 
 /**
@@ -50,7 +50,7 @@ public class EmbeddedPostgresConfiguration {
      */
     @Bean(initMethod = "", destroyMethod = "close")
     @Order(Integer.MIN_VALUE)
-    public EmbeddedPostgres embeddedPostgres(
+    public Object embeddedPostgres(
             @Value("${vapt.embedded-postgres.data-directory:./data/embedded-postgres-data}") String configuredDataDirectory,
             @Value("${vapt.embedded-postgres.port:5432}") int configuredPort,
             Environment environment) throws IOException {
@@ -64,18 +64,29 @@ public class EmbeddedPostgresConfiguration {
         log.info("============================================================");
         
         try {
-            EmbeddedPostgres postgres = EmbeddedPostgres.builder()
-                .setPort(port)
-                .setDataDirectory(Paths.get(dataDirectory))
-                .start();
+            Class<?> embeddedPostgresClass = Class.forName("io.zonky.test.db.postgres.embedded.EmbeddedPostgres");
+            Object builder = embeddedPostgresClass.getMethod("builder").invoke(null);
+            builder = builder.getClass().getMethod("setPort", int.class).invoke(builder, port);
+            builder = builder.getClass().getMethod("setDataDirectory", java.nio.file.Path.class)
+                    .invoke(builder, Paths.get(dataDirectory));
+            Object postgres = builder.getClass().getMethod("start").invoke(builder);
+            int actualPort = ((Number) postgres.getClass().getMethod("getPort").invoke(postgres)).intValue();
             
-            log.info("[OK] Embedded PostgreSQL 18.7 started successfully on port {}", postgres.getPort());
-            log.info("[OK] Connection URL: jdbc:postgresql://localhost:{}/postgres", postgres.getPort());
+            log.info("[OK] Embedded PostgreSQL 18.7 started successfully on port {}", actualPort);
+            log.info("[OK] Connection URL: jdbc:postgresql://localhost:{}/postgres", actualPort);
             log.info("[OK] Username: postgres | Password: postgres");
             log.info("[OK] External tools (pgAdmin/DBVisualizer) can connect while app is running");
             log.info("============================================================");
             
             return postgres;
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getCause();
+            log.error("[FAILED] Failed to start Embedded PostgreSQL", cause);
+            if (cause instanceof IOException io) throw io;
+            if (cause instanceof RuntimeException runtime) throw runtime;
+            throw new IOException("Embedded PostgreSQL startup failed", cause);
+        } catch (ReflectiveOperationException e) {
+            throw new IOException("Embedded PostgreSQL development dependency is missing or incompatible", e);
         } catch (IOException e) {
             log.error("[FAILED] Failed to start Embedded PostgreSQL", e);
             log.error("Common issues:");
@@ -93,12 +104,14 @@ public class EmbeddedPostgresConfiguration {
     @Bean
     @Primary
     @DependsOn("embeddedPostgres")
-    public DataSource dataSource(EmbeddedPostgres embeddedPostgres) {
+    public DataSource dataSource(@org.springframework.beans.factory.annotation.Qualifier("embeddedPostgres") Object embeddedPostgres) {
         log.info("Creating DataSource for Embedded PostgreSQL...");
         
         // Build a standard HikariCP datasource pointing to the embedded PostgreSQL
+        try {
+        int port = ((Number) embeddedPostgres.getClass().getMethod("getPort").invoke(embeddedPostgres)).intValue();
         DataSource dataSource = DataSourceBuilder.create()
-            .url("jdbc:postgresql://localhost:" + embeddedPostgres.getPort() + "/postgres")
+            .url("jdbc:postgresql://localhost:" + port + "/postgres")
             .username("postgres")
             .password("postgres")
             .driverClassName("org.postgresql.Driver")
@@ -107,5 +120,8 @@ public class EmbeddedPostgresConfiguration {
         log.info("[OK] DataSource created and configured for Embedded PostgreSQL");
         
         return dataSource;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Could not read the embedded PostgreSQL port", e);
+        }
     }
 }

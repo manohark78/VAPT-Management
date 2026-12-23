@@ -39,6 +39,12 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
   }, []);
 
   useEffect(() => {
+    const requireLogin = () => setCurrentUser(null);
+    window.addEventListener('vapt:auth-required', requireLogin);
+    return () => window.removeEventListener('vapt:auth-required', requireLogin);
+  }, []);
+
+  useEffect(() => {
     const controller = new AbortController();
     let active = true;
     const timeout = window.setTimeout(() => controller.abort(), 10_000);

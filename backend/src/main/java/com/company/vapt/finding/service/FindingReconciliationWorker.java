@@ -17,6 +17,7 @@ import com.company.vapt.ingestion.entity.ReportImportRecord;
 import com.company.vapt.ingestion.repository.ImportBatchRepository;
 import com.company.vapt.ingestion.repository.ReportImportRecordRepository;
 import com.company.vapt.report.repository.ReportSectionRepository;
+import com.company.vapt.report.domain.ReportType;
 
 import com.company.vapt.audit.service.AuditService;
 import com.company.vapt.common.observability.PerformanceTimer;
@@ -330,10 +331,11 @@ public class FindingReconciliationWorker {
             // No approved source date is defined for SLA calculations yet. Persist no fabricated due date.
             Instant dueAt = null;
             String asset = string(enriched.get("asset"));
-            String publicFacing = string(server.get("Public Facing Application"));
-            if (publicFacing == null) {
+            boolean appsecReport = ReportType.appsec_findings_pt.name().equals(source.getImportBatch().getReportSection().getId());
+            String publicFacing = appsecReport ? fields.get("Public Facing Application")
+                    : string(server.get("Public Facing Application"));
+            if (publicFacing == null && !appsecReport)
                 publicFacing = string(enriched.get("publicFacingApplication"));
-            }
             String email = string(ownerEmailMapping.get("Email"));
             String ownedBy = string(server.get("OwnedBy"));
             if (ownedBy == null) ownedBy = fields.get("Primary Owner");

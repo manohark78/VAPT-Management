@@ -4,8 +4,6 @@ spring:
   mvc:
     async:
       request-timeout: 10m
-  profiles:
-    default: dev
   jpa:
     open-in-view: false
     hibernate:
@@ -31,6 +29,11 @@ spring:
       maximum-pool-size: ${VAPT_DB_POOL_MAX_SIZE:10}
       minimum-idle: ${VAPT_DB_POOL_MIN_IDLE:2}
       connection-timeout: ${VAPT_DB_CONNECTION_TIMEOUT_MS:30000}
+
+  task:
+    scheduling:
+      pool:
+        size: ${VAPT_SCHEDULER_THREADS:4}
 
 server:
   port: 8080
@@ -62,6 +65,9 @@ vapt:
   storage:
     root-dir: ${VAPT_STORAGE_ROOT:./data/storage/uploads}
     max-file-size-bytes: ${VAPT_STORAGE_MAX_FILE_SIZE_BYTES:1073741824}
+  export:
+    storage-dir: ${VAPT_EXPORT_STORAGE_ROOT:./data/storage/exports}
+    pptx-template: ${VAPT_PPTX_TEMPLATE:}
   enrichment:
     batch-size: ${VAPT_ENRICHMENT_BATCH_SIZE:250}
     hostname-normalization:

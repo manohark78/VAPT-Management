@@ -36,6 +36,7 @@ export async function request<T>(url: string, options: RequestInit = {}): Promis
   const response = await fetch(url, { ...options, headers });
   
   if (!response.ok) {
+    if (response.status === 401) window.dispatchEvent(new CustomEvent('vapt:auth-required'));
     let errorJson;
     try {
       errorJson = await response.json();

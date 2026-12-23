@@ -9,11 +9,22 @@ import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.server.ResponseStatusException;
+import com.company.vapt.ingestion.storage.StorageException;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -59,6 +70,46 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(ApiResponse.error(error, correlationId));
     }
 
+    @ExceptionHandler(StorageException.class)
+    public ResponseEntity<ApiResponse<Void>> handleStorageFailure(StorageException ex) {
+        log.error("Persistent storage operation failed: correlationId={} errorType={}", getCorrelationId(), ex.getClass().getSimpleName());
+        return error(HttpStatus.INSUFFICIENT_STORAGE, "STORAGE_UNAVAILABLE",
+                "The file could not be stored because persistent storage is unavailable. Try again later or contact an administrator.");
+    }
+
+    @ExceptionHandler({MissingServletRequestParameterException.class, MissingRequestHeaderException.class,
+            MissingServletRequestPartException.class, MethodArgumentTypeMismatchException.class,
+            HttpMessageNotReadableException.class})
+    public ResponseEntity<ApiResponse<Void>> handleMalformedRequest(Exception ex) {
+        return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Request parameters or JSON are invalid");
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodNotAllowed(HttpRequestMethodNotSupportedException ex) {
+        return error(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "This request method is not supported");
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException ex) {
+        return error(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", "This content type is not supported");
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ApiResponse<Void>> handleResponseStatus(ResponseStatusException ex) {
+        HttpStatus status = HttpStatus.resolve(ex.getStatusCode().value());
+        if (status == null) status = HttpStatus.INTERNAL_SERVER_ERROR;
+        String code = status.name();
+        String message = ex.getReason();
+        if (message == null || message.isBlank()) message = status.getReasonPhrase();
+        return error(status, code, message);
+    }
+
+    @ExceptionHandler({DataIntegrityViolationException.class, OptimisticLockingFailureException.class})
+    public ResponseEntity<ApiResponse<Void>> handleWriteConflict(Exception ex) {
+        log.warn("Concurrent or duplicate write rejected: correlationId={} errorType={}", getCorrelationId(), ex.getClass().getSimpleName());
+        return error(HttpStatus.CONFLICT, "WRITE_CONFLICT", "The record changed or a duplicate request was submitted. Reload and try again.");
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleGenericException(Exception ex) {
         String correlationId = getCorrelationId();
@@ -71,6 +122,12 @@ public class GlobalExceptionHandler {
     private String getCorrelationId() {
         String id = MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY);
         return id != null ? id : "unknown";
+    }
+
+    private ResponseEntity<ApiResponse<Void>> error(HttpStatus status, String code, String message) {
+        String correlationId = getCorrelationId();
+        ApiError error = ApiError.of(code, message, correlationId);
+        return ResponseEntity.status(status).body(ApiResponse.error(error, correlationId));
     }
 }
 

@@ -77,7 +77,9 @@ public class ReportIngestionService {
         Counters counters = new Counters();
         List<ReportRecordPersistenceService.SourceRow> chunk = new ArrayList<>(CHUNK_SIZE);
         try {
-            importBatchService.transitionTo(batchId, ImportStatus.VALIDATING);
+            if (createdBatch.getStatus() == ImportStatus.RECEIVED) {
+                importBatchService.transitionTo(batchId, ImportStatus.VALIDATING);
+            }
             parser.parse(sectionId, sourceFile.storagePath(), sourceFile.fileExtension(),
                     ignored -> {
                         complete(batchId, "VALIDATING", ImportStatus.STAGING, stageStartedNanos.get(),

@@ -19,8 +19,6 @@ import com.company.vapt.ingestion.dto.response.ImportBatchDetailDto;
 import com.company.vapt.ingestion.dto.response.ImportBatchDto;
 import com.company.vapt.ingestion.dto.response.ImportProgressDto;
 import com.company.vapt.ingestion.service.ImportBatchService;
-import com.company.vapt.ingestion.service.ReportIngestionService;
-import com.company.vapt.ingestion.service.ImportConcurrencyLimiter;
 import com.company.vapt.enrichment.repository.EnrichmentRunRepository;
 import com.company.vapt.finding.repository.FindingReconciliationRunRepository;
 import com.company.vapt.enrichment.entity.EnrichmentRun;
@@ -80,8 +78,6 @@ public class ImportController {
     private final ImportBatchRepository importBatchRepository;
     private final ImportBatchStageRepository importBatchStageRepository;
     private final ReportSectionRegistry reportSectionRegistry;
-    private final ReportIngestionService reportIngestionService;
-    private final ImportConcurrencyLimiter importConcurrencyLimiter;
     private final EnrichmentRunRepository enrichmentRunRepository;
     private final FindingReconciliationRunRepository findingReconciliationRunRepository;
 
@@ -92,8 +88,6 @@ public class ImportController {
             ImportBatchRepository importBatchRepository,
             ImportBatchStageRepository importBatchStageRepository,
             ReportSectionRegistry reportSectionRegistry,
-            ReportIngestionService reportIngestionService,
-            ImportConcurrencyLimiter importConcurrencyLimiter,
             EnrichmentRunRepository enrichmentRunRepository,
             FindingReconciliationRunRepository findingReconciliationRunRepository) {
         this.fileStorageService = fileStorageService;
@@ -102,8 +96,6 @@ public class ImportController {
         this.importBatchRepository = importBatchRepository;
         this.importBatchStageRepository = importBatchStageRepository;
         this.reportSectionRegistry = reportSectionRegistry;
-        this.reportIngestionService = reportIngestionService;
-        this.importConcurrencyLimiter = importConcurrencyLimiter;
         this.enrichmentRunRepository = enrichmentRunRepository;
         this.findingReconciliationRunRepository = findingReconciliationRunRepository;
     }
@@ -126,13 +118,6 @@ public class ImportController {
         Instant startedAt = Instant.now();
         String result = "FAILURE";
         ReportType reportType = reportSectionRegistry.resolve(sectionId);
-        if (!importConcurrencyLimiter.tryAcquire(reportType.getDisplayName())) {
-            performanceTimer.recordDuration("import.upload", "UPLOAD", result, Duration.between(startedAt, Instant.now()));
-            String activeReport = importConcurrencyLimiter.activeReportName();
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
-                    (activeReport == null ? "Another report" : activeReport)
-                            + " is currently importing. Wait for it to finish before starting another report.");
-        }
         try {
             LocalDate today = TimezoneUtils.currentDate();
             if (reportDate != null && reportDate.isAfter(today)) throw new ValidationException("Report date cannot be in the future");
@@ -172,9 +157,8 @@ public class ImportController {
                         .body(ApiResponse.failed(uploadedBatch, error, correlationId));
             }
             result = "SUCCESS";
-            return response;
+            return ResponseEntity.status(HttpStatus.ACCEPTED).body(response.getBody());
         } finally {
-            importConcurrencyLimiter.release();
             Duration duration = Duration.between(startedAt, Instant.now());
             performanceTimer.recordDuration("import.upload", "UPLOAD", result,
                     duration.isNegative() ? Duration.ZERO : duration);
@@ -243,10 +227,8 @@ public class ImportController {
         log.info("Import batch created: id={}, section={}, correlationId={}",
                 batch.getId(), resolvedSectionId.name(), correlationId);
 
-        // Parsing and row writes are streamed/chunked; activation happens only after full validation.
-        batch = reportIngestionService.process(batch, storedFile);
-
-        return ResponseEntity.status(HttpStatus.CREATED)
+        // The persisted RECEIVED batch is picked up by ImportJobWorker after this request returns.
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(ApiResponse.ok(ImportBatchDto.from(batch), correlationId));
     }
 

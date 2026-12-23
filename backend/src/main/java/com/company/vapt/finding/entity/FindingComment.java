@@ -19,12 +19,18 @@ public class FindingComment {
     @Column(name = "created_at", nullable = false) private Instant createdAt;
     @Column(name = "updated_at") private Instant updatedAt;
     @Column(name = "deleted", nullable = false) private boolean deleted = false;
+    @Column(name = "version", nullable = false) private long version;
+    @Column(name = "idempotency_key") private UUID idempotencyKey;
     protected FindingComment() { }
     public FindingComment(UUID id, ReportSection section, Finding finding, String ip, String application,
                           String appTag, String text, String actor, Instant createdAt) {
+        this(id, section, finding, ip, application, appTag, text, actor, createdAt, null);
+    }
+    public FindingComment(UUID id, ReportSection section, Finding finding, String ip, String application,
+                          String appTag, String text, String actor, Instant createdAt, UUID idempotencyKey) {
         this.id=id; this.reportSection=section; this.finding=finding; this.ipAddress=ip;
         this.applicationName=application; this.appTag=appTag; this.commentText=text;
-        this.actorUserId=actor; this.createdAt=createdAt;
+        this.actorUserId=actor; this.createdAt=createdAt; this.idempotencyKey=idempotencyKey;
     }
     public UUID getId(){return id;} public ReportSection getReportSection(){return reportSection;}
     public Finding getFinding(){return finding;} public String getIpAddress(){return ipAddress;}
@@ -33,6 +39,9 @@ public class FindingComment {
     public Instant getCreatedAt(){return createdAt;}
     public Instant getUpdatedAt(){return updatedAt;}
     public boolean isDeleted(){return deleted;}
+    public long getVersion(){return version;}
+    public UUID getIdempotencyKey(){return idempotencyKey;}
+    public void setVersion(long version){this.version=version;}
     public void updateText(String text, Instant at){this.commentText=text;this.updatedAt=at;}
     public void softDelete(Instant at){this.deleted=true;this.updatedAt=at;}
 }
