@@ -1,6 +1,7 @@
 package com.company.vapt.ingestion.service;
 
 import com.company.vapt.ingestion.domain.ImportStatus;
+import com.company.vapt.common.coordination.DatabaseAdvisoryLock;
 import com.company.vapt.ingestion.entity.ImportBatch;
 import com.company.vapt.ingestion.repository.ImportBatchRepository;
 import com.company.vapt.ingestion.storage.StoredFile;
@@ -21,18 +22,24 @@ public class ImportJobWorker {
     private final ImportBatchRepository batches;
     private final ReportIngestionService ingestion;
     private final ImportBatchService batchService;
+    private final DatabaseAdvisoryLock workerLock;
     private final AtomicBoolean running = new AtomicBoolean();
 
-    public ImportJobWorker(ImportBatchRepository batches, ReportIngestionService ingestion, ImportBatchService batchService) {
+    public ImportJobWorker(ImportBatchRepository batches, ReportIngestionService ingestion, ImportBatchService batchService,
+            DatabaseAdvisoryLock workerLock) {
         this.batches = batches;
         this.ingestion = ingestion;
         this.batchService = batchService;
+        this.workerLock = workerLock;
     }
 
     @Scheduled(fixedDelayString = "${vapt.import.worker-poll-ms:1500}")
     public void dispatchNext() {
         if (!running.compareAndSet(false, true)) return;
-        try {
+        try (DatabaseAdvisoryLock.Lease lease = workerLock.tryAcquire("vapt:import-worker")) {
+            if (lease == null) return;
+            int requeued = batches.requeueStaleBatches(Instant.now().minus(Duration.ofMinutes(15)));
+            if (requeued > 0) log.warn("Requeued {} interrupted imports from their retained source files", requeued);
             for (ReportType type : ReportType.values()) {
                 var claimed = batches.claimNextReceivedBatch(type.name());
                 if (claimed.isEmpty()) continue;
@@ -56,14 +63,20 @@ public class ImportJobWorker {
                 }
                 return;
             }
+            var approvedSnapshot = batches.findApprovedSnapshotReview();
+            if (approvedSnapshot.isPresent()) {
+                ingestion.resumeApprovedSnapshot(approvedSnapshot.get().getId());
+                return;
+            }
+            var staleReconciliation = batches.findStaleReconciliation(Instant.now().minus(Duration.ofMinutes(1)));
+            if (staleReconciliation.isPresent()) {
+                log.warn("Resuming durable reconciliation checkpoint: batchId={} reportType={}",
+                        staleReconciliation.get().getId(), staleReconciliation.get().getReportSection().getId());
+                ingestion.resumeReconciliation(staleReconciliation.get().getId());
+            }
         } finally {
             running.set(false);
         }
     }
 
-    @Scheduled(fixedDelayString = "${vapt.import.stale-check-ms:60000}")
-    public void recoverStaleJobs() {
-        int failed = batches.failStaleBatches(Instant.now().minus(Duration.ofMinutes(15)));
-        if (failed > 0) log.warn("Marked {} stale import jobs failed; RECEIVED jobs remain queued for automatic dispatch", failed);
-    }
 }

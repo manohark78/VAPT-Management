@@ -10,8 +10,12 @@ import com.company.vapt.report.domain.ReportSectionRegistry;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.STCellType;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -22,14 +26,22 @@ import java.util.*;
 @Service
 public class ReportExportService {
     private static final Logger log=LoggerFactory.getLogger(ReportExportService.class);
-    private static final int CHUNK=1000;
+    private static final int PROGRESS_INTERVAL=2000;
+    private static final long MAX_DATA_ROWS=1_048_575L; // XLSX worksheet limit minus the header row.
     private final FindingWorkspaceService workspace;
     private final AuditService audit; private final PerformanceTimer timer; private final ReportSectionRegistry sections;
     public ReportExportService(FindingWorkspaceService workspace,AuditService audit,PerformanceTimer timer,ReportSectionRegistry sections) {
         this.workspace=workspace; this.audit=audit; this.timer=timer; this.sections=sections;
     }
 
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public void writeExcel(String sectionId,Authentication auth,Filters filter,OutputStream output) throws java.io.IOException {
+        writeExcel(sectionId,auth,filter,output,ignored -> {});
+    }
+
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public void writeExcel(String sectionId, Authentication auth, Filters filter, OutputStream output,
+            java.util.function.LongConsumer progress) throws java.io.IOException {
         String section=sections.resolve(sectionId).name(); var actor=workspace.context(auth); long started=System.nanoTime(); long rows=0;
         try(SXSSFWorkbook book=new SXSSFWorkbook(100)) {
           try {
@@ -37,20 +49,44 @@ public class ReportExportService {
             SheetStyles styles=createStyles(book);
             Sheet data=book.createSheet("Data");
             List<String> columns=dataColumns(section);
-            writeHeader(data,0,columns,styles.header());
-            for(int page=0;;page++) {
-                String sort=blank(filter.sort())==null?"sourceRowNumber":filter.sort();
-                String direction=blank(filter.direction())==null?"asc":filter.direction();
-                PageResponse<FindingRowDto> result=workspace.data(section,auth,page,CHUNK,sort,direction,
-                        filter.ipAddress(),filter.application(),filter.appTag(),filter.riskRating(),filter.severity(),filter.compliance(),filter.environment(),filter.query());
-                for(FindingRowDto finding:result.content()) {
-                    int r=(int)rows+1;
-                    writeFindingRow(data,r,columns,finding,r%2==0?styles.alternate():styles.body());
-                    rows++;
+            int fixedColumns=columns.size();
+            Set<String> known=new HashSet<>(columns);
+            known.addAll(List.of("Display Name","AppTag","AppTags","AppTags/Findings",
+                    "IP or Url","Pen test number","Detailed Finding Description","Title","Severity","Hostname"));
+            List<Integer> sheetRows=new ArrayList<>();
+            int sheetNumber=1;
+            int index=0;
+            try(var stream=workspace.exportRows(section,auth,filter)) {
+                var iterator=stream.iterator();
+                while(iterator.hasNext()) {
+                    if(index==MAX_DATA_ROWS) {
+                        sheetRows.add(index+1);
+                        data=book.createSheet("Data "+(++sheetNumber));
+                        index=0;
+                    }
+                    ++index;
+                    FindingRowDto finding=iterator.next();
+                    if (finding.sourceValues()!=null) {
+                        for (String field : finding.sourceValues().keySet()) {
+                            if (known.add(field)) {
+                                if (columns.size()>=16_384) throw new IllegalStateException("Too many source columns for Excel");
+                                columns.add(field);
+                            }
+                        }
+                    }
+                    writeFindingRow(data,index,columns,fixedColumns,finding,index%2==0?styles.alternate():styles.body());
+                    if(++rows%PROGRESS_INTERVAL==0) progress.accept(rows);
                 }
-                if(result.last()||result.content().isEmpty()) break;
             }
-            formatTable(data,Math.max(1,data.getLastRowNum()+1),columns.size(),true,styles);
+            progress.accept(rows);
+            sheetRows.add(index+1);
+            // Keep only row zero in each template. SXSSF appends the streamed rows after it.
+            // A field first seen in the final row is therefore present on every sheet,
+            // without reading unscoped column metadata or executing a second data scan.
+            for(int sheet=0;sheet<sheetRows.size();sheet++) {
+                writeHeader(book.getXSSFWorkbook().getSheetAt(sheet),columns,styles.header());
+                formatTable(book.getSheetAt(sheet),sheetRows.get(sheet),columns.size());
+            }
             book.write(output); output.flush();
             audit.recordInWorkflowTransaction(actor.actorId(),actor.admin()?"ADMIN":"USER","REPORT_EXPORT_XLSX","REPORT_SECTION",section,"dataRows="+rows+";sheet=Data");
             timer.recordDuration("export.xlsx.total",section,"SUCCESS",java.time.Duration.ofNanos(Math.max(0,System.nanoTime()-started)));
@@ -75,27 +111,9 @@ public class ReportExportService {
         return id==null?"SYSTEM":id;
     }
 
-    private long writePivotGroups(String section,Authentication auth,Sheet sheet,Filters filter,SheetStyles styles) {
-        row(sheet,0,styles.header(),"IP Address","Application","AppTag","Critical","High","Medium","Low","Comments","Remediation");
-        setColumnWidths(sheet,List.of("IP Address","Application","AppTag","Critical","High","Medium","Low","Comments","Remediation"));
-        long total=0;
-        for(int page=0;;page++) {
-            PageResponse<CommentGroupDto> result=workspace.commentGroups(section,auth,page,100,filter.ipAddress(),
-                    filter.application(),filter.appTag(),filter.riskRating(),filter.severity(),filter.compliance(),
-                    filter.environment(),filter.query());
-            for(CommentGroupDto group:result.content()) {
-                String comment=group.commentCount()==0?"No comment yet":Objects.toString(group.latestCommentPreview(),"");
-                row(sheet,sheet.getLastRowNum()+1,total%2==0?styles.body():styles.alternate(),group.ipAddress(),group.applicationName(),group.appTag(),
-                        group.critical(),group.high(),group.medium(),group.low(),comment,group.remediationSummary());
-                total++;
-            }
-            if(result.last()||result.content().isEmpty()) break;
-        }
-        return total;
-    }
     private List<String> dataColumns(String section) {
         if("appsec_findings_pt".equals(section))
-            return new ArrayList<>(List.of("Record Id","Primary Owner","Primary Owner Email","IP or URL","Severity",
+            return new ArrayList<>(List.of("Record Id","Primary Owner","Primary Owner Email","CM5","CM6","IP or URL","Severity",
                     "Pen Test Number","Detailed Finding","Description","Remediation Status","Remediation Date"));
         List<String> source= new ArrayList<>("internal_va".equals(section)
                 ? List.of("Display name","Type","Risk Score","Risk Rating","Compliance Status","Date Created (UTC)",
@@ -111,7 +129,7 @@ public class ReportExportService {
         ordered.addAll(List.of("Remediation Status","Remediation Date","Comment","Comment By","Comment At"));
         return ordered;
     }
-    private void writeFindingRow(Sheet sheet,int rowIndex,List<String> columns,FindingRowDto finding,CellStyle style) {
+    private void writeFindingRow(Sheet sheet,int rowIndex,List<String> columns,int fixedColumns,FindingRowDto finding,CellStyle style) {
         Map<String,String> source=finding.sourceValues()==null?Map.of():finding.sourceValues();
         Map<String,Object> values=new HashMap<>();
         values.put("Display name",source.getOrDefault("Display name",finding.displayName()));
@@ -156,11 +174,18 @@ public class ReportExportService {
         values.put("Comment",finding.latestCommentText());
         values.put("Comment By",finding.latestCommentActorDisplayName());
         values.put("Comment At",finding.latestCommentCreatedAt());
-        Object[] row=columns.stream().map(values::get).toArray();
+        Object[] row=new Object[columns.size()];
+        for(int c=0;c<columns.size();c++) row[c]=c<fixedColumns ? values.get(columns.get(c)) : source.get(columns.get(c));
         row(sheet,rowIndex,style,row);
     }
-    private void writeHeader(Sheet sheet,int rowIndex,List<String> columns,CellStyle style) {
-        row(sheet,rowIndex,style,columns.toArray());
+    private void writeHeader(XSSFSheet sheet,List<String> columns,CellStyle style) {
+        var header=sheet.createRow(0);
+        for(int c=0;c<columns.size();c++) {
+            var cell=header.createCell(c);
+            cell.setCellStyle(style);
+            cell.getCTCell().setT(STCellType.INLINE_STR);
+            cell.getCTCell().addNewIs().setT(excelText(columns.get(c)));
+        }
         setColumnWidths(sheet,columns);
     }
     private void setColumnWidths(Sheet sheet,List<String> columns) {
@@ -178,35 +203,17 @@ public class ReportExportService {
         alternate.setFillPattern(FillPatternType.SOLID_FOREGROUND);
         return new SheetStyles(header,body,alternate);
     }
-    private void formatTable(Sheet sheet,int rows,int columns,boolean filter,SheetStyles styles) {
-        Row heading=sheet.getRow(0);
-        if(heading!=null) for(Cell cell:heading) cell.setCellStyle(styles.header());
-        for(int r=1;r<rows;r++) {
-            Row data=sheet.getRow(r); if(data==null) continue;
-            for(Cell cell:data) cell.setCellStyle(r%2==0?styles.alternate():styles.body());
-        }
-        if(filter&&rows>0&&columns>0) sheet.setAutoFilter(new CellRangeAddress(0,rows-1,0,columns-1));
+    private void formatTable(Sheet sheet,int rows,int columns) {
+        sheet.setAutoFilter(new CellRangeAddress(0,rows-1,0,columns-1));
         sheet.createFreezePane(0,1);
-        if(heading!=null) for(int c=0;c<columns;c++) {
-            Cell cell=heading.getCell(c); int size=cell==null?14:cell.getStringCellValue().length()+3;
-            sheet.setColumnWidth(c,Math.min(60,Math.max(14,size))*256);
-        }
         sheet.setDefaultRowHeightInPoints(20);
-        if(heading!=null) heading.setHeightInPoints(32);
     }
-    private void writePivot(Sheet sheet,DashboardDto dashboard) {
-        row(sheet,0,"VAPT Report Summary","Section",dashboard.reportSectionId(),"As Of",dashboard.asOf()); int index=2;
-        row(sheet,index++,"Lifecycle","Open",dashboard.openFindings(),"Closed",dashboard.closedFindings());
-        index=map(sheet,index,"Risk Rating",dashboard.riskRating()); index=map(sheet,index,"Compliance Status",dashboard.complianceStatus());
-        index=map(sheet,index,"Application",dashboard.applications()); index=map(sheet,index,"AppTag",dashboard.appTags());
-        index=map(sheet,index,"Environment",dashboard.environments()); index=map(sheet,index,"Risk Score",dashboard.riskScores());
-        index=map(sheet,index,"Severity",dashboard.severities()); map(sheet,index,"Remediation",dashboard.remediation());
-    }
-    private int map(Sheet sheet,int row,String title,Map<String,Long> values) { row(sheet,row++,title,"Count"); for(var entry:values.entrySet()) row(sheet,row++,entry.getKey(),entry.getValue()); return row+1; }
-    private void row(Sheet sheet,int index,Object... values) { Row row=sheet.createRow(index); for(int c=0;c<values.length;c++) { Object value=values[c]; Cell cell=row.createCell(c); if(value==null) continue; if(value instanceof Number n) cell.setCellValue(n.doubleValue()); else cell.setCellValue(safe(String.valueOf(value))); } }
-    private void row(Sheet sheet,int index,CellStyle style,Object... values) { Row row=sheet.createRow(index); for(int c=0;c<values.length;c++) { Object value=values[c]; Cell cell=row.createCell(c); if(style!=null) cell.setCellStyle(style); if(value==null) continue; if(value instanceof Number n) cell.setCellValue(n.doubleValue()); else cell.setCellValue(safe(String.valueOf(value))); } }
+    private void row(Sheet sheet,int index,CellStyle style,Object... values) { Row row=sheet.createRow(index); for(int c=0;c<values.length;c++) { Object value=values[c]; if(value==null) continue; Cell cell=row.createCell(c); if(style!=null) cell.setCellStyle(style); if(value instanceof Number n) cell.setCellValue(n.doubleValue()); else cell.setCellValue(excelText(value)); } }
     private static String fallback(String value, String defaultValue) { return value == null || value.isBlank() ? defaultValue : value; }
-    private String blank(String value){return value==null||value.isBlank()?null:value.trim();}
+    private static String excelText(Object v) {
+        String s=safe(String.valueOf(v));
+        return s.length()<=32767?s:s.substring(0,Character.isHighSurrogate(s.charAt(32765))?32765:32766)+"…";
+    }
     static String safe(String value) { int i=0; while(i<value.length()&&(value.charAt(i)==' '||value.charAt(i)=='\t'||value.charAt(i)=='\r'||value.charAt(i)=='\n')) i++; return i<value.length()&&"=+-@".indexOf(value.charAt(i))>=0?"'"+value:value; }
     public record Filters(String ipAddress,String application,String appTag,String riskRating,String compliance,
             String environment,String query,String severity,String sort,String direction) { }

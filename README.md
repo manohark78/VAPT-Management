@@ -28,7 +28,7 @@ User scope checks are enforced by the backend. `OwnedBy` is a display name; the 
 
 - **Backend:** Java 21, Spring Boot 4.1.2, Spring MVC, Spring Security, Spring Data JPA, JDBC, Flyway, Apache POI, and Micrometer.
 - **Frontend:** React 18, TypeScript, Vite, and Apache ECharts.
-- **Database:** PostgreSQL. The Spring `dev`/`test` profiles start embedded PostgreSQL when the Maven `dev` profile is enabled; no Spring profile is selected by default.
+- **Database:** PostgreSQL. The Spring `dev`/`test` profiles start embedded PostgreSQL when the Maven `dev` profile is enabled; Spring defaults to `dev`. Set the deployment profile explicitly.
 - **File storage:** Local application-managed storage outside the web root. Report uploads are limited to 1 GiB by default.
 - **Authentication:** Application-managed accounts, BCrypt password hashes, session cookies, and CSRF protection. Company SSO is not currently integrated.
 
@@ -47,68 +47,53 @@ BUGS.md              Open issues and validation status
 
 ## Local development (Windows PowerShell)
 
-Prerequisites: Java 21, Maven, Node.js, and npm. This repository does not include a Maven wrapper.
+From the repository root with Java 21 and Maven installed, run the launcher. It can also use Maven already downloaded into your local Maven wrapper cache.
 
-1. In a PowerShell window, set the bootstrap administrator password **before the first backend start**. Keep it out of source control and shell history where possible:
+```powershell
+.\start-vapt.ps1 -ShowConfig
+.\start-vapt.ps1
+```
 
-   ```powershell
-   $env:VAPT_ADMIN_INITIAL_PASSWORD = '<choose-a-secret>'
-   Set-Location backend
-   mvn -Pdev spring-boot:run -Dspring-boot.run.profiles=dev
-   ```
+Open [http://localhost:8080](http://localhost:8080). The first local start asks for the initial application password for `manohar.kaloni@transunion.com`. Use `-FirstRun` if initialization stopped before the account was created. An existing account keeps its password.
 
-   The `dev` Maven profile adds embedded PostgreSQL, and the Spring `dev` profile starts it. Its database persists under `backend/data/embedded-postgres-data`. The application has no default Spring profile; a production deployment must set `SPRING_PROFILES_ACTIVE=prod` explicitly so it cannot silently start against an embedded database. The bootstrap password is only used when the administrator account is first created; it is not reapplied on later starts.
-
-2. In a second PowerShell window, install frontend dependencies and start Vite:
-
-   ```powershell
-   Set-Location frontend
-   npm ci
-   npm run dev
-   ```
-
-3. Open [http://localhost:3000](http://localhost:3000). Vite proxies `/api` and `/actuator` requests to the backend on port 8080.
-
-To run the built application from Spring Boot, use `npm run build` from `frontend`. The build type-checks the frontend, creates production assets, and syncs them into `backend/src/main/resources/static`.
+The backend includes the built UI. For frontend development, run `npm ci` and `npm run dev` inside `frontend`, then open [http://localhost:3000](http://localhost:3000). Vite proxies requests to port 8080. Run `npm run build` to refresh the UI served by Spring Boot.
 
 ## Useful commands
 
 | Task | Command | Directory |
 | --- | --- | --- |
-| Start backend with embedded PostgreSQL | `mvn -Pdev spring-boot:run -Dspring-boot.run.profiles=dev` | `backend/` |
+| Start with embedded PostgreSQL | `.\start-vapt.ps1 dev` | repository root |
 | Start frontend dev server | `npm run dev` | `frontend/` |
 | Build and sync frontend assets | `npm run build` | `frontend/` |
-| Run backend tests | `mvn test` | `backend/` |
+| Run backend tests | `mvn -Pdev test` | `backend/` |
 | Run frontend tests | `npm test` | `frontend/` |
 
 The production frontend build is also a TypeScript check. Review [HANDOFF.md](HANDOFF.md) and [BUGS.md](BUGS.md) for the current verification status; a successful frontend build does not verify backend compilation, database behavior, or import performance.
 
 ## Database configuration
 
-The `dev` Maven and Spring profiles use embedded PostgreSQL. For a production or UAT deployment, set the Spring `prod` profile and provide connection credentials outside source control:
+- `.\start-vapt.ps1 dev` runs embedded PostgreSQL at `jdbc:postgresql://localhost:5432/postgres`. Data persists under `backend/data/embedded-postgres-data`.
+- `.\start-vapt.ps1 postgresql -FirstRun` prompts for your external PostgreSQL connection and initial administrator password. Create an empty database first. Omit `-FirstRun` for an existing admin.
+- To remember an external test database, copy [vapt.example.json](vapt.example.json) to `vapt.local.json` and change the URL and username. Git ignores this file. Keep passwords out of it.
+- For managed HTTPS deployments, set `SPRING_PROFILES_ACTIVE=prod` and the external database variables. See [PostgreSQL setup](POSTGRESQL-SETUP.md) for environment variables, IDE setup and port overrides.
 
-```powershell
-$env:SPRING_PROFILES_ACTIVE = 'prod'
-$env:VAPT_DB_URL = 'jdbc:postgresql://localhost:5432/vapt_dev'
-$env:VAPT_DB_USERNAME = 'vapt_dev'
-$env:VAPT_DB_PASSWORD = '<secret>'
-Set-Location backend
-mvn spring-boot:run
-```
-
-Flyway uses the PostgreSQL migration chain at `backend/src/main/resources/db/migration/postgresql/` (currently V1–V12). V1 is a fresh-schema baseline; it is **not** an upgrade path from the former V1–V23 schema. Do not point it at a database with the older schema or use Flyway repair to bypass the mismatch. See [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md) before working with an existing database.
+Flyway uses the PostgreSQL migration chain at `backend/src/main/resources/db/migration/postgresql/` (currently V1–V16). V1 is a fresh-schema baseline; it is **not** an upgrade path from the former V1–V23 schema. Do not point it at a database with the older schema or use Flyway repair to bypass the mismatch. See [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md) before working with an existing database.
 
 ## Report import behavior
 
-Import uploads are persisted and queued for a background worker. One heavy import is allowed per application instance by default. Queued batches survive restart; an interrupted active batch is marked failed because safe durable resume is not implemented. Reconciliation runs as one long transaction, so database readers see the previous committed data until the full snapshot commits.
+Uploads return HTTP 202 with a batch ID. History shows the progress and outcome of that batch. Imports and queued exports use separate PostgreSQL advisory locks. Exports for a busy report wait while other report sections can still export. Interrupted parsing and enrichment can restart from retained files. Reconciliation writes a private candidate in chunks and can resume from a saved checkpoint. The previous version stays visible through publication.
 
-Partial reports are staged without changing current findings. Upload the final file for the same report date with **Mark as Complete Report** selected to combine eligible partials and process the complete snapshot once. A complete snapshot may close findings that are absent from it. Review the [multi-part upload runbook](backend/docs/runbooks/multipart-report-uploads.md) before using this workflow.
+For a split report, stage all files for the same section and date. Select **Mark as Complete Report** on the final file or use **History → Finalize date** when all parts have already been uploaded. Check the proposed closures before approving a held report. Use **Cancel import** for unpublished work or **Roll back** for the latest eligible publication. See the [upload and recovery runbook](backend/docs/runbooks/multipart-report-uploads.md).
 
-Large XLSX exports use persistent jobs with one active job per user, atomic database queue claiming, heartbeats, owner-checked downloads, temporary `.part` files, and 24-hour expiry. The current PPT export remains a per-report streaming summary and is restricted to ADMIN/USER. EXECUTIVE export access and the combined deck are not implemented.
+Large XLSX exports use persistent jobs with one active job per user, atomic database queue claiming, heartbeats, owner-checked downloads, temporary `.part` files, and 24-hour expiry. Excel contains only the current Data rows. Administrators can request all rows and users can request their mapped rows. A filtered download uses the Data filters. The writer streams a repeatable-read snapshot and starts another Data sheet after 1,048,575 records. The current PPT export remains a per-report streaming summary and is restricted to ADMIN/USER. EXECUTIVE export access and the combined deck are not implemented.
 
 Finding comments are versioned and created idempotently. Only the author can edit; the author or an administrator can delete. Stale comment writes and competing remediation/RCA updates return conflict responses. AppSec imports accept an optional `Public Facing Application` column; exposure classification and computed SLA are not enabled.
 
 ## Configuration and operations
+
+Before upgrading to V14, drain imports and resolve any paused legacy reconciliation. The migration stops if a legacy batch is still reconciling. Back up the database and stored source files. Allow disk space for the current, candidate and previous findings, PostgreSQL transaction logs, and temporary workbook files. Rehearse the upgrade and restore with a representative database.
+
+HikariCP uses the configured Spring datasource settings. The production defaults are 20 maximum connections and 5 minimum idle per instance. A worker lease holds a connection while a job runs. Leave headroom for the export cursor, progress updates, heartbeats, enrichment and interactive requests. Size the combined pools against the database connection budget.
 
 Important environment variables include:
 
@@ -119,9 +104,11 @@ Important environment variables include:
 - `VAPT_PPTX_TEMPLATE` — optional PowerPoint template path. The current PPT export is a section dashboard export; the combined executive deck still needs the approved template and data definitions.
 - `VAPT_SCHEDULER_THREADS` — scheduler pool size for import and export workers (default 4).
 
-- `VAPT_IMPORT_MAX_CONCURRENT` — concurrent import limit; defaults to `1`.
+- Report uploads require an explicit `completeSnapshot=true` or `completeSnapshot=false`. The report date defaults to today in India.
 - `VAPT_DB_URL`, `VAPT_DB_USERNAME`, `VAPT_DB_PASSWORD` — external PostgreSQL connection settings.
 - `VAPT_PERFORMANCE_*` — performance monitoring and warning thresholds.
+- `VAPT_MAX_UPLOAD_ROWS` defaults to 1,048,576 rows including headers and blank records for report and CMDB imports.
+- `VAPT_SOURCE_RETENTION_DAYS` defaults to 30. The daily 03:15 India time job deletes eligible original report and CMDB files, including older files already on disk. Set to 0 before startup to disable deletion. Use encrypted storage for retained files. Database history is separate.
 - `VAPT_ARCHIVAL_*` — historical lineage retention settings.
 
 Run one application instance until sessions, cache invalidation, and worker coordination use shared infrastructure. Configure the reverse proxy for HTTPS and take scheduled PostgreSQL backups; prove restore on a separate database before go-live.

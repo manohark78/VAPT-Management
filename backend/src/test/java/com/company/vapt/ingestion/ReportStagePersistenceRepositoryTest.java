@@ -34,6 +34,7 @@ class ReportStagePersistenceRepositoryTest {
     @Autowired ImportBatchStageRepository stages;
     @Autowired ReportImportRecordRepository records;
     @Autowired ReportRecordPersistenceService persistence;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Test
     void stageInsertReturnsOnlyItsGeneratedIdentityKey() {
@@ -62,8 +63,12 @@ class ReportStagePersistenceRepositoryTest {
                     new SourceFile(id, "synthetic.xlsx", "stored/synthetic.xlsx", 10, "application/octet-stream",
                             "xlsx", hash, "synthetic-test")));
             String identity = type == ReportType.appsec_findings_pt ? "REC-" + type.name() : "UID-" + type.name();
+            String specialText = "web01\t\\N\r\n\"München\"";
             persistence.saveChunk(id, java.util.List.of(new ReportRecordPersistenceService.SourceRow(7, identity,
-                    Map.of("Targets", "web01", "Risk Rating", "High", "Display Name", "Synthetic"))));
+                    Map.of("Targets", specialText, "Risk Rating", "High", "Display Name", "Synthetic"))));
+            var sourceFields = jdbc.queryForMap("select targets, title from " + type.name() + "_stage where batch_id=?", id);
+            assertThat(sourceFields.get("targets")).isEqualTo(specialText);
+            assertThat(sourceFields.get("title")).isNull();
 
             var row = records.findByImportBatchIdAndSourceRowNumberGreaterThanOrderBySourceRowNumberAsc(
                     id, 0, PageRequest.of(0, 5));

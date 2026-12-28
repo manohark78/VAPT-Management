@@ -1,4 +1,4 @@
-# VAPT go-live implementation plan
+npm run # VAPT go-live implementation plan
 
 For Manohar · 23 December 2026 · Based on the earlier backend/frontend code, your change summary, and VAPT\_Combined\_Deck.pptx. Your newest code has not been reviewed, and the Java snippets here are not compiled.
 

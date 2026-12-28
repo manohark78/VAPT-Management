@@ -1,6 +1,7 @@
 package com.company.vapt.finding.repository;
 
 import com.company.vapt.finding.entity.Finding;
+import com.company.vapt.user.service.FindingScope;
 import com.company.vapt.finding.entity.FindingEvent;
 import com.company.vapt.finding.entity.FindingRca;
 import com.company.vapt.ingestion.repository.ImportBatchRepository;
@@ -17,13 +18,72 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Manager RCA submissions stored independently for each report family. */
+/** CM5 RCA submissions stored independently for each report family. */
 @Repository
 public class FindingRcaRepository {
+    @org.springframework.beans.factory.annotation.Value("${vapt.mail.enabled:false}")
+    private boolean sendNotices;
+
+    public void notifyReviewer(ReportType section,UUID submission) {
+        if(sendNotices) jdbc.update("insert into report_notice(batch_id,section_id,recipient_id,kind,due_at) values (?,?,0,'RCA',now()) on conflict do nothing",submission,section.name());
+    }
+
     private final JdbcTemplate jdbc;
     private final ImportBatchRepository batches;
 
     public FindingRcaRepository(JdbcTemplate jdbc, ImportBatchRepository batches) { this.jdbc=jdbc; this.batches=batches; }
+
+    public record Reviewer(String cm5, boolean matches) {}
+
+    public Optional<Reviewer> reviewer(ReportType type, UUID finding, long userId, UUID eventId) {
+        String sql = """
+                select f.cm5, %1$s as matches
+                from %2$s_finding f
+                join %2$s_reconciliation e on e.finding_id=f.id and e.id=? and e.event_type='REOPENED'
+                join import_%2$s_batch b on b.id=e.batch_id and b.status='COMMITTED'
+                where f.id=? and f.lifecycle_state<>'WITHDRAWN' for update of f
+                """.formatted(FindingScope.identity("f.cm5", "?"), type.name());
+        return jdbc.query(sql, (rs,n) -> new Reviewer(rs.getString(1), rs.getBoolean(2)),
+                userId, eventId, finding).stream().findFirst();
+    }
+
+    /** A committed reopen remains actionable through further closures and repeat reopenings. */
+    public List<RcaTask> outstanding(ReportType type, boolean admin, long userId, int page, boolean reviewOnly) {
+        String sql = """
+                select f.id as finding_id, f.%1$s as identity_key, f.application_name, f.cm5,
+                       e.id as event_id, e.occurred_at, r.id, coalesce(r.status,'REQUIRED') as status,
+                       r.narrative, r.review_note, r.submitted_by_user_id, %2$s as assigned
+                from %3$s_reconciliation e
+                join import_%3$s_batch b on b.id=e.batch_id and b.status='COMMITTED'
+                join %3$s_finding f on f.id=e.finding_id and f.lifecycle_state<>'WITHDRAWN'
+                left join lateral (
+                    select id,status,narrative,review_note,submitted_by_user_id from %3$s_rca
+                    where reopen_event_id=e.id order by submitted_at desc,id desc limit 1
+                ) r on true
+                where e.event_type='REOPENED' and r.status is distinct from 'APPROVED'
+                  and (? or (%4$s))
+                """.formatted(type.getIdentityColumn(), FindingScope.identity("f.cm5", "?"),
+                              type.name(), FindingScope.predicate("f", "?"));
+        if (reviewOnly) sql = "select * from (" + sql + ") q where status='PENDING' and assigned and submitted_by_user_id<>?";
+        sql += " order by occurred_at,event_id limit 26 offset ?";
+        List<Object> args = new ArrayList<>(List.of(userId, admin, userId));
+        if (reviewOnly) args.add(Long.toString(userId));
+        args.add(Math.max(0L, (long)page * 25));
+        return jdbc.query(sql, (rs,n) -> {
+            boolean pending = "PENDING".equals(rs.getString("status"));
+            boolean assigned = rs.getBoolean("assigned");
+            boolean independent = !Long.toString(userId).equals(rs.getString("submitted_by_user_id"));
+            return new RcaTask(rs.getObject("finding_id", UUID.class), rs.getString("identity_key"),
+                    rs.getString("application_name"), rs.getString("cm5"), rs.getObject("event_id", UUID.class),
+                    instant(rs,"occurred_at"), rs.getObject("id",UUID.class), rs.getString("status"),
+                    rs.getString("narrative"), rs.getString("review_note"), pending && independent && (admin || assigned),
+                    admin && !assigned);
+        }, args.toArray());
+    }
+
+    public record RcaTask(UUID findingId, String identityKey, String application, String cm5, UUID reopenEventId,
+                          java.time.Instant reopenedAt, UUID id, String status, String narrative,
+                          String reviewNote, boolean canReview, boolean overrideRequired) {}
 
     public FindingRca save(FindingRca rca) {
         ReportType type=ReportType.valueOf(rca.getFinding().getReportSection().getId());

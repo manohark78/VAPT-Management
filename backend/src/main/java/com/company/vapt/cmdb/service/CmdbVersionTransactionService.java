@@ -21,7 +21,7 @@ public class CmdbVersionTransactionService {
 
     @Transactional
     public void markProcessing(UUID id, String actor) {
-        CmdbVersion version = versions.findById(id).orElseThrow();
+        CmdbVersion version = versions.lockById(id).orElseThrow();
         version.markProcessing();
         versions.save(version);
         audit.recordInWorkflowTransaction(actor, "ADMIN", "CMDB_IMPORT_PROCESSING_STARTED", "CMDB_VERSION",
@@ -32,7 +32,8 @@ public class CmdbVersionTransactionService {
     public CmdbVersion completeAndActivate(UUID id, int sheet, String sheetName, int header,
                                            String mapping, String profile, long total, long processed,
                                            String actor) {
-        CmdbVersion version = versions.findById(id).orElseThrow();
+        CmdbVersion version = versions.lockById(id).orElseThrow();
+        if (!"PROCESSING".equals(version.getStatus())) throw new IllegalStateException("Upload no longer processing");
         version.complete(sheet, sheetName, header, mapping, profile, total, processed);
         version.setCounts(total, processed, 0);
         activateLocked(version);
@@ -68,7 +69,9 @@ public class CmdbVersionTransactionService {
 
     @Transactional
     public CmdbVersion fail(UUID id, String diagnostics, long total, long processed, long rejected, String actor) {
-        CmdbVersion version = versions.findById(id).orElseThrow();
+        CmdbVersion version = versions.lockById(id).orElseThrow();
+        if ("CANCELLED".equals(version.getStatus())) return version;
+        if ("READY".equals(version.getStatus())) throw new IllegalStateException("Version already published");
         version.fail(diagnostics);
         version.setCounts(total, processed, rejected);
         versions.save(version);

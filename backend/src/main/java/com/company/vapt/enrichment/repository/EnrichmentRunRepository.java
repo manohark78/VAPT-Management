@@ -44,6 +44,7 @@ public class EnrichmentRunRepository {
         try { batch.setDiagnostics(json.writeValueAsString(diagnostics)); }
         catch (Exception failure) { throw new IllegalStateException("Could not serialize enrichment run diagnostics", failure); }
         batches.save(batch);
+        batches.indexRun(run.getId(),batch);
         return run;
     }
 
@@ -51,6 +52,8 @@ public class EnrichmentRunRepository {
 
     public Optional<EnrichmentRun> findById(UUID runId) {
         if (runId == null) return Optional.empty();
+        var indexed = batches.findRunBatch(runId);
+        if (indexed.isPresent()) return findForBatch(indexed.get(),runId);
         for (ImportBatch batch : batches.findAll()) {
             Optional<EnrichmentRun> found = findForBatch(batch, runId);
             if (found.isPresent()) return found;
@@ -60,10 +63,6 @@ public class EnrichmentRunRepository {
 
     public boolean existsById(UUID runId) { return findById(runId).isPresent(); }
 
-    public boolean existsByImportBatchIdAndStatus(UUID batchId, String status) {
-        ImportBatch batch = batches.findById(batchId).orElse(null);
-        return batch != null && readRuns(batch).stream().anyMatch(run -> status.equals(run.getStatus()));
-    }
 
     public Optional<EnrichmentRun> findFirstByImportBatchIdAndStatusOrderByStartedAtDesc(UUID batchId, String status) {
         return findByImportBatchIdOrderByStartedAtDesc(batchId, Pageable.unpaged()).getContent().stream()

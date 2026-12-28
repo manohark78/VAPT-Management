@@ -37,14 +37,32 @@ public class ImportBatchRepository {
         ReportType type = ReportType.valueOf(batch.getReportSection().getId());
         String table = table(type);
         SourceFile file = batch.getSourceFile();
-        batch.setVersionNumber(batch.getVersionNumber() == null ? 0L : batch.getVersionNumber() + 1L);
+        Long expected = batch.getVersionNumber();
         String sql = "update " + table + " set file_name=?, stored_path=?, file_hash=?, hash_lock=?, file_size=?, status=?, stage=?, heartbeat_at=?, rows_done=?, total_rows=?, accepted_rows=?, rejected_rows=?, complete_snapshot=?, is_active=?, active_lock=?, version_number=?, error_message=?, error_details=?, diagnostics=?, uploaded_by=?, created_at=?, started_at=?, completed_at=?, report_date=? where id=?";
-        Object[] args = values(batch, file);
-        int n = jdbc.update(sql, args);
-        if (n == 0) {
+        long next = expected == null ? 0L : expected + 1;
+        Object[] args = values(batch, file, next);
+        if (expected != null) {
+            Object[] params = java.util.Arrays.copyOf(args, args.length + 1);
+            params[args.length] = expected;
+            if (jdbc.update(sql + " and version_number=?", params) != 1)
+                throw new com.company.vapt.common.exception.ConflictException("IMPORT_CHANGED", "The import changed. Reload its status.");
+        } else {
             jdbc.update("insert into " + table + " (file_name,stored_path,file_hash,hash_lock,file_size,status,stage,heartbeat_at,rows_done,total_rows,accepted_rows,rejected_rows,complete_snapshot,is_active,active_lock,version_number,error_message,error_details,diagnostics,uploaded_by,created_at,started_at,completed_at,report_date,id) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", args);
         }
+        batch.setVersionNumber(next);
         return batch;
+    }
+
+    public void indexRun(UUID run, ImportBatch batch) {
+        jdbc.update("insert into report_run_index(run_id,batch_id,section_id) values (?,?,?) on conflict do nothing",
+                run, batch.getId(), batch.getReportSection().getId());
+    }
+
+    public Optional<ImportBatch> findRunBatch(UUID run) {
+        return jdbc.query("select section_id,batch_id from report_run_index where run_id=?",
+                (rs,n) -> new Object[]{ReportType.valueOf(rs.getString(1)),rs.getObject(2,UUID.class)},run)
+                .stream().findFirst().flatMap(row -> jdbc.query("select * from " + table((ReportType)row[0])
+                        + " where id=?",mapper((ReportType)row[0]),row[1]).stream().findFirst());
     }
 
     public ImportBatch saveAndFlush(ImportBatch batch) { return save(batch); }
@@ -111,16 +129,11 @@ public class ImportBatchRepository {
                 rs -> rs.next() ? Optional.of(rs.getObject(1, LocalDate.class)) : Optional.empty(), ImportStatus.COMMITTED.name());
     }
 
-    public boolean existsCommittedReportDate(String reportType, LocalDate reportDate) {
-        ReportType type = ReportType.valueOf(reportType);
-        return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from " + table(type)
-                + " where status=? and report_date=?)", Boolean.class, ImportStatus.COMMITTED.name(), reportDate));
-    }
 
     public boolean existsCompleteReportDate(String reportType, LocalDate reportDate) {
         ReportType type = ReportType.valueOf(reportType);
         return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from " + table(type)
-                + " where complete_snapshot=true and report_date=? and status not in ('FAILED','CANCELLED'))", Boolean.class, reportDate));
+                + " where complete_snapshot=true and report_date=? and status not in ('FAILED','CANCELLED','ROLLED_BACK'))", Boolean.class, reportDate));
     }
 
     public List<ImportBatch> findStagedPartialsByReportDate(String reportType, LocalDate reportDate) {
@@ -131,15 +144,27 @@ public class ImportBatchRepository {
     }
 
     /** Uploads that have not reached a terminal status block another upload for the same report type. */
+    private static final String IN_PROGRESS =
+            "status in ('RECEIVED','VALIDATING','STAGING','REVIEW_REQUIRED','ENRICHING','RECONCILING')";
+
+    /** Only canonical report identifiers enter this SQL. A held report must not block unrelated queued exports. */
+    public static String busyReportTypesSql() {
+        return java.util.Arrays.stream(ReportType.values())
+                .map(type -> "select '" + type.name() + "' where exists(select 1 from " + table(type)
+                        + " where " + IN_PROGRESS + ")")
+                .collect(java.util.stream.Collectors.joining(" union all "));
+    }
+
     public Optional<ImportBatch> findInProgressBatch(String reportType) {
         ReportType type = ReportType.valueOf(reportType);
         return jdbc.query("select * from " + table(type)
-                        + " where status in ('RECEIVED','VALIDATING','STAGING','ENRICHING','RECONCILING')"
+                        + " where " + IN_PROGRESS
                         + " order by created_at desc limit 1",
                 mapper(type)).stream().findFirst();
     }
 
     /** Atomically claims one durable queued batch. Competing app instances cannot claim the same row. */
+    @org.springframework.transaction.annotation.Transactional
     public Optional<ImportBatch> claimNextReceivedBatch(String reportType) {
         ReportType type = ReportType.valueOf(reportType);
         String table = table(type);
@@ -151,22 +176,80 @@ public class ImportBatchRepository {
         return claimed == 1 ? findById(ids.get(0)) : Optional.empty();
     }
 
-    /** Marks abandoned non-replayable stage work as failed, while leaving RECEIVED jobs queued for restart. */
-    public int failStaleBatches(Instant cutoff) {
+    /** Requeues interrupted parse/stage/enrichment work. Those phases are idempotently replayed from the retained source file. */
+    @org.springframework.transaction.annotation.Transactional
+    public int requeueStaleBatches(Instant cutoff) {
         int changed = 0;
         for (ReportType type : ReportType.values()) {
-            changed += jdbc.update("update " + table(type) + " set status='FAILED',stage='FAILED',completed_at=?,heartbeat_at=?,error_message=?,error_details=?,version_number=version_number+1 where status in ('VALIDATING','STAGING','ENRICHING','RECONCILING') and coalesce(heartbeat_at,started_at,created_at)<?",
-                    Timestamp.from(Instant.now()), Timestamp.from(Instant.now()), "Import worker stopped before the stage completed.",
-                    "The batch was marked failed during stale-job recovery. Upload the source again to safely restart parsing and reconciliation.", Timestamp.from(cutoff));
+            var ids=jdbc.query("select id from "+table(type)+" where status in ('VALIDATING','STAGING','ENRICHING') "+
+                    "and error_details is distinct from 'snapshot-review-approved' and coalesce(heartbeat_at,started_at,created_at)<? for update skip locked",
+                    (rs,n)->rs.getObject(1,UUID.class),Timestamp.from(cutoff));
+            for(UUID id:ids) {
+                jdbc.update("delete from "+table(type)+"_stage where batch_id=?",id);
+                jdbc.update("delete from "+type.name()+"_stage where batch_id=?",id);
+                clearLineage(type, id);
+                jdbc.update("delete from report_run_index where batch_id=?",id);
+                changed+=jdbc.update("update "+table(type)+" set status='RECEIVED',stage='RECEIVED',started_at=null,completed_at=null,"+
+                        "heartbeat_at=current_timestamp,rows_done=0,total_rows=0,accepted_rows=0,rejected_rows=0,error_message=null,"+
+                        "error_details=null,diagnostics=(coalesce(diagnostics,'{}')::jsonb - 'enrichmentRuns' - 'snapshotReview' - 'snapshotReviewDecision')::text,"+
+                        "version_number=version_number+1 where id=?",id);
+            }
         }
         return changed;
+    }
+
+    /** Claims a stale reconciliation whose durable chunk cursor can be resumed. */
+    public Optional<ImportBatch> findStaleReconciliation(Instant cutoff) {
+        for (ReportType type : ReportType.values()) {
+            List<ImportBatch> found = jdbc.query("select * from " + table(type)
+                    + " where status='RECONCILING' and error_message is null and (error_details='resume-requested' or coalesce(heartbeat_at,started_at,created_at)<?) order by created_at asc limit 1",
+                    mapper(type), Timestamp.from(cutoff));
+            if (!found.isEmpty()) return Optional.of(found.getFirst());
+        }
+        return Optional.empty();
+    }
+
+    public boolean canRollBack(ImportBatch batch) {
+        return batch.isActive() && Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists(select 1 from report_publication where section_id=? and published_id=? and candidate_id is null)",
+                Boolean.class, batch.getReportSection().getId(), batch.getId()));
+    }
+
+    public boolean hasOlderPartial(String section, LocalDate date) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from "+table(ReportType.valueOf(section))+
+                " where status='STAGED_PARTIAL' and report_date<?)", Boolean.class,date));
+    }
+
+    public void clearLineage(ImportBatch batch) {
+        clearLineage(ReportType.valueOf(batch.getReportSection().getId()), batch.getId());
+    }
+
+    private void clearLineage(ReportType type, UUID batchId) {
+        jdbc.update("delete from "+type.name()+"_enrichment_lineage_rows where batch_id=?",batchId);
+        jdbc.update("delete from "+type.name()+"_enrichment_links where batch_id=?",batchId);
+    }
+
+    public void reactivate(String section,UUID id) {
+        if (jdbc.update("update "+table(ReportType.valueOf(section))+
+                " set is_active=true,active_lock=?,version_number=version_number+1 where id=? and status='COMMITTED'",section,id)!=1)
+            throw new IllegalStateException("Previous report unavailable");
+    }
+
+    public Optional<ImportBatch> findApprovedSnapshotReview() {
+        for (ReportType type : ReportType.values()) {
+            List<ImportBatch> found = jdbc.query("select * from " + table(type)
+                    + " where status='ENRICHING' and error_details='snapshot-review-approved' order by created_at asc limit 1",
+                    mapper(type));
+            if (!found.isEmpty()) return Optional.of(found.getFirst());
+        }
+        return Optional.empty();
     }
 
     /** Most recent terminal batch within the polling window, used to avoid missing fast completions. */
     public Optional<ImportBatch> findRecentlyFinishedBatch(String reportType, Instant since) {
         ReportType type = ReportType.valueOf(reportType);
         return jdbc.query("select * from " + table(type)
-                        + " where status in ('COMMITTED','FAILED','CANCELLED') and completed_at>=?"
+                        + " where status in ('COMMITTED','FAILED','CANCELLED','STAGED_PARTIAL','ROLLED_BACK') and completed_at>=?"
                         + " order by completed_at desc,id desc limit 1",
                 mapper(type), Timestamp.from(since)).stream().findFirst();
     }
@@ -206,7 +289,7 @@ public class ImportBatchRepository {
             } else root.put(key,value);
         }
         try {
-            jdbc.update("update " + table(type) + " set diagnostics=? where id=?", json.writeValueAsString(root), id);
+            jdbc.update("update " + table(type) + " set diagnostics=?,heartbeat_at=current_timestamp where id=?", json.writeValueAsString(root), id);
         } catch (Exception failure) {
             throw new IllegalStateException("Could not persist report batch diagnostics",failure);
         }
@@ -255,13 +338,13 @@ public class ImportBatchRepository {
     }
 
     private static String table(ReportType type) { return "import_" + type.name() + "_batch"; }
-    private static Object[] values(ImportBatch b, SourceFile f) {
+    private static Object[] values(ImportBatch b, SourceFile f, long nextVersion) {
         return new Object[]{f.getOriginalFilename(), f.getStoragePath(), f.getSha256Checksum(),
-                (b.getStatus() == ImportStatus.FAILED || b.getStatus() == ImportStatus.CANCELLED) ? null : f.getSha256Checksum(),
+                (b.getStatus() == ImportStatus.ROLLED_BACK || b.getStatus() == ImportStatus.FAILED || b.getStatus() == ImportStatus.CANCELLED) ? null : f.getSha256Checksum(),
                 f.getFileSizeBytes(), b.getStatus().name(), b.getStatus().name(), Timestamp.from(Instant.now()),
                 b.getRowsDone(), b.getTotalRows(),
                 b.getAcceptedRows(), b.getRejectedRows(), b.isCompleteSnapshot(), b.isActive(),
-                b.isActive() ? b.getReportSection().getId() : null, b.getVersionNumber(),
+                b.isActive() ? b.getReportSection().getId() : null, nextVersion,
                 b.getErrorMessage(), b.getErrorDetails(), b.getDiagnostics(), f.getUploadedBy(), Timestamp.from(b.getCreatedAt()),
                 timestamp(b.getStartedAt()), timestamp(b.getCompletedAt()), b.getReportDate(), b.getId()};
     }

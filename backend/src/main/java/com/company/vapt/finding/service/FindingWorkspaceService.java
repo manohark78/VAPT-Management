@@ -62,7 +62,6 @@ public class FindingWorkspaceService {
             String sort, String direction, String ip, String application, String appTag, String riskRating,
             String severity, String compliance, String environment, String query) {
         String section=resolve(sectionId); UserContext user=context(auth);
-        requireAppSecAdmin(section,user);
         String requestedSort=sort==null||sort.isBlank()?"observedAt":sort;
         if(!SORT_FIELDS.contains(requestedSort)) throw new ValidationException("Unsupported finding sort field");
         String property=switch (requestedSort) {
@@ -106,6 +105,14 @@ public class FindingWorkspaceService {
     }
 
     @Transactional(readOnly=true)
+    public List<FindingReadRepository.DateCoverage> coverage(String sectionId,Authentication auth,String application,String tag,
+            String risk,String compliance,String environment,String asset,String publicFacing) {
+        String section=resolve(sectionId);
+        UserContext user=context(auth);
+        return findingReads.coverage(section,user.admin(),user.userId(),application,tag,risk,compliance,environment,asset,publicFacing);
+    }
+
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public DashboardDto dashboard(String sectionId, Authentication auth,String application,String appTag,String riskRating,String compliance,String environment,String asset,String publicFacing) {
         String section=resolve(sectionId); UserContext user=context(auth); Instant now=Instant.now(); long started=System.nanoTime();
         var f=FindingFilterSpecification.builder().reportType(section).scope(user.admin,user.userId)
@@ -124,7 +131,8 @@ public class FindingWorkspaceService {
         Map<String,Long> publicFacingCounts=aggregate(openAggregates.get("publicFacingApplication"));
         Map<String,Long> lifecycle=aggregate(findingReads.aggregateLifecycle(section,f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
         Map<String,Long> remediation=aggregate(findingReads.aggregateCurrentActions(section,f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
-        remediation.put("NOT_STARTED",findingReads.countCurrentWithoutRemediation(section,f.admin(),f.userId(),f.application(),f.appTag(),f.riskRating(),f.compliance(),f.environment(),f.asset(),f.publicFacing()));
+        long activeStatuses=remediation.values().stream().mapToLong(Long::longValue).sum();
+        remediation.put("NOT_STARTED",lifecycle.getOrDefault("OPEN",0L)-activeStatuses);
         DashboardConsistencyValidator.validate(section, lifecycle, List.of(risk, complianceCounts, apps, tags, env,
                 scores, severity, assets, publicFacingCounts));
         duration("dashboard.summary.total",section,"SUCCESS",started);
@@ -135,11 +143,10 @@ public class FindingWorkspaceService {
     public Map<String,List<String>> filterOptions(String sectionId, Authentication auth) {
         String section = resolve(sectionId);
         UserContext user = context(auth);
-        requireAppSecAdmin(section, user);
         return findingReads.filterOptions(section, user.admin(), user.userId());
     }
 
-    @Transactional(readOnly=true)
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public PageResponse<FindingRowDto> history(String sectionId, Authentication auth, Instant asOf, int page, int size) {
         String section=resolve(sectionId); UserContext user=context(auth); Instant point=asOf==null?Instant.now():asOf;
         Page<FindingRowDto> found=findingReads.findLatestAsOf(section,point,user.admin,user.userId,PageRequest.of(Math.max(0,page),Math.max(1,Math.min(100,size)),Sort.by("observedAt").descending().and(Sort.by("id").ascending())));
@@ -202,30 +209,31 @@ public class FindingWorkspaceService {
             String ip,String application,String appTag,String riskRating,String severity,String compliance,String environment,String query) {
         long started=System.nanoTime();
         String section=resolve(sectionId); UserContext user=context(auth);
-        requireAppSecAdmin(section,user);
         Page<Object[]> rows=findingReads.pivotGroups(section,user.admin,user.userId,blankToNull(ip),blankToNull(application),blankToNull(appTag),blankToNull(riskRating),blankToNull(severity),blankToNull(compliance),blankToNull(environment),blankToNull(query),PageRequest.of(Math.max(0,page),Math.max(1,Math.min(100,size))));
         List<String> appTags=rows.getContent().stream().map(row->Objects.toString(row[2],"")).filter(tag->!tag.isBlank()).distinct().toList();
         Map<String,Map<String,Boolean>> bulkAvailable=appTags.isEmpty()?Map.of():actions.bulkAvailability(section,user.admin(),user.userId(),
                 blankToNull(ip),blankToNull(application),appTags);
         Map<String,String> commentActorNames=actorDisplayNames(rows.getContent().stream().map(row->row[10]).filter(Objects::nonNull).map(Objects::toString).toList());
-        Map<String,List<String>> remediation=new HashMap<>();
-        Map<String,Long> categorizedFindings=new HashMap<>();
+        record Group(String ip,String application,String tag) {}
+        Map<Group,List<String>> remediation=new HashMap<>();
+        Map<Group,Long> categorizedFindings=new HashMap<>();
         if(!appTags.isEmpty()) actions.summarizeCurrentByAppTags(section,user.admin,user.userId,appTags,
                 blankToNull(ip),blankToNull(application),blankToNull(appTag),blankToNull(riskRating),blankToNull(severity),
                 blankToNull(compliance),blankToNull(environment),blankToNull(query)).forEach(actionRow->{
-            String tag=Objects.toString(actionRow[0],"");
-            String type=Objects.toString(actionRow[1],"");
-            long count=number(actionRow[3]);
-            if(!"REMEDIATION_DATE".equals(type)) categorizedFindings.merge(tag,count,Long::sum);
+            Group key=new Group((String)actionRow[0],(String)actionRow[1],(String)actionRow[2]);
+            String type=(String)actionRow[3];
+            long count=number(actionRow[5]);
+            categorizedFindings.merge(key,count,Long::sum);
             String summary=("ALREADY_REMEDIATED".equals(type)?"REMEDIATED":type).replace('_',' ')+" ("+count+")";
-            if("REMEDIATION_DATE".equals(type)&&actionRow[2]!=null)
-                summary="Remediation Date: "+actionRow[2]+" ("+count+")";
-            remediation.computeIfAbsent(tag,ignored->new ArrayList<>()).add(summary);
+            if("REMEDIATION_DATE".equals(type)&&actionRow[4]!=null)
+                summary="Remediation Date: "+actionRow[4]+" ("+count+")";
+            remediation.computeIfAbsent(key,ignored->new ArrayList<>()).add(summary);
         });
         PageResponse<CommentGroupDto> result=PageResponse.from(rows.map(r->{
             String tag=Objects.toString(r[2],"");
-            List<String> summary=remediation.computeIfAbsent(tag,ignored->new ArrayList<>());
-            long notStarted=Math.max(0,number(r[7])-categorizedFindings.getOrDefault(tag,0L));
+            Group key=new Group(Objects.toString(r[0],""),Objects.toString(r[1],""),tag);
+            List<String> summary=new ArrayList<>(remediation.getOrDefault(key,List.of()));
+            long notStarted=Math.max(0,number(r[7])-categorizedFindings.getOrDefault(key,0L));
             if(notStarted>0) summary.add("NOT STARTED ("+notStarted+")");
             if(summary.isEmpty()) summary.add("NOT STARTED ("+number(r[7])+")");
             return new CommentGroupDto(Objects.toString(r[0],""),Objects.toString(r[1],""),tag,
@@ -235,6 +243,13 @@ public class FindingWorkspaceService {
         }));
         duration("comments.hierarchy.total",section,"SUCCESS",started);
         return result;
+    }
+
+    public java.util.stream.Stream<FindingRowDto> exportRows(String section,Authentication auth,ReportExportService.Filters filters) {
+        UserContext user=context(auth);
+        if (!users.findById(user.userId()).map(u -> Set.of("ADMIN","USER").contains(u.getRole()) && "ACTIVE".equals(u.getStatus())).orElse(false))
+            throw new ValidationException("Export unavailable for this account");
+        return findingReads.exportRows(ReportType.valueOf(section),user.admin(),user.userId(),filters);
     }
 
     public UserContext context(Authentication auth) {
@@ -273,10 +288,7 @@ public class FindingWorkspaceService {
         if(!Set.of("gcp_va","internal_va","wiz_va","verizon_network_pt","verizon_gcp_pt").contains(section))
             throw new ValidationException("Comments are not enabled for this report section");
     }
-    private void requireAppSecAdmin(String section,UserContext user) {
-        if("appsec_findings_pt".equals(section)&&!user.admin())
-            throw new org.springframework.security.access.AccessDeniedException("AppSec findings are restricted to administrators until user scope rules are defined");
-    }
+
     private Map<String,String> actorDisplayNames(Collection<String> actorIds) {
         Set<Long> ids=new HashSet<>();
         actorIds.stream().filter(Objects::nonNull).forEach(id->{try{ids.add(Long.parseLong(id));}catch(NumberFormatException ignored){}});

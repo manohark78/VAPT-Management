@@ -56,8 +56,12 @@ public class FindingReconciliationService {
 
     /** Resumes the persisted cursor of an import whose reconciliation chunk failed. */
     public PublishedReconciliation resumeAndActivate(UUID batchId) {
-        FindingReconciliationRun run = runs.findFirstByImportBatchIdOrderByStartedAtDesc(batchId)
-                .orElseThrow(() -> new IllegalArgumentException("No reconciliation run exists for this import"));
+        var cursor = runs.findFirstByImportBatchIdOrderByStartedAtDesc(batchId);
+        if (cursor.isEmpty()) {
+            ImportBatch pending = batches.getBatch(batchId);
+            return reconcileAndActivate(batchId,pending.getReportSection().getId(),pending.getSourceFile().getUploadedBy());
+        }
+        FindingReconciliationRun run = cursor.get();
         String sectionId = run.getReportSection().getId();
         ReentrantLock lock = reportLocks.computeIfAbsent(sectionId, ignored -> new ReentrantLock(true));
         lock.lock();

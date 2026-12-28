@@ -36,7 +36,7 @@ public class AccountActivationService {
 
     @Transactional
     public IssuedToken issue(AppUser user, String adminActor) {
-        if ("ACTIVE".equalsIgnoreCase(user.getStatus())) throw new ValidationException("An activation token is only available for a pending account");
+        if (!"PENDING".equalsIgnoreCase(user.getStatus())) throw new ValidationException("An activation token is only available for a pending account");
         Instant now=Instant.now();
         tokens.invalidateOutstanding(user.getId(),now);
         byte[] bytes=new byte[32]; random.nextBytes(bytes);
@@ -56,6 +56,7 @@ public class AccountActivationService {
                 .filter(t->t.getUsedAt()==null && t.getExpiresAt().isAfter(Instant.now()))
                 .orElseThrow(()->new ValidationException("Activation link is invalid or expired"));
         AppUser user=token.getUser();
+        if (!"PENDING".equalsIgnoreCase(user.getStatus())) throw new ValidationException("Activation link is invalid or expired");
         user.setPasswordHash(passwords.encode(newPassword));
         user.setStatus("ACTIVE");
         user.setUpdatedAt(Instant.now());

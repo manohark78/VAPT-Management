@@ -53,10 +53,10 @@ public class FindingArchivalService {
                 // Use a correlated anti-join: reopen_event_id is nullable, so NOT IN can
                 // evaluate to UNKNOWN for every row when the RCA table contains any NULL.
                 String protectedRows = "reconciliation".equals(tableType)
-                        ? " and not exists (select 1 from " + prefix + "_rca rca"
+                        ? " and source_rows.event_type<>'REOPENED' and not exists (select 1 from " + prefix + "_rca rca"
                                 + " where rca.reopen_event_id = source_rows.id)" : "";
                 String protectedRowsForDelete = "reconciliation".equals(tableType)
-                        ? " and not exists (select 1 from " + prefix + "_rca rca"
+                        ? " and event_type<>'REOPENED' and not exists (select 1 from " + prefix + "_rca rca"
                                 + " where rca.reopen_event_id = " + table + ".id)" : "";
                 int moved = jdbc.update("insert into " + archive + " select source_rows.*, current_timestamp from "
                         + table + " source_rows where " + batchPredicate + protectedRows, cutoffTimestamp);

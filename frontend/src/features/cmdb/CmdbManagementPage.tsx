@@ -1,5 +1,5 @@
 import {formatApplicationTimestamp} from '../../shared/formatApplicationTimestamp';
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useState, useRef} from 'react';
 import {ApiResponse, request, upload} from '../../api/httpClient';
 import {CMDB_DATASET_ORDER} from './cmdbDatasetOrder';
 
@@ -10,6 +10,7 @@ type Version = {
     datasetId: string;
     fileName: string;
     status: string;
+    heartbeatAt?: string | null;
     active: boolean;
     recordCount: number;
     totalRows: number;
@@ -65,6 +66,9 @@ export const CmdbManagementPage: React.FC<CmdbManagementPageProps> = ({focusData
     const [previews, setPreviews] = useState<Record<string, Preview | null>>({});
     const [mappings, setMappings] = useState<Record<string, Record<string, number>>>({});
     const [selected, setSelected] = useState<Record<string, string>>({});
+    const [percent, setPercent] = useState<Record<string,number>>({});
+    const [counts, setCounts] = useState<Record<string,number>>({});
+    const transfers=useRef(new Map<string,AbortController>());
     const [historyMeta, setHistoryMeta] = useState<Record<string, { page: number; totalPages: number }>>({});
     const [busy, setBusy] = useState<Record<string, boolean>>({});
     const [cmdbDates, setCmdbDates] = useState<Record<string, string>>({});
@@ -102,6 +106,34 @@ export const CmdbManagementPage: React.FC<CmdbManagementPageProps> = ({focusData
         if (!focusDatasetId || datasets.length === 0) return;
         document.getElementById(`cmdb-dataset-${focusDatasetId}`)?.scrollIntoView({behavior: 'smooth', block: 'start'});
     }, [datasets, focusDatasetId]);
+    // Track only versions that are in flight. A slow response never overlaps the next poll.
+    useEffect(() => {
+        const ids = new Set<string>();
+        for (const [key, draft] of Object.entries(drafts)) {
+            if (draft && busy[key]) ids.add(draft.id);
+        }
+        Object.values(histories).flat().filter(v => v.status === 'PROCESSING').forEach(v => ids.add(v.id));
+        if (!ids.size) return;
+        const controller = new AbortController();
+        let timer: number;
+        const poll = async () => {
+            await Promise.all([...ids].map(async id => {
+                try {
+                    const result = await request<ApiResponse<Version>>('/api/admin/cmdb/uploads/' + id + '/progress', {signal: controller.signal});
+                    if (!result.data || controller.signal.aborted) return;
+                    const state = result.data;
+                    setCounts(prev => ({...prev, [id]:state.recordCount}));
+                    if (['READY','FAILED','CANCELLED'].includes(state.status)) {
+                        ids.delete(id);
+                        if (Object.values(histories).flat().some(v => v.id === id && v.status === 'PROCESSING')) await load();
+                    }
+                } catch { /* A failed status request must not interrupt the import. */ }
+            }));
+            if (ids.size && !controller.signal.aborted) timer = window.setTimeout(poll, document.hidden ? 15000 : 3000);
+        };
+        timer = window.setTimeout(poll, 1200);
+        return () => { controller.abort(); window.clearTimeout(timer); };
+    }, [drafts, busy, histories]);
     const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     const onUpload = async (dataset: Dataset, file: File) => {
         const effectiveDate = cmdbDates[dataset.id];
@@ -117,9 +149,13 @@ export const CmdbManagementPage: React.FC<CmdbManagementPageProps> = ({focusData
         setNotice(null);
         setBusy(x => ({...x, [dataset.id]: true}));
         try {
-            const response = await upload<ApiResponse<UploadDraft>>(`/api/admin/cmdb/datasets/${dataset.id}/uploads`, file, () => {
-            }, {effectiveDate});
+            setPercent(p=>({...p,[dataset.id]:0}));
+            const transfer=new AbortController();
+            transfers.current.set(dataset.id,transfer);
+            const response = await upload<ApiResponse<UploadDraft>>(`/api/admin/cmdb/datasets/${dataset.id}/uploads`, file, value=>setPercent(p=>({...p,[dataset.id]:value})), {effectiveDate},transfer.signal);
+            transfers.current.delete(dataset.id);
             const draft = response.data!;
+            setPreviews(x=>({...x,[dataset.id]:null}));
             setDrafts(x => ({...x, [dataset.id]: draft}));
             const candidate = draft.candidates?.[0];
             if (candidate) {
@@ -128,10 +164,26 @@ export const CmdbManagementPage: React.FC<CmdbManagementPageProps> = ({focusData
                 await showPreview(dataset.id, draft.id, candidate);
             }
         } catch (e) {
-            setError(readError(e));
+            if (e instanceof DOMException && e.name === "AbortError") setNotice("File transfer cancelled.");
+            else setError(readError(e));
+            await load();
         } finally {
+            transfers.current.delete(dataset.id);
             setBusy(x => ({...x, [dataset.id]: false}));
         }
+    };
+    const cancelUpload=async (key:string,id?:string)=>{
+        if(!window.confirm('Cancel this CMDB upload? The active version will remain unchanged.'))return;
+        const transfer = transfers.current.get(key);
+        if(transfer){ transfer.abort(); return; }
+        if(!id) return;
+        try {
+            await request('/api/admin/cmdb/uploads/'+id+'/cancel',{method:'POST'});
+            setDrafts(old=>Object.fromEntries(Object.entries(old).filter(([k])=>k!==key)));
+            setPreviews(old=>({...old,[key]:null}));
+            setNotice('CMDB upload cancelled.');
+            await load();
+        }catch(e){setError(readError(e));}
     };
     const showPreview = async (datasetId: string, id: string, candidate: Candidate) => {
         try {
@@ -182,6 +234,8 @@ export const CmdbManagementPage: React.FC<CmdbManagementPageProps> = ({focusData
                 method: 'POST',
                 body: JSON.stringify({sheetIndex, headerRow, mapping: mappings[dataset.id] || {}})
             });
+            setDrafts(old=>Object.fromEntries(Object.entries(old).filter(([k])=>k!==dataset.id)));
+            if(r.data?.status==='CANCELLED'){setNotice('CMDB upload cancelled.');await load();return;}
             if (r.data?.status === 'READY') {
                 setNotice(`${dataset.name} version imported and activated (${r.data.recordCount} records).`);
                 setDrafts(x => ({...x, [dataset.id]: undefined as unknown as UploadDraft}));
@@ -200,6 +254,7 @@ export const CmdbManagementPage: React.FC<CmdbManagementPageProps> = ({focusData
     const activate = async (dataset: Dataset, version: Version) => {
         setBusy(x => ({...x, [dataset.id]: true}));
         try {
+            if(!window.confirm('Activate '+version.fileName+' for future imports? Reports already published keep their original mapping.'))return;
             await request(`/api/admin/cmdb/datasets/${dataset.id}/versions/${version.id}/activate`, {method: 'PUT'});
             setNotice(`${version.fileName} is now active for ${dataset.name}.`);
             await load();
@@ -254,7 +309,14 @@ export const CmdbManagementPage: React.FC<CmdbManagementPageProps> = ({focusData
                                                                                                               e.currentTarget.value = '';
                                                                                                           }}/></label>
                     </div>
-                    {busy[d.id] && <p className="muted">Processing…</p>}
+                    {busy[d.id] && <div role="status">
+                        {transfers.current.has(d.id) ? <>
+                            <progress value={percent[d.id] || 0} max={100} aria-label="CMDB file transfer"/>
+                            {percent[d.id] === 100 ? ' Inspecting file…' : ' Transferring file · ' + (percent[d.id] || 0) + '%'}
+                        </> : draft ? <><progress aria-label="Importing CMDB"/> {(counts[draft.id] || 0).toLocaleString()} records saved</> : 'Processing…'}
+                    </div>}
+                    {(draft?.status==='INSPECTING'||(transfers.current.has(d.id) && percent[d.id] !== 100)) &&
+                        <button className="secondary-button" onClick={()=>void cancelUpload(d.id,draft?.id)}>Cancel upload</button>}
                     {draft && !preview && <p role="status" className="muted">Upload
                         status: {draft.status}. {draft.diagnostics || 'Select a detected worksheet/header candidate to continue.'}</p>}
                     {draft && preview && <div style={{
@@ -314,9 +376,38 @@ export const CmdbManagementPage: React.FC<CmdbManagementPageProps> = ({focusData
                     <h4>Version history</h4>{versions.length === 0 ? <p className="muted">No uploaded versions.</p> : <>
                     <ul className="cmdb-version-list">{versions.map(v => <li key={v.id}>
                         <strong>{v.status}</strong>{v.active ? ' · Active' : ''} — {v.fileName};
-                        effective {v.effectiveDate || '—'}; {v.recordCount}/{v.totalRows} records{v.rejectedRows ? `; ${v.rejectedRows} rejected` : ''}{v.status === 'READY' && !v.active &&
+                        effective {v.effectiveDate || '—'}; {v.status === 'PROCESSING' ? (counts[v.id] ?? v.recordCount).toLocaleString() + ' saved' : v.recordCount+'/'+v.totalRows+' records'}{v.rejectedRows ? `; ${v.rejectedRows} rejected` : ''}{v.status === 'READY' && !v.active &&
                         <button type="button" className="text-button" onClick={() => void activate(d, v)}
-                                disabled={busy[d.id]} style={{marginLeft: '.5rem'}}>Activate</button>}
+                                disabled={busy[d.id]} style={{marginLeft: '.5rem'}}>Activate</button>}{v.status==='PROCESSING' && <button className="text-button" onClick={()=>void cancelUpload(d.id,v.id)}>Cancel processing</button>}{v.status === 'INSPECTING' && <>
+                        <button type="button" className="text-button" disabled={busy[d.id]} style={{marginLeft: '.5rem'}}
+                                onClick={async () => {
+                                    setError(null); setBusy(x => ({...x, [d.id]: true}));
+                                    try {
+                                        const r = await request<ApiResponse<UploadDraft>>(`/api/admin/cmdb/uploads/${v.id}`);
+                                        const draft = r.data!;
+                                        setDrafts(x => ({...x, [d.id]: draft}));
+                                        const candidate = draft.candidates?.[0];
+                                        if (candidate) {
+                                            setSelected(x => ({...x, [d.id]: `${candidate.sheetIndex}:${candidate.headerRow}`}));
+                                            setMappings(x => ({...x, [d.id]: candidate.suggestedMapping || {}}));
+                                            await showPreview(d.id, draft.id, candidate);
+                                        }
+                                    } catch (e) { setError(readError(e)); }
+                                    finally { setBusy(x => ({...x, [d.id]: false})); }
+                                }}>Continue</button>
+                        <button type="button" className="text-button" disabled={busy[d.id]} style={{marginLeft: '.5rem'}}
+                                onClick={async () => {
+                                    setError(null); setBusy(x => ({...x, [d.id]: true}));
+                                    try {
+                                        await request(`/api/admin/cmdb/uploads/${v.id}/cancel`, {method: 'POST'});
+                                        setDrafts(x => ({...x, [d.id]: undefined as unknown as UploadDraft}));
+                                        setPreviews(x => ({...x, [d.id]: null}));
+                                        setNotice(`Cancelled interrupted upload ${v.fileName}.`);
+                                        await load();
+                                    } catch (e) { setError(readError(e)); }
+                                    finally { setBusy(x => ({...x, [d.id]: false})); }
+                                }}>Cancel</button>
+                        </>}
                         <details>
                             <summary style={{
                                 cursor: 'pointer',

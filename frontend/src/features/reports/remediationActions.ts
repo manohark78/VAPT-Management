@@ -11,7 +11,8 @@ export function remediationActionsForRole(isAdmin: boolean) {
   return REMEDIATION_ACTIONS.filter(action => isAdmin || !action.adminOnly);
 }
 
-export function canSaveRemediation(action: string, selectedDate: string) {
+const istDate = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'});
+export function canSaveRemediation(action: string, selectedDate: string, now=new Date()) {
   return REMEDIATION_ACTIONS.some(option => option.value === action)
-    && (action !== 'REMEDIATION_DATE' || Boolean(selectedDate));
+    && (action !== 'REMEDIATION_DATE' || (/^\d{4}-\d{2}-\d{2}$/.test(selectedDate) && selectedDate >= istDate.format(now)));
 }

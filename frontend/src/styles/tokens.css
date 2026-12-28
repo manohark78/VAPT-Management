@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   /* ==========================================================================
      VAPT Management Platform — Design Tokens
      TransUnion CIBIL–inspired Enterprise Security Palette (100% Offline)
@@ -93,4 +94,50 @@
   --header-height: 60px;
   --sidebar-width: 264px;
   --content-max-width: 1380px;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-bg: #0f1724;
+  --color-surface: #172435;
+  --color-surface-subtle: #19293c;
+  --color-surface-muted: #203149;
+  --color-surface-hover: #263c54;
+  --color-border: #35475e;
+  --color-border-strong: #526783;
+
+  --color-navy-900: #edf3fc;
+  --color-navy-800: #d6e3f5;
+  --color-primary: #6dd1ee;
+  --color-primary-dark: #b5e9f7;
+  --color-primary-light: #53c3df;
+  --color-primary-hover: #92dff3;
+  --color-primary-soft: #1d3d52;
+  --color-teal-accent: #5bc8e2;
+  --color-accent: #f4d75e;
+  --color-accent-hover: #fee785;
+  --color-accent-soft: #493d20;
+
+  --color-text-main: #e4edf8;
+  --color-text-secondary: #ccd8e8;
+  --color-text-muted: #a6b7cb;
+  --color-text-on-dark: #112339;
+
+  --color-success: #61d2bb;
+  --color-success-bg: #123a38;
+  --color-success-border: #33635c;
+  --color-success-text: #9de5d7;
+  --color-warning: #f1be69;
+  --color-warning-bg: #3c3023;
+  --color-warning-border: #745638;
+  --color-warning-text: #ffe0aa;
+  --color-danger: #ff9299;
+  --color-danger-bg: #45252d;
+  --color-danger-border: #7e4b57;
+  --color-danger-text: #ffc1c4;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.28);
+  --shadow-modal: 0 20px 45px rgba(0, 0, 0, 0.52);
+  --focus-ring: 0 0 0 3px rgba(109, 209, 238, 0.42);
 }

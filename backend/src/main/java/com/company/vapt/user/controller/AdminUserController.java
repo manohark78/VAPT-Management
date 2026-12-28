@@ -62,7 +62,7 @@ public class AdminUserController {
 
     @PostMapping("/{userId}/scopes")
     public ResponseEntity<ApiResponse<UserScopeDto>> assignScope(@PathVariable Long userId,
-                                                                 @RequestBody AssignScopeRequest request,
+                                                                 @Valid @RequestBody AssignScopeRequest request,
                                                                  Authentication authentication) {
         String correlationId = getCorrelationId();
         String adminActor = authentication != null ? authentication.getName() : "ADMIN";

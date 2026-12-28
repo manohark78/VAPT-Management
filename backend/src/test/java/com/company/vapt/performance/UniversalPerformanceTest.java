@@ -4,7 +4,7 @@ import com.company.vapt.cmdb.service.CmdbManagementService;
 import com.company.vapt.common.database.DatabaseCapabilities;
 import com.company.vapt.finding.dto.response.DashboardDto;
 import com.company.vapt.finding.dto.response.FindingRowDto;
-import com.company.vapt.finding.repository.UniversalDataRepository;
+import com.company.vapt.finding.repository.FindingReadRepository;
 import com.company.vapt.finding.service.UniversalDashboardCache;
 import com.company.vapt.report.domain.ReportType;
 import org.junit.jupiter.api.AfterEach;
@@ -35,7 +35,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = "vapt.import.worker-poll-ms=3600000")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class UniversalPerformanceTest {
@@ -44,10 +44,11 @@ class UniversalPerformanceTest {
     private static final String ADMIN = "manohar.kaloni@transunion.com";
 
     @Autowired private MockMvc mvc;
+    @Autowired private com.company.vapt.ingestion.service.ImportJobWorker worker;
     @Autowired private CmdbManagementService cmdb;
     @Autowired private DatabaseCapabilities dbCapabilities;
     @Autowired private UniversalDashboardCache dashboardCache;
-    @Autowired private UniversalDataRepository dataRepository;
+    @Autowired private FindingReadRepository dataRepository;
     @Autowired private JdbcTemplate jdbc;
 
     @AfterEach
@@ -61,7 +62,7 @@ class UniversalPerformanceTest {
             jdbc.update("DELETE FROM " + p + "_reconciliation");
             jdbc.update("DELETE FROM " + p + "_finding_change");
             jdbc.update("DELETE FROM " + p + "_batch_presence");
-            jdbc.update("DELETE FROM " + p + "_enrichment_lineage");
+            jdbc.update("DELETE FROM " + p + "_enrichment_lineage_rows");
             jdbc.update("DELETE FROM " + p + "_stage");
             jdbc.update("DELETE FROM " + p + "_finding");
             jdbc.update("DELETE FROM import_" + p + "_batch_stage");
@@ -79,7 +80,7 @@ class UniversalPerformanceTest {
         assertThat(dbCapabilities.getType()).isEqualTo(DatabaseCapabilities.DatabaseType.POSTGRESQL);
         assertThat(dbCapabilities.getOptimalEnrichmentThreads()).isGreaterThanOrEqualTo(2);
         assertThat(dbCapabilities.getOptimalChunkSize()).isGreaterThanOrEqualTo(1000);
-        assertThat(dbCapabilities.getOptimalJdbcBatchSize()).isGreaterThanOrEqualTo(500);
+        assertThat(dbCapabilities.getEnrichmentPageSize()).isBetween(5000, 10000);
     }
 
     @ParameterizedTest
@@ -95,8 +96,11 @@ class UniversalPerformanceTest {
         long importStart = System.currentTimeMillis();
         mvc.perform(multipart("/api/reports/" + type.name() + "/imports")
                         .file(new MockMultipartFile("file", type.name() + ".csv", "text/csv", csv))
+                .param("completeSnapshot","true")
                         .with(csrf()))
-                .andExpect(status().isCreated());
+                .andExpect(status().isAccepted())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.status").value("RECEIVED"))
+                .andDo(result -> worker.dispatchNext());
         long importElapsed = System.currentTimeMillis() - importStart;
         long importTargetMs = 5 * 60 * 1000L;
         log.info("PERF {} import+enrich ({} rows): {}ms (target: {}ms, db: {})",
@@ -120,8 +124,8 @@ class UniversalPerformanceTest {
         assertThat(cachedDashMs).isLessThan(100L);
 
         long dataStart = System.currentTimeMillis();
-        Page<FindingRowDto> page = dataRepository.getDataPage(
-                type, true, 1L, null, null, null, null, null, null, null, null, "observedAt", "desc", PageRequest.of(0, 100));
+        Page<FindingRowDto> page = dataRepository.findCurrentPage(
+                type.name(), true, 1L, null, null, null, null, null, null, null, null, "observedAt", "desc", PageRequest.of(0, 100));
         long dataMs = System.currentTimeMillis() - dataStart;
         log.info("PERF {} dashboard={}ms cached={}ms dataPage={}ms (db: {})",
                 type.name(), firstDashMs, cachedDashMs, dataMs, dbCapabilities.getType());

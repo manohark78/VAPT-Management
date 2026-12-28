@@ -1,0 +1,5 @@
+{
+  "profile": "postgresql",
+  "databaseUrl": "jdbc:postgresql://localhost:5432/vapt_test",
+  "databaseUsername": "vapt_test"
+}

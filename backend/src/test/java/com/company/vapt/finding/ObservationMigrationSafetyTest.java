@@ -24,7 +24,22 @@ class ObservationMigrationSafetyTest {
             "V6__report_and_cmdb_effective_dates.sql",
             "V7__report_timeline_and_comment_indexes.sql",
             "V8__cmdb_dataset_upload_locks.sql",
-            "V9__bulk_remediation_group_indexes.sql");
+            "V9__bulk_remediation_group_indexes.sql",
+            "V10__owner_email_scope_indexes.sql",
+            "V11__persistent_export_jobs.sql",
+            "V12__comment_versions_and_export_heartbeats.sql",
+            "V13__shared_sessions.sql",
+            "V14__report_publication.sql",
+            "V15__lean_private_publication_indexes.sql",
+            "V16__separate_publication_lineage_links.sql",
+            "V18__rca_reopen_tasks.sql",
+            "V19__weekly_report_hash_lock.sql",
+            "V20__scoped_totals.sql",
+            "V21__publication_outbox.sql",
+            "V22__backfill_report_totals.sql",
+            "V23__dashboard_read_models.sql",
+            "V24__scoped_dashboard_reads.sql",
+            "V25__source_retention.sql");
 
     @Test
     void onlyPostgresqlMigrationsRemainAndAllVersionsArePresent() throws Exception {

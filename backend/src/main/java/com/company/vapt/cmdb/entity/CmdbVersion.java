@@ -22,6 +22,7 @@ public class CmdbVersion {
     @Column(name="file_size", nullable=false) private long fileSize;
     @Column(name="uploaded_by", nullable=false) private String uploadedBy;
     @Column(nullable=false, length=24) private String status;
+    @Column(name="heartbeat_at") private Instant heartbeatAt;
     @Column(name="stage", length=50) private String stage;
     @Column(name="rows_done", nullable=false) private long processedRows;
     @Column(name="total_rows", nullable=false) private long totalRows;
@@ -60,7 +61,15 @@ public class CmdbVersion {
     }
     public void fail(String diagnostics) { status="FAILED"; stage="FAILED"; hashLock=null; diagnosticsJson=diagnostics; completedAt=Instant.now(); }
     public void setInspection(String inspection) { inspectionJson=inspection; }
-    public void markProcessing() { if(!"INSPECTING".equals(status)) throw new IllegalStateException("Upload is not awaiting confirmation"); status="PROCESSING"; stage="PROCESSING"; }
+    public void cancel() {
+        if (!"INSPECTING".equals(status) && !"PROCESSING".equals(status))
+            throw new com.company.vapt.common.exception.ValidationException("Only pending versions can be cancelled");
+        status="CANCELLED"; stage=status; hashLock=null; completedAt=Instant.now();
+        diagnosticsJson="{\"code\":\"CANCELLED\"}";
+    }
+    public void markProcessing() { if(!"INSPECTING".equals(status)) throw new IllegalStateException("Upload is not awaiting confirmation"); status="PROCESSING"; stage="PROCESSING"; heartbeatAt=Instant.now(); }
+    public void recordChunk(int count) { processedRows += count; heartbeatAt=Instant.now(); }
+    public Instant getHeartbeatAt() { return heartbeatAt; }
     public void setCounts(long total,long processed,long rejected) { totalRows=total; processedRows=processed; rejectedRows=rejected; }
     public String getInspectionJson(){return inspectionJson;}
     public void activate() { if (!"READY".equals(status)) throw new IllegalStateException("Only ready versions can be activated"); stage="ACTIVE"; }

@@ -14,7 +14,7 @@ import java.util.Set;
  * Permitted Lifecycle:
  * RECEIVED -> VALIDATING -> STAGING -> (STAGED_PARTIAL | ENRICHING -> RECONCILING -> COMMITTED)
  * Any processing state -> FAILED or CANCELLED
- * Terminal states: STAGED_PARTIAL, MERGED, COMMITTED, FAILED, CANCELLED
+ * Terminal states: STAGED_PARTIAL, MERGED, COMMITTED, ROLLED_BACK, FAILED, CANCELLED
  */
 @Component
 public class ImportStateMachine {
@@ -26,11 +26,13 @@ public class ImportStateMachine {
 
         map.put(ImportStatus.RECEIVED, EnumSet.of(ImportStatus.VALIDATING, ImportStatus.FAILED, ImportStatus.CANCELLED));
         map.put(ImportStatus.VALIDATING, EnumSet.of(ImportStatus.STAGING, ImportStatus.FAILED, ImportStatus.CANCELLED));
-        map.put(ImportStatus.STAGING, EnumSet.of(ImportStatus.ENRICHING, ImportStatus.STAGED_PARTIAL, ImportStatus.FAILED, ImportStatus.CANCELLED));
+        map.put(ImportStatus.STAGING, EnumSet.of(ImportStatus.REVIEW_REQUIRED, ImportStatus.ENRICHING, ImportStatus.STAGED_PARTIAL, ImportStatus.FAILED, ImportStatus.CANCELLED));
+        map.put(ImportStatus.REVIEW_REQUIRED, EnumSet.of(ImportStatus.ENRICHING, ImportStatus.CANCELLED));
         map.put(ImportStatus.ENRICHING, EnumSet.of(ImportStatus.RECONCILING, ImportStatus.FAILED, ImportStatus.CANCELLED));
         map.put(ImportStatus.RECONCILING, EnumSet.of(ImportStatus.COMMITTED, ImportStatus.FAILED, ImportStatus.CANCELLED));
 
         // Terminal states cannot transition to any other state
+        map.put(ImportStatus.ROLLED_BACK, Collections.emptySet());
         map.put(ImportStatus.COMMITTED, Collections.emptySet());
         map.put(ImportStatus.STAGED_PARTIAL, Collections.emptySet());
         map.put(ImportStatus.MERGED, Collections.emptySet());
@@ -94,9 +96,10 @@ public class ImportStateMachine {
             case RECEIVED -> ImportStatus.VALIDATING;
             case VALIDATING -> ImportStatus.STAGING;
             case STAGING -> ImportStatus.ENRICHING;
+            case REVIEW_REQUIRED -> ImportStatus.ENRICHING;
             case ENRICHING -> ImportStatus.RECONCILING;
             case RECONCILING -> ImportStatus.COMMITTED;
-            case STAGED_PARTIAL, MERGED, COMMITTED, FAILED, CANCELLED -> null;
+            case ROLLED_BACK, STAGED_PARTIAL, MERGED, COMMITTED, FAILED, CANCELLED -> null;
         };
     }
 }

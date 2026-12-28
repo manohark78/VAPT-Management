@@ -17,6 +17,11 @@ function getCsrfToken(): string | null {
 }
 
 export async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  // StrictMode can dispose an effect before the next microtask. Skip its GET entirely.
+  if (options.signal && (options.method ?? 'GET') === 'GET') {
+    await Promise.resolve();
+    options.signal.throwIfAborted();
+  }
   const headers = new Headers(options.headers || {});
 
   if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
@@ -49,13 +54,19 @@ export async function request<T>(url: string, options: RequestInit = {}): Promis
   return response.json();
 }
 
-export function upload<T>(url: string, file: File, onProgress: (percent: number) => void, fields: Record<string, string> = {}): Promise<T> {
+export function upload<T>(url: string, file: File, onProgress: (percent: number) => void, fields: Record<string, string> = {}, signal?: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const form = new FormData();
     form.append('file', file);
     Object.entries(fields).forEach(([key, value]) => form.append(key, value));
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url);
+    const abort = () => xhr.abort();
+    const stopped = () => reject(new DOMException('Upload cancelled', 'AbortError'));
+    if (signal?.aborted) { stopped(); return; }
+    signal?.addEventListener('abort', abort, {once:true});
+    xhr.onabort = stopped;
+    xhr.onloadend = () => signal?.removeEventListener('abort', abort);
     xhr.timeout = 10 * 60 * 1000;
     xhr.withCredentials = true;
     xhr.setRequestHeader('X-Correlation-ID', crypto.randomUUID());

@@ -1,5 +1,7 @@
 package com.company.vapt.finding.repository;
 
+import com.company.vapt.user.service.FindingScope;
+
 import com.company.vapt.report.domain.ReportType;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -25,11 +27,10 @@ public class ReconciliationTrendRepository {
                 + "count(*) filter (where p.classification='NEW') as new_count, "
                 + "count(*) filter (where p.classification='REOPENED') as reopened_count, "
                 + "count(*) filter (where p.classification in ('CARRIED','RETURNED_UNRESOLVED')) as carried_count "
-                + "from " + table + " p join " + type.name() + "_finding f on f.id=p.finding_id "
-                + "where p.batch_id in (:batchIds) and (:admin=true or exists (select 1 from user_scope s where s.user_id=:userId "
-                + "and ((s.ip_address is not null and lower(s.ip_address)=lower(f.ip_address)) "
-                + "or (s.application_name is not null and lower(s.application_name)=lower(f.application_name)))) "
-                + "or (f.owner_email is not null and lower(trim(f.owner_email))=(select lower(trim(u.email)) from app_user u where u.id=:userId))) "
+                + "from " + table + " p "
+                + (admin ? "" : "join " + type.name() + "_finding f on f.id=p.finding_id ")
+                + "where p.batch_id in (:batchIds) "
+                + (admin ? "" : "and " + FindingScope.predicate("f",":userId",":userId") + " ")
                 + "group by p.batch_id";
         Map<UUID, TrendCounts> result = new HashMap<>();
         jdbc.query(sql, new MapSqlParameterSource("batchIds", batchIds).addValue("admin", admin).addValue("userId", userId), rs -> {

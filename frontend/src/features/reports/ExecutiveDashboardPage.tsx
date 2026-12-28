@@ -1,43 +1,104 @@
+import {snapshotDates} from './snapshotDates';
 import React, { useEffect, useState } from 'react';
 import { ApiResponse, request } from '../../api/httpClient';
-import { ReportSection } from './ReportSectionPage';
+import type { ReportSection } from './reportTypes';
 import { reportApiPath } from './reportApi';
-import { APPSEC_REPORT_ID } from './reportTypes';
 
-interface Dashboard { reportSectionId:string; openFindings:number; closedFindings:number; riskRating:Record<string,number>; remediation:Record<string,number>; }
-interface TrendPoint { id:string; reportDate:string; openFindings:number; closedFindings:number; newFindings:number; reopenedFindings:number; carriedForwardFindings:number; }
-interface Props { sections:readonly ReportSection[]; onSelect:(id:string)=>void; }
+interface Batch { id:string; reportDate:string|null; publishedAt:string }
+interface Section {
+  id:string; batch:Batch|null; baseline:Batch|null; baselineOpen:number|null; remaining:number|null;
+  open:number|null; closed:number|null; unanswered:number|null; missed:number|null; unidentified:number|null;
+  severity:Record<string,number>;
+}
+interface Owner { name:string; open:number; unanswered:number; reportsWithoutResponse:number; missed:number }
+interface Overview { asOf:string; sections:Section[]; owners:Owner[] }
+interface TrendPoint { id:string; label:string; openFindings:number; closedFindings:number; newFindings:number; reopenedFindings:number; carriedForwardFindings:number }
+interface Props { sections:readonly ReportSection[]; onSelect:(id:string)=>void }
+
+const path='/api/reports/executive/exports/';
+const number=(n:number|null)=>n==null?'—':n.toLocaleString();
+const publication=(date:string)=>new Date(date).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
+const scan=(b:Batch|null)=>b?.reportDate??(b?publication(b.publishedAt):'Unavailable');
+
 export const ExecutiveDashboardPage:React.FC<Props> = ({sections,onSelect}) => {
-  const general=sections.filter(s=>s.id!==APPSEC_REPORT_ID);
-  const [data,setData]=useState<Record<string,Dashboard>>({}); const [errors,setErrors]=useState<Record<string,string>>({}); const [loading,setLoading]=useState(true);
-  const [trends,setTrends]=useState<Record<string,TrendPoint[]>>({});
+  const [from,setFrom]=useState('');
+  const [to,setTo]=useState('');
+  const [params,setParams]=useState('');
+  const [revision,setRevision]=useState(0);
+  const [data,setData]=useState<Overview>();
+  const [error,setError]=useState('');
+  const [trends,setTrends]=useState<Record<string,TrendPoint[]|null>>({});
+  const [showTrend,setShowTrend]=useState(false);
+  const {today,latestBaseline,invalid}=snapshotDates(from,to);
   useEffect(()=>{
-    const controller = new AbortController();
-    setLoading(true);
-    setData({}); setErrors({}); setTrends({});
-    Promise.allSettled(general.map(async section=>{
-      try {
-        const result=await request<ApiResponse<Dashboard>>(reportApiPath(section.id, 'dashboard/summary'), { signal: controller.signal });
-        if (!controller.signal.aborted && result.data) setData(current=>({...current,[section.id]:result.data!}));
-      } catch(e){
-        if (!controller.signal.aborted) {
-          setErrors(current=>({...current,[section.id]:e instanceof Error?e.message:'dashboard unavailable'}));
-        }
+    const controller=new AbortController();
+    setData(undefined);setError('');
+    void request<ApiResponse<Overview>>(path+'snapshot?'+params,{signal:controller.signal}).then(r=>{
+      if(controller.signal.aborted) return;
+      if(!r.data) throw new Error('No snapshot was returned');
+      setData(r.data);
+    }).catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Overview unavailable');});
+    return ()=>controller.abort();
+  },[params,revision]);
+  useEffect(()=>{
+    if(!showTrend)return;
+    const controller=new AbortController();
+    setTrends({});
+    void (async()=>{
+      for(const section of sections) {
+        if(controller.signal.aborted)return;
+        try {
+          const r=await request<ApiResponse<{trend:TrendPoint[]}>>(reportApiPath(section.id,'dashboard/reconciliation'),{signal:controller.signal});
+          if(!controller.signal.aborted)setTrends(t=>({...t,[section.id]:r.data?.trend??null}));
+        } catch { if(!controller.signal.aborted)setTrends(t=>({...t,[section.id]:null})); }
       }
-    }))
-    .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
-    void Promise.allSettled(general.map(async section=>{
-      try { const result=await request<ApiResponse<{trend:TrendPoint[]}>>(reportApiPath(section.id,'dashboard/reconciliation'),{signal:controller.signal});
-        if(!controller.signal.aborted)setTrends(current=>({...current,[section.id]:result.data?.trend||[]}));
-      } catch { /* Keep the executive summary available when history is unavailable. */ }
-    }));
-    return()=>{ controller.abort(); };
-  },[general.map(s=>s.id).join('|')]);
-  const total=(field:'openFindings'|'closedFindings')=>Object.values(data).reduce((sum,d)=>sum+d[field],0);
-  return <section className="report-page"><div className="report-page-heading"><div><div className="eyebrow">OVERVIEW</div><h2>Executive Dashboard</h2><p>Current authorized snapshot across the five UID-based VA/PT sections. AppSec remains independent.</p></div></div>
-    {loading&&<p className="muted">Loading scoped section summaries… Results appear as each section is ready.</p>}
-    <div className="metric-grid"><div><span>Open findings</span><strong>{total('openFindings').toLocaleString()}</strong></div><div><span>Closed findings</span><strong>{total('closedFindings').toLocaleString()}</strong></div><div><span>Included sections</span><strong>{general.length}</strong></div></div>
-    <div className="report-section-grid">{general.map(section=>{const d=data[section.id];return <button key={section.id} className="report-section-tile executive-tile" onClick={()=>onSelect(section.id)}><h3>{section.name}</h3><p>{d?`${d.openFindings.toLocaleString()} open · ${d.closedFindings.toLocaleString()} closed`:errors[section.id]?`Unavailable: ${errors[section.id]}`:'Loading section…'}</p>{d&&<div className="executive-breakdown">{Object.entries(d.riskRating).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=><span key={k}>{k}<b>{v}</b></span>)}</div>}<span className="text-button">Open report →</span></button>;})}</div>
-    <article className="report-card"><h3>Open and closed findings trend</h3><p className="muted">Latest committed report snapshots; each section loads independently.</p><div className="history-table-wrap"><table className="history-table"><thead><tr><th>Report section</th><th>Report date</th><th>Open</th><th>Closed</th><th>New</th><th>Reopened</th><th>Carried</th></tr></thead><tbody>{general.flatMap(section=>(trends[section.id]||[]).map(point=><tr key={`${section.id}-${point.id}`}><td>{section.name}</td><td>{point.reportDate}</td><td>{point.openFindings.toLocaleString()}</td><td>{point.closedFindings.toLocaleString()}</td><td>{point.newFindings.toLocaleString()}</td><td>{point.reopenedFindings.toLocaleString()}</td><td>{point.carriedForwardFindings.toLocaleString()}</td></tr>))}{!Object.values(trends).some(points=>points.length>0)&&<tr><td colSpan={7} className="muted">{loading?'Loading report history…':'No committed report history is available yet.'}</td></tr>}</tbody></table></div></article>
+    })();
+    return ()=>controller.abort();
+  },[showTrend,sections]);
+  const available=data?.sections.filter(s=>s.batch)??[];
+  const total=(field:'open'|'closed'|'unanswered'|'unidentified'|'missed')=>available.length?number(available.reduce((a,b)=>a+(b[field]??0),0)):'—';
+  const name=(s:Section)=>sections.find(x=>x.id===s.id)?.name??s.id;
+  return <section className="report-page">
+    <div className="report-page-heading">
+      <div><div className="eyebrow">OVERVIEW</div><h2>Executive Dashboard</h2>
+      <p>All six VA and PT sections. Dates use publication time in India. Leave the baseline blank to compare each report with its previous scan.</p></div>
+      {available.length>0 && data && <a className="secondary-button" href={path+'executive/pptx?snapshotAt='+encodeURIComponent(data.asOf)+(params?'&'+params:'')}>Export PowerPoint</a>}
+    </div>
+    <form className="report-actions" onSubmit={event=>{
+      event.preventDefault();
+      if(invalid)return;
+      const values=new URLSearchParams();
+      if(from)values.set('fromDate',from);
+      if(to)values.set('toDate',to);
+      setParams(values.toString());setRevision(v=>v+1);
+    }}>
+      <label>Baseline <input type="date" max={latestBaseline} value={from} onChange={e=>setFrom(e.target.value)}/></label>
+      <label>As of <input type="date" max={today} value={to} onChange={e=>setTo(e.target.value)}/></label>
+      <button disabled={invalid} className="primary-button">Apply dates</button>
+      <button type="button" className="secondary-button" onClick={()=>{setFrom('');setTo('');setParams('');setRevision(x=>x+1)}}>Latest</button>
+      {invalid&&<span role="alert">Use today or earlier for the snapshot and an earlier date for the baseline.</span>}
+    </form>
+    {error?<p role="alert">{error}</p>:!data?<p role="status">Loading published snapshots…</p>:<>
+      <p role="status">{publication(data.asOf)} · {available.length!==data.sections.length?'Partial totals · ':''}{available.length} of {data.sections.length} sections published</p>
+      <div className="metric-grid">{([['Open findings','open'],['Closed findings','closed'],['No response','unanswered'],['Missed dates','missed'],['Unidentified mappings','unidentified']] as const).map(([label,key])=><div key={key}><span>{label}</span><strong>{total(key)}</strong></div>)}</div>
+      <article className="report-card"><h3>Published scan comparison</h3>
+        <p className="muted">Still open tracks the original baseline findings. Open now also includes findings outside that baseline. Unidentified counts each open finding missing an owner email, CM5, CM6 or application once.</p>
+        <div className="history-table-wrap"><table className="history-table"><thead><tr>{['Report','Baseline scan','Baseline open','Still open','Scan','Open now','Closed','No reply','Missed','Unidentified'].map(h=><th key={h}>{h}</th>)}</tr></thead>
+        <tbody>{data.sections.map(s=><tr key={s.id}><td>{name(s)}</td><td>{scan(s.baseline)}</td><td>{number(s.baselineOpen)}</td><td>{number(s.remaining)}</td><td title={s.batch?publication(s.batch.publishedAt):undefined}>{scan(s.batch)}</td>
+          {[s.open,s.closed,s.unanswered,s.missed,s.unidentified].map((n,i)=><td key={i}>{number(n)}</td>)}</tr>)}</tbody></table></div>
+      </article>
+      <article className="report-card"><h3>Owners with outstanding updates</h3>
+        <p className="muted">A date, validation request or false-positive action counts as a response after the latest reopening.</p>
+        {data.owners.length?<div className="history-table-wrap"><table className="history-table"><thead><tr><th>Owner</th><th>Open</th><th>No response</th><th>Reports without response</th><th>Missed dates</th></tr></thead>
+        <tbody>{data.owners.map(o=><tr key={o.name}><td>{o.name}</td><td>{number(o.open)}</td><td>{number(o.unanswered)}</td><td>{o.reportsWithoutResponse}</td><td>{number(o.missed)}</td></tr>)}</tbody></table></div>:<p>No mapped owner gaps in the published data.</p>}
+      </article>
+      <div className="report-section-grid">{data.sections.map(s=><button key={s.id} className="report-section-tile executive-tile" onClick={()=>onSelect(s.id)}><h3>{name(s)}</h3><p>{s.batch?number(s.open)+' open · '+number(s.closed)+' closed':'No published scan'}</p>
+        <div className="executive-breakdown">{Object.entries(s.severity).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=><span key={k}>{k}<b>{number(v)}</b></span>)}</div><span className="text-button">Open current report →</span></button>)}</div>
+    </>}
+    <article className="report-card"><button className="secondary-button" aria-expanded={showTrend} onClick={()=>setShowTrend(v=>!v)}>{showTrend?'Hide':'Show'} latest report trends</button>
+      {showTrend&&<div className="history-table-wrap"><table className="history-table"><thead><tr><th>Report</th><th>Latest scans</th><th>Open</th><th>Closed</th><th>New</th><th>Reopened</th><th>Carried</th></tr></thead><tbody>
+        {sections.flatMap(s=>trends[s.id]?.length?trends[s.id]!.map(t=><tr key={s.id+t.id}><td>{s.name}</td><td>{t.label}</td><td>{number(t.openFindings)}</td><td>{number(t.closedFindings)}</td><td>{number(t.newFindings)}</td><td>{number(t.reopenedFindings)}</td><td>{number(t.carriedForwardFindings)}</td></tr>):[<tr key={s.id}><td>{s.name}</td><td colSpan={6}>{trends[s.id]===undefined?'Loading…':trends[s.id]===null?'Unavailable':'No reports'}</td></tr>])}
+      </tbody></table></div>}
+    </article>
   </section>;
 };

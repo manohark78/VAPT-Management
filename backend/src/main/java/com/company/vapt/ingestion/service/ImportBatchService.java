@@ -57,6 +57,11 @@ public class ImportBatchService {
     private final ImportStateMachine stateMachine;
     private final AuditService auditService;
     private final PerformanceTimer performanceTimer;
+    private final com.company.vapt.finding.repository.ReportPublication publication;
+    private final ReportImportRecordRepository records;
+    private final com.company.vapt.finding.repository.ReportFindingRepository reportFindings;
+    private final com.company.vapt.user.service.UserScopeService userScopeService;
+    private final com.company.vapt.finding.service.UniversalDashboardCache dashboards;
 
     public ImportBatchService(
             ImportBatchRepository importBatchRepository,
@@ -68,8 +73,18 @@ public class ImportBatchService {
             ReportSectionRegistry reportSectionRegistry,
             ImportStateMachine stateMachine,
             AuditService auditService,
-            PerformanceTimer performanceTimer
+            PerformanceTimer performanceTimer,
+            com.company.vapt.finding.repository.ReportPublication publication,
+            ReportImportRecordRepository records,
+            com.company.vapt.finding.repository.ReportFindingRepository reportFindings,
+            com.company.vapt.user.service.UserScopeService userScopeService,
+            com.company.vapt.finding.service.UniversalDashboardCache dashboards
     ) {
+        this.publication = publication;
+        this.records = records;
+        this.reportFindings = reportFindings;
+        this.userScopeService = userScopeService;
+        this.dashboards = dashboards;
         this.importBatchRepository = importBatchRepository;
         this.importBatchStageRepository = importBatchStageRepository;
         this.sourceFileRepository = sourceFileRepository;
@@ -110,11 +125,19 @@ public class ImportBatchService {
 
         Optional<ImportBatch> inProgress = importBatchRepository.findInProgressBatch(sectionId.name());
         if (inProgress.isPresent()) {
-            throw new ValidationException("Another upload is already in progress for " + sectionId.getDisplayName()
+            throw new com.company.vapt.common.exception.ConflictException("IMPORT_IN_PROGRESS",
+                    "Another upload is already in progress for " + sectionId.getDisplayName()
                     + ". Please wait for it to complete before uploading a new report.");
         }
 
-        LocalDate effectiveReportDate = reportDate == null ? LocalDate.now() : reportDate;
+        LocalDate today = com.company.vapt.common.time.TimezoneUtils.currentDate();
+        LocalDate effectiveReportDate = reportDate == null ? today : reportDate;
+        if (effectiveReportDate.isAfter(today))
+            throw new ValidationException("Report date cannot be in the future");
+        if (effectiveReportDate.isBefore(today.minusDays(90)))
+            log.warn("Report date is more than 90 days old: section={} reportDate={}", sectionId.name(), effectiveReportDate);
+        if (importBatchRepository.hasOlderPartial(sectionId.name(),effectiveReportDate))
+            throw new ValidationException("Finalize or remove older staged files for this section first.");
         if (importBatchRepository.existsCompleteReportDate(sectionId.name(), effectiveReportDate)) {
             if (!completeSnapshot) {
                 throw new ValidationException("Cannot upload a partial report after a complete report already exists for "
@@ -134,8 +157,8 @@ public class ImportBatchService {
             throw new ValidationException("Reports must be uploaded in report-date order. Historical report replay is not available yet.");
         }
 
-        Optional<SourceFile> existingContent = sourceFileRepository.findBySha256Checksum(sourceFile.getSha256Checksum());
-        if (existingContent.isPresent()) {
+        // An unchanged scan is still a new observation on a later report date.
+        if (sourceFileRepository.hasReportContent(sectionId, effectiveReportDate, sourceFile.getSha256Checksum())) {
             throw new ValidationException("A report upload with identical content has already been received");
         }
 
@@ -224,6 +247,7 @@ public class ImportBatchService {
     public ImportBatch transitionTo(UUID batchId, ImportStatus targetStatus) {
         ImportBatch batch = getBatch(batchId);
         stateMachine.validateTransition(batch.getStatus(), targetStatus);
+        if (targetStatus == ImportStatus.STAGED_PARTIAL) batch.setCompletedAt(Instant.now());
 
         ImportStatus previousStatus = batch.getStatus();
         batch.setStatus(targetStatus);
@@ -250,6 +274,7 @@ public class ImportBatchService {
             throw new ValidationException("Import row counts are invalid");
         }
         ImportBatch batch = getBatch(batchId);
+        if (batch.getStatus()==ImportStatus.CANCELLED) throw new ValidationException("Cancelled");
         batch.setTotalRows(totalRows);
         batch.setRowsDone((long) acceptedRows + rejectedRows);
         batch.setAcceptedRows(acceptedRows);
@@ -269,6 +294,82 @@ public class ImportBatchService {
         recordBatchAudit(saved, "FINDING_RECONCILIATION_PAUSED",
                 "section=" + saved.getReportSection().getId() + ";batchId=" + batchId + ";code=" + diagnosticCode);
         return saved;
+    }
+
+    @Transactional
+    public ImportBatch requireSnapshotReview(UUID batchId, long previousOpen, long candidateRows,
+            long proposedClosures, double dropPercent, long additions, long reopened, long ambiguous,
+            long identityConflicts, Integer firstConflictRow) {
+        ImportBatch batch = getBatch(batchId);
+        stateMachine.validateTransition(batch.getStatus(), ImportStatus.REVIEW_REQUIRED);
+        batch.setStatus(ImportStatus.REVIEW_REQUIRED);
+        batch.setErrorMessage(identityConflicts > 0
+                ? identityConflicts + " identities changed target or title. Review merged row " + firstConflictRow
+                    + " and verify the original files before approval."
+                : "Snapshot review required before findings can be reconciled.");
+        batch.setErrorDetails("code=SNAPSHOT_DROP_REVIEW_REQUIRED;stage=STAGING");
+        ImportBatch saved = importBatchRepository.save(batch);
+        importBatchRepository.mergeDiagnostics(batchId, java.util.Map.of("snapshotReview", java.util.Map.of(
+                "previousOpenFindings", previousOpen,
+                "candidateRows", candidateRows, "additions", additions, "reopened", reopened, "ambiguous", ambiguous,
+                "identityConflicts", identityConflicts, "firstConflictRow", firstConflictRow == null ? 0 : firstConflictRow,
+                "proposedClosures", proposedClosures,
+                "dropPercent", dropPercent,
+                "decision", "PENDING")));
+        recordBatchAudit(saved, "SNAPSHOT_REVIEW_REQUIRED", "section=" + saved.getReportSection().getId()
+                + ";batchId=" + batchId + ";previousOpen=" + previousOpen + ";candidateRows=" + candidateRows
+                + ";proposedClosures=" + proposedClosures + ";identityConflicts=" + identityConflicts
+                + ";dropPercent=" + String.format(Locale.ROOT, "%.2f", dropPercent));
+        return saved;
+    }
+
+    @Transactional
+    public ImportBatch approveSnapshotReview(UUID batchId, String actor, String reason) {
+        validateSnapshotReviewReason(reason);
+        ImportBatch batch = locked(batchId);
+        if (batch.getStatus()!=ImportStatus.REVIEW_REQUIRED)
+            throw new com.company.vapt.common.exception.ConflictException("REVIEW_DECIDED","Snapshot is no longer awaiting review.");
+        stateMachine.validateTransition(batch.getStatus(), ImportStatus.ENRICHING);
+        batch.setStatus(ImportStatus.ENRICHING);
+        batch.setErrorMessage(null);
+        batch.setErrorDetails("snapshot-review-approved");
+        ImportBatch saved = importBatchRepository.save(batch);
+        importBatchRepository.mergeDiagnostics(batchId, java.util.Map.of("snapshotReviewDecision", java.util.Map.of(
+                "decision", "APPROVED", "actor", actor, "reason", reason, "at", Instant.now().toString())));
+        recordAudit(saved,resolveAuditActor(actor),"SNAPSHOT_REVIEW_APPROVED","IMPORT_BATCH",batchId.toString(), "section=" + saved.getReportSection().getId()
+                + ";batchId=" + batchId + ";reason=" + reason);
+        return saved;
+    }
+
+    @Transactional
+    public void startApprovedSnapshot(UUID id) {
+        ImportBatch batch = locked(id);
+        if (batch.getStatus() != ImportStatus.ENRICHING || !"snapshot-review-approved".equals(batch.getErrorDetails()))
+            throw new ValidationException("Snapshot approval is no longer pending.");
+        batch.setErrorDetails(null);
+        importBatchRepository.save(batch);
+    }
+
+    @Transactional
+    public ImportBatch rejectSnapshotReview(UUID batchId, String actor, String reason) {
+        validateSnapshotReviewReason(reason);
+        ImportBatch batch = locked(batchId);
+        if (batch.getStatus()!=ImportStatus.REVIEW_REQUIRED)
+            throw new com.company.vapt.common.exception.ConflictException("REVIEW_DECIDED","Snapshot is no longer awaiting review.");
+        stateMachine.validateTransition(batch.getStatus(), ImportStatus.CANCELLED);
+        batch.markCancelled("Complete snapshot rejected during administrator review.");
+        batch.setErrorDetails("snapshot-review-rejected");
+        ImportBatch saved = importBatchRepository.save(batch);
+        importBatchRepository.mergeDiagnostics(batchId, java.util.Map.of("snapshotReviewDecision", java.util.Map.of(
+                "decision", "REJECTED", "actor", actor, "reason", reason, "at", Instant.now().toString())));
+        recordAudit(saved,resolveAuditActor(actor),"SNAPSHOT_REVIEW_REJECTED","IMPORT_BATCH",batchId.toString(), "section=" + saved.getReportSection().getId()
+                + ";batchId=" + batchId + ";reason=" + reason);
+        return saved;
+    }
+
+    private void validateSnapshotReviewReason(String reason) {
+        if (reason == null || reason.isBlank() || reason.length() > 500)
+            throw new ValidationException("Snapshot review reason must contain 1 to 500 characters");
     }
 
     /**
@@ -348,7 +449,9 @@ public class ImportBatchService {
             String failedStageName,
             long stageDurationMs
     ) {
-        ImportBatch batch = getBatch(batchId);
+        ImportBatch batch = locked(batchId);
+        if (batch.getStatus().isTerminal()) return batch;
+        publication.discard(batch);
         String canonicalFailedStage = failedStageName == null || failedStageName.isBlank()
                 ? null : canonicalStage(failedStageName);
         stateMachine.validateTransition(batch.getStatus(), ImportStatus.FAILED);
@@ -393,15 +496,84 @@ public class ImportBatchService {
         return saved;
     }
 
+    private ImportBatch locked(UUID id) {
+        reportSectionLockRepository.lock(getBatch(id).getReportSection().getId());
+        return importBatchRepository.lockById(id).orElseThrow();
+    }
+
     @Transactional
-    public ImportBatch cancelBatch(UUID batchId, String reason) {
-        ImportBatch batch = getBatch(batchId);
-        stateMachine.validateTransition(batch.getStatus(), ImportStatus.CANCELLED);
-        batch.markCancelled(reason == null || reason.isBlank() ? "Import cancelled" : reason);
-        ImportBatch saved = importBatchRepository.save(batch);
-        recordBatchAudit(saved, "IMPORT_CANCELLED", "section=" + saved.getReportSection().getId()
-                + ";batchId=" + batchId + ";status=CANCELLED");
-        return saved;
+    public ImportBatch finalizePartials(UUID id,String actor) {
+        ImportBatch selected=locked(id);
+        String section=selected.getReportSection().getId();
+        if (selected.getStatus()!=ImportStatus.STAGED_PARTIAL || importBatchRepository.findInProgressBatch(section).isPresent()
+                || importBatchRepository.hasOlderPartial(section,selected.getReportDate())
+                || importBatchRepository.existsCompleteReportDate(section,selected.getReportDate())
+                || importBatchRepository.findLatestCommittedReportDate(section).filter(d -> !d.isBefore(selected.getReportDate())).isPresent())
+            throw new ValidationException("Finalize the oldest pending report date after current processing finishes.");
+        // Reparse the earliest retained source so duplicate precedence is independent of the clicked row.
+        ImportBatch first=findStagedPartials(section,selected.getReportDate()).getFirst();
+        records.deleteAllForBatch(first.getId());
+        importBatchStageRepository.deleteAll(importBatchStageRepository.findByBatchIdOrderByIdAsc(first.getId()));
+        first.setCompleteSnapshot(true);
+        first.setStatus(ImportStatus.RECEIVED);
+        first.setCompletedAt(null);
+        first.setStartedAt(null);
+        first.setTotalRows(0); first.setRowsDone(0); first.setAcceptedRows(0);
+        recordAudit(first,resolveAuditActor(actor),"IMPORT_FINALIZED","IMPORT_BATCH",first.getId().toString(),"section="+section);
+        return importBatchRepository.save(first);
+    }
+
+    @Transactional
+    public ImportBatch cancelBatch(UUID id,String reason) {
+        return cancelBatch(id,reason,getBatch(id).getSourceFile().getUploadedBy());
+    }
+
+    @Transactional
+    public ImportBatch cancelBatch(UUID id,String reason,String actor) {
+        ImportBatch b=locked(id);
+        if (b.getStatus()==ImportStatus.STAGED_PARTIAL) {
+            if (importBatchRepository.findInProgressBatch(b.getReportSection().getId()).isPresent())
+                throw new ValidationException("Cancel the current import before removing a partial file.");
+        } else stateMachine.validateTransition(b.getStatus(),ImportStatus.CANCELLED);
+        publication.discard(b);
+        b.markCancelled(reason);
+        importBatchRepository.save(b);
+        records.deleteAllForBatch(id);
+        importBatchRepository.clearLineage(b);
+        recordAudit(b,resolveAuditActor(actor),"IMPORT_CANCELLED","IMPORT_BATCH",id.toString(),reason);
+        return b;
+    }
+
+    @Transactional
+    public ImportBatch rollback(UUID id,String reason,String actor) {
+        ImportBatch b=locked(id);
+        String section=b.getReportSection().getId();
+        if (!b.isActive() || b.getStatus()!=ImportStatus.COMMITTED || importBatchRepository.findInProgressBatch(section).isPresent())
+            throw new com.company.vapt.common.exception.ConflictException("ROLLBACK_UNAVAILABLE",
+                    "Only the current report can be rolled back while this section is idle.");
+        UUID previous=publication.rollback(b);
+        b.deactivate();
+        b.setStatus(ImportStatus.ROLLED_BACK);
+        b.setErrorMessage(reason);
+        importBatchRepository.save(b);
+        if(previous!=null) importBatchRepository.reactivate(section,previous);
+        publication.refreshDashboardModels(b);
+        recordAudit(b,resolveAuditActor(actor),"IMPORT_ROLLED_BACK","IMPORT_BATCH",id.toString(),"previous="+previous+" reason="+reason);
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization(){
+                    public void afterCommit(){dashboards.invalidate(section);}
+                });
+        return b;
+    }
+
+    @Transactional
+    public ImportBatch queueRetry(UUID id) {
+        ImportBatch b=locked(id);
+        if(b.getStatus()!=ImportStatus.RECONCILING || b.getErrorMessage()==null)
+            throw new ValidationException("Only paused reconciliation can be resumed.");
+        b.setErrorMessage(null);
+        b.setErrorDetails("resume-requested");
+        return importBatchRepository.save(b);
     }
 
     /**
@@ -411,7 +583,7 @@ public class ImportBatchService {
      */
     @Transactional
     public ImportBatch commitAndActivate(UUID batchId) {
-        ImportBatch batch = getBatch(batchId);
+        ImportBatch batch = locked(batchId);
         String sectionId = batch.getReportSection().getId();
 
         // 1. Validate transition to COMMITTED
@@ -420,7 +592,23 @@ public class ImportBatchService {
         // 2. Concurrency Control: Acquire pessimistic write lock on the section row
         ReportSection section = reportSectionRepository.findById(sectionId)
                 .orElseThrow(() -> new ResourceNotFoundException("ReportSection", sectionId));
-        importBatchRepository.lockReportBatches(sectionId);
+        if (importBatchRepository.findLatestCommittedReportDate(sectionId).filter(d -> !d.isBefore(batch.getReportDate())).isPresent())
+            throw new ValidationException("A newer report has already been published.");
+        publication.publish(batch);
+        // Provision in this transaction so failures roll back the candidate switch. The
+        // completed reconciliation checkpoint remains available for an administrator retry.
+        try {
+            userScopeService.provisionMappedOwnerUsers(
+                    reportFindings.findMappedOwnerEmails(ReportType.valueOf(sectionId), batchId));
+        } catch (RuntimeException failure) {
+            throw new ImportProcessingException("RECONCILING","OWNER_PROVISIONING_FAILED",
+                    "Owner account provisioning failed. The previous report remains active. Resolve the account issue and retry publication.",failure);
+        }
+        for (ImportBatch partial : findStagedPartials(sectionId,batch.getReportDate())) {
+            markMerged(partial.getId(),batchId);
+            records.deleteAllForBatch(partial.getId());
+        }
+        records.deleteAllForBatch(batchId);
 
         // 3. Atomically deactivate previous active batch for this section
         int deactivated = importBatchRepository.deactivateActiveBatchForSection(section.getId());
@@ -431,6 +619,7 @@ public class ImportBatchService {
         // 4. Mark the new batch committed and active
         batch.markCommittedAndActive();
         ImportBatch committed = importBatchRepository.saveAndFlush(batch);
+        publication.refreshDashboardModels(committed);
 
         recordBatchAudit(committed, "IMPORT_COMMITTED_AND_ACTIVATED",
                 "section=" + section.getId() + ";batchId=" + batchId + ";status=COMMITTED;active=true");

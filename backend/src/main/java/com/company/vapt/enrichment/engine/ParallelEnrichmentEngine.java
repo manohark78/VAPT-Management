@@ -1,6 +1,7 @@
 package com.company.vapt.enrichment.engine;
 
 import com.company.vapt.common.database.DatabaseCapabilities;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -21,9 +22,16 @@ public class ParallelEnrichmentEngine {
 
     private static final Logger log = LoggerFactory.getLogger(ParallelEnrichmentEngine.class);
     private final DatabaseCapabilities dbCapabilities;
+    private final ExecutorService executor;
 
     public ParallelEnrichmentEngine(DatabaseCapabilities dbCapabilities) {
         this.dbCapabilities = dbCapabilities;
+        AtomicInteger threadCounter = new AtomicInteger(1);
+        this.executor = Executors.newFixedThreadPool(dbCapabilities.getOptimalEnrichmentThreads(), work -> {
+            Thread thread = new Thread(work, "vapt-enrich-" + threadCounter.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     /**
@@ -53,15 +61,8 @@ public class ParallelEnrichmentEngine {
             return results;
         }
 
-        AtomicInteger threadCounter = new AtomicInteger(1);
-        ExecutorService executor = Executors.newFixedThreadPool(threads, r -> {
-            Thread t = new Thread(r, "vapt-enrich-" + reportType + "-" + threadCounter.getAndIncrement());
-            t.setDaemon(true);
-            return t;
-        });
-
+        List<Future<R>> futures = new ArrayList<>(chunks.size());
         try {
-            List<Future<R>> futures = new ArrayList<>(chunks.size());
             for (List<T> chunk : chunks) {
                 futures.add(executor.submit(() -> chunkProcessor.apply(chunk)));
             }
@@ -81,8 +82,13 @@ public class ParallelEnrichmentEngine {
             if (cause instanceof RuntimeException re) throw re;
             throw new IllegalStateException("Parallel enrichment failed for " + reportType, cause);
         } finally {
-            executor.shutdownNow();
+            futures.forEach(future -> future.cancel(true));
         }
+    }
+
+    @PreDestroy
+    void shutdown() {
+        executor.shutdownNow();
     }
 
     private static <T> List<List<T>> partition(List<T> items, int chunkSize) {

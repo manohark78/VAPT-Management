@@ -1,8 +1,12 @@
 package com.company.vapt.user.dto.request;
 
+import jakarta.validation.constraints.Size;
+
 public class AssignScopeRequest {
 
+    @Size(max = 45)
     private String ipAddress;
+    @Size(max = 1000)
     private String applicationName;
 
     public AssignScopeRequest() {

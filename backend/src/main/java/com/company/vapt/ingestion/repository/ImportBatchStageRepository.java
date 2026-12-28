@@ -25,6 +25,9 @@ public class ImportBatchStageRepository {
     public ImportBatchStage save(ImportBatchStage stage) {
         String table = locateBatchTable(stage.getBatchId());
         String stageTable = table.replace("_batch", "_batch_stage");
+        // A stale import may replay an earlier phase. Keep one current timeline row
+        // per stage instead of failing on the batch/stage uniqueness constraint.
+        jdbc.update("delete from " + stageTable + " where batch_id=? and stage=?", stage.getBatchId(), stage.getStage());
         KeyHolder keys = new GeneratedKeyHolder();
         jdbc.update((Connection con) -> {
             // PostgreSQL may return every inserted column for RETURN_GENERATED_KEYS when no column is specified.

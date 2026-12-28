@@ -41,11 +41,13 @@ public class CmdbManagementService {
     private final CmdbFileStorageService storage; private final AuditService audit;
     private final CmdbVersionTransactionService versionTransactions;
     private final CmdbLookupIndexService lookupIndexService;
-    private final CmdbWorkbookReader workbookReader=new CmdbWorkbookReader();
+    private final CmdbWorkbookReader workbookReader;
     private final tools.jackson.databind.ObjectMapper json=JsonMapper.builder().build();
     public CmdbManagementService(CmdbVersionRepository versions,CmdbDatasetUploadLockRepository datasetUploadLocks,CmdbRecordRepository records,
             CmdbRecordPersistenceService recordWriter,CmdbFileStorageService storage,AuditService audit,
-            CmdbVersionTransactionService versionTransactions,CmdbLookupIndexService lookupIndexService){
+            CmdbVersionTransactionService versionTransactions,CmdbLookupIndexService lookupIndexService,
+            CmdbWorkbookReader workbookReader){
+        this.workbookReader=workbookReader;
         this.versions=versions;this.datasetUploadLocks=datasetUploadLocks;this.records=records;this.recordWriter=recordWriter;this.storage=storage;this.audit=audit;
         this.versionTransactions=versionTransactions;this.lookupIndexService=lookupIndexService;
     }
@@ -93,6 +95,9 @@ public class CmdbManagementService {
             versions.saveAndFlush(version);
             audit.recordInWorkflowTransaction(actor,"ADMIN","CMDB_UPLOAD_RECEIVED","CMDB_VERSION",version.getId().toString(),"dataset="+type.name()+"; candidateCount="+inspection.candidates().size());
             Map<String,Object> result=versionDto(version);result.put("candidates",inspection.candidates());result.put("worksheets",inspection.worksheets());result.put("ambiguous",inspection.candidates().size()!=1);return result;
+        } catch(com.company.vapt.workbook.UploadRowLimit.Exceeded limit){
+            // Roll back the upload and let the registered compensation remove its bytes.
+            throw limit;
         } catch(ValidationException inspectionFailure){
             version.fail("{\"code\":\"WORKBOOK_INSPECTION_FAILED\",\"message\":\"Workbook inspection failed. The file was retained for traceability.\"}");
             version.setCounts(0,0,0);versions.saveAndFlush(version);
@@ -167,6 +172,17 @@ public class CmdbManagementService {
     }
 
     @Transactional
+    public Map<String,Object> cancel(UUID id, String actor){
+        CmdbVersion version=versions.lockById(id).orElseThrow(()->new ResourceNotFoundException("CmdbVersion",id.toString()));
+        version.cancel();
+        versions.saveAndFlush(version);
+        lookupIndexService.evict(id);
+        recordWriter.deleteRows(id);
+        audit.recordInWorkflowTransaction(actor,"ADMIN","CMDB_IMPORT_CANCELLED","CMDB_VERSION",id.toString(),"dataset="+version.getDatasetKey());
+        return versionDto(version);
+    }
+
+    @Transactional
     public Map<String,Object> activate(String datasetKey,UUID versionId,String actor){
         CmdbDatasetType type=type(datasetKey);
         CmdbVersion next=versions.findByIdAndDatasetKey(versionId,type.name()).orElseThrow(()->new ResourceNotFoundException("CmdbVersion",versionId.toString()));
@@ -177,11 +193,20 @@ public class CmdbManagementService {
     @Transactional(readOnly=true)
     public Page<Map<String,Object>> history(String datasetKey,int page,int size){CmdbDatasetType type=type(datasetKey);return versions.findByDatasetKeyOrderByCreatedAtDesc(type.name(),PageRequest.of(Math.max(0,page),Math.max(1,Math.min(100,size)))).map(this::versionDto);}
     public Map<String,Object> active(String datasetKey){CmdbDatasetType type=type(datasetKey);return versionDto(versions.findFirstByDatasetKeyAndStageAndStatusOrderByCreatedAtDesc(type.name(),"ACTIVE","READY").orElse(null));}
+    public Map<String,Object> progress(UUID id) {
+        var version = versions.findById(id).orElseThrow(() -> new ResourceNotFoundException("CmdbVersion", id.toString()));
+        Map<String,Object> result = new LinkedHashMap<>();
+        result.put("status", version.getStatus());
+        result.put("recordCount", version.getProcessedRows());
+        result.put("heartbeatAt", version.getHeartbeatAt());
+        return result;
+    }
     public Map<String,Object> status(UUID id){return versionDto(versions.findById(id).orElseThrow(()->new ResourceNotFoundException("CmdbVersion",id.toString())));}
 
     private Inspection inspect(CmdbVersion v,CmdbDatasetType type,String ext){
         List<Map<String,Object>> candidates=new ArrayList<>(),fallbacks=new ArrayList<>();Map<Integer,String> sheets=new TreeMap<>();
         try { workbookReader.read(storage.resolve(v.getStoragePath()),ext,r->{if(r.rowNumber()<0){sheets.put(r.sheetIndex(),r.sheetName());return;}if(r.sheetIndex()==0)sheets.putIfAbsent(0,r.sheetName());if(r.rowNumber()>=SCAN_ROWS)return;Map<String,Object> suggestion=suggest(type,r.values());if(!suggestion.isEmpty())candidates.add(candidate(r.sheetIndex(),r.sheetName(),r.rowNumber(),r.values(),suggestion));else if(r.values().stream().filter(x->!x.isBlank()).count()>=2)fallbacks.add(candidate(r.sheetIndex(),r.sheetName(),r.rowNumber(),r.values(),Map.of()));}); }
+        catch(com.company.vapt.workbook.UploadRowLimit.Exceeded limit){throw limit;}
         catch(RuntimeException e){throw new ValidationException("Workbook could not be inspected. Verify the file is readable and not encrypted.");}
         List<Map<String,Object>> worksheetList=sheets.entrySet().stream().map(e->Map.<String,Object>of("sheetIndex",e.getKey(),"sheetName",e.getValue())).toList();
         return new Inspection(worksheetList,candidates.isEmpty()?fallbacks:candidates);
@@ -213,7 +238,7 @@ public class CmdbManagementService {
     @SuppressWarnings("unchecked") private List<Map<String,Object>> readInspectionCandidates(String value){Object rows=readInspection(value).get("candidates");return rows instanceof List<?> list?(List<Map<String,Object>>)list:List.of();}
     private List<Map<String,Object>> readWorksheets(String value){Object rows=readInspection(value).get("worksheets");if(!(rows instanceof List<?> list))return List.of();return list.stream().filter(Map.class::isInstance).map(x->(Map<String,Object>)x).toList();}
     private String write(Object value){try{return json.writeValueAsString(value);}catch(Exception e){throw new IllegalStateException("Could not serialize CMDB metadata");}}
-    private Map<String,Object> versionDto(CmdbVersion v){if(v==null)return null;Map<String,Object> m=new LinkedHashMap<>();m.put("id",v.getId());m.put("datasetId",v.getDatasetKey());m.put("fileName",v.getOriginalFilename());m.put("status",v.getStatus());m.put("active",v.isActive());m.put("recordCount",v.getProcessedRows());m.put("totalRows",v.getTotalRows());m.put("rejectedRows",v.getRejectedRows());m.put("sheetName",v.getSheetName());m.put("headerRow",v.getHeaderRow());m.put("createdAt",v.getCreatedAt());m.put("effectiveDate",v.getEffectiveDate());m.put("completedAt",v.getCompletedAt());m.put("mapping",v.getMappingJson());m.put("profile",v.getProfileJson());m.put("diagnostics",v.getDiagnosticsJson());return m;}
+    private Map<String,Object> versionDto(CmdbVersion v){if(v==null)return null;Map<String,Object> m=new LinkedHashMap<>();m.put("id",v.getId());m.put("datasetId",v.getDatasetKey());m.put("fileName",v.getOriginalFilename());m.put("status",v.getStatus());m.put("heartbeatAt",v.getHeartbeatAt());m.put("active",v.isActive());m.put("recordCount",v.getProcessedRows());m.put("totalRows",v.getTotalRows());m.put("rejectedRows",v.getRejectedRows());m.put("sheetName",v.getSheetName());m.put("headerRow",v.getHeaderRow());m.put("createdAt",v.getCreatedAt());m.put("effectiveDate",v.getEffectiveDate());m.put("completedAt",v.getCompletedAt());m.put("mapping",v.getMappingJson());m.put("profile",v.getProfileJson());m.put("diagnostics",v.getDiagnosticsJson());return m;}
     private CmdbDatasetType type(String key){try{return CmdbDatasetType.valueOf(key.trim().toUpperCase(Locale.ROOT));}catch(Exception e){throw new ValidationException("Unknown CMDB dataset");}}
     private String extension(String filename){return filename.substring(filename.lastIndexOf('.')).toLowerCase(Locale.ROOT);}
     private List<String> strings(Object obj){if(obj instanceof List<?> l)return l.stream().map(Objects::toString).toList();return List.of();}

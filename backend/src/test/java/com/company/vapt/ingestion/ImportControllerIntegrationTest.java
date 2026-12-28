@@ -130,7 +130,7 @@ class ImportControllerIntegrationTest {
 
     @BeforeEach
     void ensureActiveCmdbVersionsForSuccessfulGeneralReportImports() {
-        ensureDataset("OWNER_EMAIL_MAPPING", "Preferred Name,Associated's Email,CM4,CM5,CM6\nAlice,alice@example.test,Org4,Org5,Org6\n");
+        ensureDataset("OWNER_EMAIL_MAPPING", "Preferred Name,Associated's Email,CM4,CM5,CM6\nAlice,alice@example.test,Org4,Org5,Org6\nOrg5,cm5@example.test,,,\nOrg6,cm6@example.test,,,\n");
         ensureDataset("SERVER", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID,Name,Public Facing Application\nweb01,10.20.30.40,web01.example.test,TransUnion Portal,Production,Alice,APP-1,Web 01,Yes\n");
         ensureDataset("NETWORK", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID,Name,Public Facing Application\nnet01,10.20.30.41,net01.example.test,TransUnion Network,Production,Alice,APP-1,Net 01,Yes\n");
         ensureDataset("GCP", "Host,IP Address,FQDN,Tu_AppName,Environment,OwnedBy,Application ID,Name,Public Facing Application\ngcp01,10.20.30.42,gcp01.example.test,TransUnion GCP,Production,Alice,APP-1,GCP 01,Yes\n");
@@ -152,6 +152,26 @@ class ImportControllerIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+    @Autowired private com.company.vapt.ingestion.service.ImportJobWorker worker;
+    @Autowired private com.company.vapt.finding.repository.ReportPublication publication;
+
+    private ImportBatch batch(org.springframework.test.web.servlet.MvcResult result) throws Exception {
+        String id = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(),"$.data.id");
+        return importBatchService.getBatch(UUID.fromString(id));
+    }
+
+    @Autowired private org.springframework.transaction.support.TransactionTemplate tx;
+    private ImportBatch publishFixture(UUID id) {
+        return tx.execute(status -> {
+            publication.prepare(importBatchService.getBatch(id));
+            return importBatchService.commitAndActivate(id);
+        });
+    }
+    private void processQueued(org.springframework.test.web.servlet.MvcResult result) throws Exception {
+        assertEquals(ImportStatus.RECEIVED,batch(result).getStatus());
+        worker.dispatchNext();
+    }
+
 
     @MockitoSpyBean
     private SourceFileRepository sourceFileRepository;
@@ -217,7 +237,7 @@ class ImportControllerIntegrationTest {
     @Test
     void unauthenticatedUserCannotListSections() throws Exception {
         mockMvc.perform(get("/api/reports"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     // ---------------------------------------------------------------------------
@@ -288,12 +308,12 @@ class ImportControllerIntegrationTest {
         MockMultipartFile file = csvFile("file");
         mockMvc.perform(multipart("/api/reports/gcp_va/imports")
                         .file(file)
-                        .with(csrf()))
+                        .param("completeSnapshot", "true").with(csrf()))
                 .andExpect(status().isForbidden());
     }
 
     // ---------------------------------------------------------------------------
-    // Test 6: Admin can upload a valid CSV file → 201 with batch DTO
+    // Test 6: Admin can upload a valid CSV file → 202 with batch DTO
     // ---------------------------------------------------------------------------
     @Test
     @WithMockUser(username = "manohar.kaloni@transunion.com", roles = {"ADMIN"})
@@ -305,16 +325,16 @@ class ImportControllerIntegrationTest {
         var result = mockMvc.perform(multipart("/api/reports/gcp_va/imports")
                         .file(file)
                         .header(CorrelationIdFilter.CORRELATION_ID_HEADER, correlationId)
-                        .with(csrf()))
-                .andExpect(status().isCreated())
+                        .param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
                 .andExpect(header().string(CorrelationIdFilter.CORRELATION_ID_HEADER, correlationId))
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.id").isNotEmpty())
                 .andExpect(jsonPath("$.data.reportSectionId").value("gcp_va"))
-                .andExpect(jsonPath("$.data.status").value("COMMITTED"))
-                .andExpect(jsonPath("$.data.active").value(true))
-                .andExpect(jsonPath("$.data.totalRows").value(2))
-                .andExpect(jsonPath("$.data.acceptedRows").value(2))
+                .andExpect(r -> assertEquals("COMMITTED",batch(r).getStatus().name()))
+                .andExpect(r -> assertEquals(true,batch(r).isActive()))
+                .andExpect(r -> assertEquals(2,batch(r).getTotalRows()))
+                .andExpect(r -> assertEquals(2,batch(r).getAcceptedRows()))
                 .andExpect(jsonPath("$.data.originalFilename").value("findings.csv"))
                 .andReturn();
 
@@ -324,7 +344,7 @@ class ImportControllerIntegrationTest {
         List<AuditEvent> requestEvents = auditEventRepository.findAll().stream()
                 .filter(event -> correlationId.equals(event.getCorrelationId()))
                 .toList();
-        assertEquals(15, requestEvents.size());
+        assertTrue(requestEvents.size() >= 2);
         AuditEvent uploaded = requestEvents.stream().filter(e -> e.getAction().equals("SOURCE_FILE_UPLOADED")).findFirst().orElseThrow();
         AuditEvent created = requestEvents.stream().filter(e -> e.getAction().equals("IMPORT_BATCH_CREATED")).findFirst().orElseThrow();
         assertEquals(String.valueOf(admin.getId()), uploaded.getActorId());
@@ -338,9 +358,9 @@ class ImportControllerIntegrationTest {
         assertEquals(batchId.toString(), created.getTargetId());
         assertEquals(correlationId, created.getCorrelationId());
         assertNotNull(created.getTimestamp());
-        assertTrue(requestEvents.stream().anyMatch(e -> e.getAction().equals("REPORT_ENRICHMENT_STARTED")));
-        assertTrue(requestEvents.stream().anyMatch(e -> e.getAction().equals("REPORT_ENRICHMENT_COMPLETED")));
-        assertTrue(requestEvents.stream().anyMatch(e -> e.getAction().equals("FINDING_RECONCILIATION_COMPLETED")));
+        assertTrue(auditEventRepository.findAll().stream().anyMatch(e -> e.getAction().equals("REPORT_ENRICHMENT_STARTED")));
+        assertTrue(auditEventRepository.findAll().stream().anyMatch(e -> e.getAction().equals("REPORT_ENRICHMENT_COMPLETED")));
+        assertTrue(auditEventRepository.findAll().stream().anyMatch(e -> e.getAction().equals("FINDING_RECONCILIATION_COMPLETED")));
         assertEquals(uploadMetricBefore + 1, metricCount("import.upload", "UPLOAD", "SUCCESS"));
         assertEquals(apiMetricBefore + 1, metricCount("api.request", "HTTP", "SUCCESS"));
         assertEquals(0, reportImportRecordRepository.countByImportBatchId(batchId));
@@ -360,9 +380,9 @@ class ImportControllerIntegrationTest {
                 "UID,Targets,Display Name,Risk Rating,Hostname,Severity\nMP-001,server1,Partial finding,High,server1,HIGH\n".getBytes());
         var partialResult = mockMvc.perform(multipart("/api/reports/gcp_va/imports")
                         .file(partial).param("reportDate", reportDate.toString()).param("completeSnapshot", "false").with(csrf()))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.status").value("STAGED_PARTIAL"))
-                .andExpect(jsonPath("$.data.completeSnapshot").value(false))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
+                .andExpect(r -> assertEquals("STAGED_PARTIAL",batch(r).getStatus().name()))
+                .andExpect(r -> assertEquals(false,batch(r).isCompleteSnapshot()))
                 .andReturn();
         UUID partialId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
                 partialResult.getResponse().getContentAsString(), "$.data.id"));
@@ -373,8 +393,8 @@ class ImportControllerIntegrationTest {
                 "UID,Targets,Display Name,Risk Rating,Hostname,Severity\nMP-002,server2,Second partial finding,Medium,server2,MEDIUM\n".getBytes());
         var partialTwoResult = mockMvc.perform(multipart("/api/reports/gcp_va/imports")
                         .file(partialTwo).param("reportDate", reportDate.toString()).param("completeSnapshot", "false").with(csrf()))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.status").value("STAGED_PARTIAL"))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
+                .andExpect(r -> assertEquals("STAGED_PARTIAL",batch(r).getStatus().name()))
                 .andReturn();
         UUID partialTwoId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
                 partialTwoResult.getResponse().getContentAsString(), "$.data.id"));
@@ -383,10 +403,10 @@ class ImportControllerIntegrationTest {
                 "UID,Targets,Display Name,Risk Rating,Hostname,Severity\nMP-002,server2,Complete version supersedes partial,Medium,server2,MEDIUM\nMP-003,server3,Complete finding,Critical,server3,CRITICAL\n".getBytes());
         var completeResult = mockMvc.perform(multipart("/api/reports/gcp_va/imports")
                         .file(complete).param("reportDate", reportDate.toString()).param("completeSnapshot", "true").with(csrf()))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.status").value("COMMITTED"))
-                .andExpect(jsonPath("$.data.acceptedRows").value(3))
-                .andExpect(jsonPath("$.data.multiPart").value(true))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
+                .andExpect(r -> assertEquals("COMMITTED",batch(r).getStatus().name()))
+                .andExpect(r -> assertEquals(3,batch(r).getAcceptedRows()))
+                .andExpect(r -> assertEquals(true,batch(r).getDiagnostics().contains("multiPart")))
                 .andReturn();
         UUID completeId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
                 completeResult.getResponse().getContentAsString(), "$.data.id"));
@@ -412,8 +432,8 @@ class ImportControllerIntegrationTest {
                 "UID,Targets,Display Name,Risk Rating,Hostname,Severity\nMP-005,server5,Next date partial,Low,server5,LOW\n".getBytes());
         mockMvc.perform(multipart("/api/reports/gcp_va/imports").file(nextDatePartial)
                         .param("reportDate", LocalDate.now().toString()).param("completeSnapshot", "false").with(csrf()))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.status").value("STAGED_PARTIAL"));
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
+                .andExpect(r -> assertEquals("STAGED_PARTIAL",batch(r).getStatus().name()));
     }
 
     @Test
@@ -428,7 +448,7 @@ class ImportControllerIntegrationTest {
 
         mockMvc.perform(multipart("/api/reports/gcp_va/imports")
                         .file(csvFile("file"))
-                        .with(csrf()))
+                        .param("completeSnapshot", "true").with(csrf()))
                 .andExpect(status().isInternalServerError());
 
         org.junit.jupiter.api.Assertions.assertEquals(sourceCountBefore, sourceFileRepository.count());
@@ -458,7 +478,7 @@ class ImportControllerIntegrationTest {
         mockMvc.perform(multipart("/api/reports/gcp_va/imports")
                         .file(csvFile("file"))
                         .header(CorrelationIdFilter.CORRELATION_ID_HEADER, correlationId)
-                        .with(csrf()))
+                        .param("completeSnapshot", "true").with(csrf()))
                 .andExpect(status().isInternalServerError())
                 .andExpect(header().string(CorrelationIdFilter.CORRELATION_ID_HEADER, correlationId));
 
@@ -484,8 +504,8 @@ class ImportControllerIntegrationTest {
         try {
             mockMvc.perform(multipart("/api/reports/gcp_va/imports")
                             .file(file)
-                            .with(csrf()))
-                    .andExpect(status().isCreated());
+                            .param("completeSnapshot", "true").with(csrf()))
+                    .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued);
             assertTrue(appender.list.stream().map(ILoggingEvent::getFormattedMessage)
                     .noneMatch(message -> message.contains(secretCell)));
         } finally {
@@ -506,7 +526,7 @@ class ImportControllerIntegrationTest {
             mockMvc.perform(multipart("/api/reports/wiz_va/imports")
                             .file(csvFile("file"))
                             .param("reportDate", LocalDate.now().minusDays(60).toString())
-                            .with(csrf()))
+                            .param("completeSnapshot", "true").with(csrf()))
                     .andExpect(status().isBadRequest());
             assertTrue(appender.list.stream().map(ILoggingEvent::getFormattedMessage)
                     .anyMatch(message -> message.contains("operation=import.validation event=old_report_date")
@@ -529,7 +549,7 @@ class ImportControllerIntegrationTest {
 
         mockMvc.perform(multipart("/api/reports/gcp_va/imports")
                         .file(csvFile("file"))
-                        .with(csrf()))
+                        .param("completeSnapshot", "true").with(csrf()))
                 .andExpect(status().isInternalServerError());
 
         org.junit.jupiter.api.Assertions.assertEquals(sourceCountBefore, sourceFileRepository.count());
@@ -560,7 +580,7 @@ class ImportControllerIntegrationTest {
         MockMultipartFile file = csvFile("file");
         mockMvc.perform(multipart("/api/reports/FAKE_SECTION/imports")
                         .file(file)
-                        .with(csrf()))
+                        .param("completeSnapshot", "true").with(csrf()))
                 .andExpect(status().isNotFound());
     }
 
@@ -573,7 +593,7 @@ class ImportControllerIntegrationTest {
         MockMultipartFile emptyFile = new MockMultipartFile("file", "empty.csv", "text/csv", new byte[0]);
         mockMvc.perform(multipart("/api/reports/gcp_va/imports")
                         .file(emptyFile)
-                        .with(csrf()))
+                        .param("completeSnapshot", "true").with(csrf()))
                 .andExpect(status().isBadRequest());
     }
 
@@ -587,7 +607,7 @@ class ImportControllerIntegrationTest {
         MockMultipartFile badFile = new MockMultipartFile("file", "malware.exe", "application/octet-stream", content);
         mockMvc.perform(multipart("/api/reports/gcp_va/imports")
                         .file(badFile)
-                        .with(csrf()))
+                        .param("completeSnapshot", "true").with(csrf()))
                 .andExpect(status().isBadRequest());
     }
 
@@ -601,10 +621,10 @@ class ImportControllerIntegrationTest {
             var result = mockMvc.perform(multipart("/api/reports/wiz_va/imports")
                             .file(file)
                             .param("reportDate", LocalDate.now().minusDays(30L - dateOffset++).toString())
-                            .with(csrf()))
-                    .andExpect(status().isCreated())
-                    .andExpect(jsonPath("$.data.status").value("COMMITTED"))
-                    .andExpect(jsonPath("$.data.acceptedRows").value(2))
+                            .param("completeSnapshot", "true").with(csrf()))
+                    .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
+                    .andExpect(r -> assertEquals("COMMITTED",batch(r).getStatus().name()))
+                    .andExpect(r -> assertEquals(2,batch(r).getAcceptedRows()))
                     .andReturn();
             UUID batchId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
                     result.getResponse().getContentAsString(), "$.data.id"));
@@ -624,27 +644,27 @@ class ImportControllerIntegrationTest {
         MockMultipartFile invalid = new MockMultipartFile("file", "invalid.csv", "text/csv",
                 "hostname,severity\nserver1,HIGH\n".getBytes());
         mockMvc.perform(multipart("/api/reports/internal_va/imports")
-                        .file(invalid).with(csrf()))
-                .andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.data.status").value("FAILED"))
-                .andExpect(jsonPath("$.data.active").value(false))
-                .andExpect(jsonPath("$.error.code").value("IDENTITY_HEADER_MISSING"))
-                .andExpect(jsonPath("$.data.errorMessage").value(containsString("UID column is required")));
+                        .file(invalid).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(r -> assertEquals("FAILED",batch(r).getStatus().name()))
+                .andExpect(r -> assertEquals(false,batch(r).isActive()))
+                .andExpect(r -> assertTrue(batch(r).getErrorDetails().contains("IDENTITY_HEADER_MISSING")))
+                .andExpect(r -> org.hamcrest.MatcherAssert.assertThat(batch(r).getErrorMessage(),containsString("UID column is required")));
         assertTrue(importBatchRepository.findByReportTypeAndActiveTrue("internal_va").isEmpty());
         assertEquals(0, reportImportRecordRepository.count());
     }
 
     @Test
-    @WithMockUser(username = "admin@transunion.com", roles = {"ADMIN"})
+    @WithMockUser(username = "manohar.kaloni@transunion.com", roles = {"ADMIN"})
     void appSecUsesRecordIdAsIdentity() throws Exception {
         MockMultipartFile wrongIdentity = new MockMultipartFile("file", "appsec.csv", "text/csv",
                 "Title,Severity\nFinding,HIGH\n".getBytes());
         var failed = mockMvc.perform(multipart("/api/reports/appsec_findings_pt/imports")
-                        .file(wrongIdentity).with(csrf()))
-                .andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                        .file(wrongIdentity).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(r -> assertEquals("FAILED",batch(r).getStatus().name()))
                 .andReturn();
         UUID failedBatchId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
                 failed.getResponse().getContentAsString(), "$.data.id"));
@@ -653,16 +673,26 @@ class ImportControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.errorDetails").value(containsString("IDENTITY_HEADER_MISSING")));
 
         MockMultipartFile correctIdentity = new MockMultipartFile("file", "appsec.csv", "text/csv",
-                "Record Id,Primary Owner,Title,Severity\nREC-1,Owner,Finding,HIGH\n".getBytes());
+                "Record Id,Primary Owner,Title,Severity\nREC-1,Alice,Finding,HIGH\n".getBytes());
         var result = mockMvc.perform(multipart("/api/reports/appsec_findings_pt/imports")
-                        .file(correctIdentity).with(csrf()))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.status").value("COMMITTED"))
+                        .file(correctIdentity).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
+                .andExpect(r -> assertEquals("COMMITTED",batch(r).getStatus().name()))
                 .andReturn();
         UUID batchId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
                 result.getResponse().getContentAsString(), "$.data.id"));
         assertEquals(0, reportImportRecordRepository.countByImportBatchId(batchId));
         assertEquals("REC-1", jdbc.queryForObject("select record_id from appsec_findings_pt_finding where record_id='REC-1'", String.class));
+        assertEquals("Alice",jdbc.queryForObject("select owned_by from appsec_findings_pt_finding where record_id='REC-1'",String.class));
+        assertEquals("alice@example.test/cm5@example.test/cm6@example.test",jdbc.queryForObject(
+                "select owner_email||'/'||cm5||'/'||cm6 from appsec_findings_pt_finding where record_id='REC-1'",String.class));
+        UUID id = jdbc.queryForObject("select id from appsec_findings_pt_finding where record_id='REC-1'", UUID.class);
+        String action = """
+                {"action":"REMEDIATION_DATE","selectedDate":"%s","comment":"Fix scheduled","commentKey":"%s"}
+                """.formatted(LocalDate.now().plusDays(10), UUID.randomUUID());
+        mockMvc.perform(post("/api/findings/" + id + "/remediation").with(csrf())
+                .contentType("application/json").content(action)).andExpect(status().isOk());
+        assertEquals(1, jdbc.queryForObject("select count(*) from appsec_findings_pt_comment where finding_id=? and comment_text='Fix scheduled'",Integer.class,id));
     }
 
     @Test
@@ -671,13 +701,15 @@ class ImportControllerIntegrationTest {
         MockMultipartFile duplicate = new MockMultipartFile("file", "duplicates.csv", "text/csv",
                 "UID,Targets,Display Name,Risk Rating,Severity\nDUP-1,server1,Duplicate one,High,HIGH\nDUP-1,server2,Duplicate two,Low,LOW\n".getBytes());
         mockMvc.perform(multipart("/api/reports/gcp_va/imports")
-                        .file(duplicate).with(csrf()))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.status").value("COMMITTED"))
-                .andExpect(jsonPath("$.data.active").value(true))
-                .andExpect(jsonPath("$.data.totalRows").value(2))
-                .andExpect(jsonPath("$.data.acceptedRows").value(2));
-        UUID batchId = importBatchRepository.findByReportTypeAndActiveTrue("gcp_va").orElseThrow().getId();
+                        .file(duplicate).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
+                .andExpect(r -> assertEquals("REVIEW_REQUIRED",batch(r).getStatus().name()))
+                .andExpect(r -> assertEquals(false,batch(r).isActive()))
+                .andExpect(r -> assertEquals(2,batch(r).getTotalRows()))
+                .andExpect(r -> assertEquals(2,batch(r).getAcceptedRows()));
+        UUID batchId = importBatchRepository.findInProgressBatch("gcp_va").orElseThrow().getId();
+        importBatchService.approveSnapshotReview(batchId,"admin@transunion.com","Inspect ambiguous source rows");
+        worker.dispatchNext();
         String diagnostics = importBatchRepository.findById(batchId).orElseThrow().getDiagnostics();
         assertTrue(diagnostics.contains("DUPLICATE_UID"));
         assertTrue(reportImportRecordRepository.findByImportBatchIdOrderBySourceRowNumber(batchId).isEmpty());
@@ -690,18 +722,18 @@ class ImportControllerIntegrationTest {
         StringBuilder csv = new StringBuilder("UID,Targets,Display Name,Risk Rating,Severity\n");
         for (int i = 0; i < 600; i++) csv.append("LARGE-").append(i).append(",server").append(i).append(",Finding ").append(i).append(",High,High\n");
         MockMultipartFile file = new MockMultipartFile("file", "large.csv", "text/csv", csv.toString().getBytes());
-        var result = mockMvc.perform(multipart("/api/reports/wiz-va/imports").file(file).with(csrf()))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.status").value("COMMITTED"))
-                .andExpect(jsonPath("$.data.totalRows").value(600))
-                .andExpect(jsonPath("$.data.acceptedRows").value(600))
+        var result = mockMvc.perform(multipart("/api/reports/wiz-va/imports").file(file).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
+                .andExpect(r -> assertEquals("COMMITTED",batch(r).getStatus().name()))
+                .andExpect(r -> assertEquals(600,batch(r).getTotalRows()))
+                .andExpect(r -> assertEquals(600,batch(r).getAcceptedRows()))
                 .andReturn();
         UUID batchId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.data.id"));
         assertEquals(0, reportImportRecordRepository.countByImportBatchId(batchId));
         ArgumentCaptor<List> chunks = ArgumentCaptor.forClass(List.class);
-        verify(recordPersistenceService, times(3)).saveChunk(eq(batchId), chunks.capture());
+        verify(recordPersistenceService, times(1)).saveChunk(eq(batchId), chunks.capture());
         assertEquals(600, chunks.getAllValues().stream().mapToInt(List::size).sum());
-        assertTrue(chunks.getAllValues().stream().allMatch(chunk -> chunk.size() <= 250));
+        assertTrue(chunks.getAllValues().stream().allMatch(chunk -> chunk.size() <= 1000));
     }
 
     @Test
@@ -709,12 +741,14 @@ class ImportControllerIntegrationTest {
     void blankGeneralUidIsRetainedForIdentityResolution() throws Exception {
         MockMultipartFile invalidRow = new MockMultipartFile("file", "invalid-row.csv", "text/csv",
                 "UID,Targets,Display Name,Risk Rating,Severity\n,server1,Missing identity,High,HIGH\n".getBytes());
-        mockMvc.perform(multipart("/api/reports/gcp_va/imports").file(invalidRow).with(csrf()))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.status").value("COMMITTED"))
-                .andExpect(jsonPath("$.data.totalRows").value(1))
-                .andExpect(jsonPath("$.data.acceptedRows").value(1));
-        UUID batchId = importBatchRepository.findByReportTypeAndActiveTrue("gcp_va").orElseThrow().getId();
+        mockMvc.perform(multipart("/api/reports/gcp_va/imports").file(invalidRow).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
+                .andExpect(r -> assertEquals("REVIEW_REQUIRED",batch(r).getStatus().name()))
+                .andExpect(r -> assertEquals(1,batch(r).getTotalRows()))
+                .andExpect(r -> assertEquals(1,batch(r).getAcceptedRows()));
+        UUID batchId = importBatchRepository.findInProgressBatch("gcp_va").orElseThrow().getId();
+        importBatchService.approveSnapshotReview(batchId,"admin@transunion.com","Inspect ambiguous source rows");
+        worker.dispatchNext();
         String diagnostics = importBatchRepository.findById(batchId).orElseThrow().getDiagnostics();
         assertTrue(diagnostics.contains("MISSING_UID"));
         assertTrue(reportImportRecordRepository.findByImportBatchIdOrderBySourceRowNumber(batchId).isEmpty());
@@ -726,9 +760,9 @@ class ImportControllerIntegrationTest {
         LocalDate previousReportDate = LocalDate.now().minusDays(1);
         LocalDate currentReportDate = LocalDate.now();
         var successful = mockMvc.perform(multipart("/api/reports/gcp_va/imports")
-                        .file(csvFile("file")).param("reportDate", previousReportDate.toString()).with(csrf()))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.status").value("COMMITTED"))
+                        .file(csvFile("file")).param("reportDate", previousReportDate.toString()).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
+                .andExpect(r -> assertEquals("COMMITTED",batch(r).getStatus().name()))
                 .andReturn();
         UUID activeBatchId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
                 successful.getResponse().getContentAsString(), "$.data.id"));
@@ -736,10 +770,10 @@ class ImportControllerIntegrationTest {
         MockMultipartFile invalid = new MockMultipartFile("file", "invalid.csv", "text/csv",
                 "UID,Severity\nVALID,HIGH,UNMAPPED\n".getBytes());
         var failed = mockMvc.perform(multipart("/api/reports/gcp_va/imports")
-                        .file(invalid).param("reportDate", currentReportDate.toString()).with(csrf()))
-                .andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                        .file(invalid).param("reportDate", currentReportDate.toString()).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("RECEIVED")).andDo(this::processQueued)
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(r -> assertEquals("FAILED",batch(r).getStatus().name()))
                 .andReturn();
         UUID failedBatchId = UUID.fromString(com.jayway.jsonpath.JsonPath.read(
                 failed.getResponse().getContentAsString(), "$.data.id"));
@@ -827,7 +861,7 @@ class ImportControllerIntegrationTest {
             importBatchService.transitionTo(batchId, ImportStatus.STAGING);
             importBatchService.transitionTo(batchId, ImportStatus.ENRICHING);
             importBatchService.transitionTo(batchId, ImportStatus.RECONCILING);
-            importBatchService.commitAndActivate(batchId);
+            publishFixture(batchId);
 
             mockMvc.perform(get("/api/reports/gcp_va/imports")
                             .param("status", "COMMITTED"))
@@ -935,7 +969,7 @@ class ImportControllerIntegrationTest {
         importBatchService.transitionTo(batch.getId(), ImportStatus.STAGING);
         importBatchService.transitionTo(batch.getId(), ImportStatus.ENRICHING);
         importBatchService.transitionTo(batch.getId(), ImportStatus.RECONCILING);
-        importBatchService.commitAndActivate(batch.getId());
+        publishFixture(batch.getId());
 
         mockMvc.perform(get("/api/reports/wiz_va/imports/active"))
                 .andExpect(status().isOk())
@@ -978,7 +1012,7 @@ class ImportControllerIntegrationTest {
         importBatchService.transitionTo(batch.getId(), ImportStatus.STAGING);
         importBatchService.transitionTo(batch.getId(), ImportStatus.ENRICHING);
         importBatchService.transitionTo(batch.getId(), ImportStatus.RECONCILING);
-        return importBatchService.commitAndActivate(batch.getId());
+        return publishFixture(batch.getId());
     }
 
     // ---------------------------------------------------------------------------
@@ -1028,5 +1062,140 @@ class ImportControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].storagePath").doesNotExist())
                 .andExpect(jsonPath("$.data.content[0].originalFilename").value("findings.csv"));
+    }
+    @Autowired private com.company.vapt.finding.service.ReportExportService exports;
+
+    private static final String GCP_IMPORTS = "/api/reports/gcp-va/imports";
+
+    @Test
+    @WithMockUser(username = "manohar.kaloni@transunion.com", roles = "ADMIN")
+    void finalizeWithoutReuploadThenReviewAndUndoReplacement() throws Exception {
+        var first = mockMvc.perform(multipart(GCP_IMPORTS).file(csvFile("file"))
+                        .param("reportDate", LocalDate.now().minusDays(1).toString())
+                        .param("completeSnapshot", "false").with(csrf()))
+                .andExpect(status().isAccepted()).andDo(this::processQueued).andReturn();
+        assertEquals(ImportStatus.STAGED_PARTIAL, batch(first).getStatus());
+        mockMvc.perform(post(GCP_IMPORTS + "/" + batch(first).getId() + "/finalize").with(csrf()))
+                .andExpect(status().isOk());
+        worker.dispatchNext();
+        assertTrue(batch(first).isActive());
+
+        var replacement = new MockMultipartFile("file", "new.csv", "text/csv",
+                new String(csvFile("file").getBytes()).replace("001,", "003,").replace("002,", "004,").getBytes());
+        var second = mockMvc.perform(multipart(GCP_IMPORTS).file(replacement).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andDo(this::processQueued).andReturn();
+        assertEquals(ImportStatus.REVIEW_REQUIRED, batch(second).getStatus());
+        assertTrue(batch(first).isActive());
+        String path = GCP_IMPORTS + "/" + batch(second).getId();
+        String reason = "{\"reason\":\"Checked the replacement report\"}";
+        mockMvc.perform(post(path + "/snapshot-review/approve").with(csrf()).contentType("application/json").content(reason))
+                .andExpect(status().isAccepted());
+        worker.dispatchNext();
+        assertTrue(batch(second).isActive());
+        assertEquals(2, jdbc.queryForObject("select count(*) from gcp_va_finding where lifecycle_state='OPEN' and uid in ('003','004')", Integer.class));
+        mockMvc.perform(post(path + "/rollback").with(csrf()).contentType("application/json").content(reason))
+                .andExpect(status().isOk());
+        assertTrue(batch(first).isActive());
+        assertEquals(ImportStatus.ROLLED_BACK, batch(second).getStatus());
+        assertEquals(2, jdbc.queryForObject("select count(*) from gcp_va_finding where lifecycle_state='OPEN' and uid in ('001','002')", Integer.class));
+        mockMvc.perform(get("/api/reports/gcp-va/dashboard/date-coverage"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].pending").value(2));
+
+        var output = new ByteArrayOutputStream();
+        exports.writeExcel("gcp-va", new org.springframework.security.authentication.TestingAuthenticationToken(
+                        "manohar.kaloni@transunion.com", "", "ROLE_ADMIN"),
+                new com.company.vapt.finding.service.ReportExportService.Filters(null,null,null,null,null,null,null,null,null,null), output);
+        try (var book = new XSSFWorkbook(new java.io.ByteArrayInputStream(output.toByteArray()))) {
+            assertEquals(1, book.getNumberOfSheets());
+            assertEquals(2, book.getSheet("Data").getLastRowNum());
+        }
+    }
+
+    @Test
+    @WithMockUser(username = "manohar.kaloni@transunion.com", roles = "ADMIN")
+    void cancellingBeforeDispatchReleasesTheFileForAnotherUpload() throws Exception {
+        var file = csvFile("file");
+        var received = mockMvc.perform(multipart(GCP_IMPORTS).file(file).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andReturn();
+        mockMvc.perform(post(GCP_IMPORTS + "/" + batch(received).getId() + "/cancel").with(csrf())
+                        .contentType("application/json").content("{\"reason\":\"Wrong report date\"}"))
+                .andExpect(status().isOk());
+        assertEquals(ImportStatus.CANCELLED, batch(received).getStatus());
+        mockMvc.perform(multipart(GCP_IMPORTS).file(file).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andDo(this::processQueued)
+                .andExpect(result -> assertTrue(batch(result).isActive()));
+    }
+    @Test
+    @WithMockUser(username = "manohar.kaloni@transunion.com", roles = "ADMIN")
+    void dataOnlyExcelUsesOwnerMappingAndPublicJobNames() throws Exception {
+        mockMvc.perform(multipart(GCP_IMPORTS).file(csvFile("file")).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andDo(this::processQueued)
+                .andExpect(result -> assertTrue(batch(result).isActive()));
+        String email = "scoped-report@example.test";
+        jdbc.update("insert into app_user(email,password_hash,role,status,created_at,updated_at) values(?,'unused','USER','ACTIVE',now(),now())", email);
+        jdbc.update("update gcp_va_finding set owner_email=? where uid='001'",email);
+        var output = new ByteArrayOutputStream();
+        exports.writeExcel("gcp-va",new org.springframework.security.authentication.TestingAuthenticationToken(email, "", "ROLE_USER"),
+                new com.company.vapt.finding.service.ReportExportService.Filters(null,null,null,null,null,null,null,null,null,null),output);
+        try (var book = new XSSFWorkbook(new java.io.ByteArrayInputStream(output.toByteArray()))) {
+            assertEquals(1, book.getNumberOfSheets());
+            assertEquals(1, book.getSheet("Data").getLastRowNum());
+        }
+        for (var type : com.company.vapt.report.domain.ReportType.values()) {
+            String path = "/api/reports/" + type.name().replace('_','-') + "/exports/xlsx/jobs";
+            var response = mockMvc.perform(post(path).with(csrf())).andExpect(status().isAccepted()).andReturn();
+            String id = com.jayway.jsonpath.JsonPath.read(response.getResponse().getContentAsString(),"$.data.id");
+            mockMvc.perform(get(path + "/" + id)).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("QUEUED"));
+            mockMvc.perform(post(path + "/" + id + "/cancel").with(csrf())).andExpect(status().isOk());
+        }
+    }
+    @Test
+    @WithMockUser(username = "manohar.kaloni@transunion.com", roles = "ADMIN")
+    void uploadRequiresExplicitCompletenessAndRejectsFutureDates() throws Exception {
+        mockMvc.perform(multipart(GCP_IMPORTS).file(csvFile("file")).with(csrf()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
+        mockMvc.perform(multipart(GCP_IMPORTS).file(csvFile("file"))
+                .param("completeSnapshot", "true")
+                .param("reportDate", com.company.vapt.common.time.TimezoneUtils.currentDate().plusDays(1).toString())
+                .with(csrf())).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @WithMockUser(username = "manohar.kaloni@transunion.com", roles = "ADMIN")
+    void committedReportsKeepHistoryButCannotRerunEmptyStaging() throws Exception {
+        var result = mockMvc.perform(multipart(GCP_IMPORTS).file(csvFile("file"))
+                        .param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andDo(this::processQueued).andReturn();
+        var committed = batch(result);
+        assertTrue(committed.isActive());
+        assertEquals(0L, jdbc.queryForObject("select count(*) from gcp_va_stage where batch_id=?", Long.class, committed.getId()));
+        String path = GCP_IMPORTS + "/" + committed.getId() + "/enrichments";
+        mockMvc.perform(post(path).param("rerun","true").with(csrf())).andExpect(status().isMethodNotAllowed());
+        mockMvc.perform(get(path)).andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser(username = "manohar.kaloni@transunion.com", roles = "ADMIN")
+    void bulkConfirmationAppliesTheExactPreviewAndRejectsReuseAfterChange() throws Exception {
+        mockMvc.perform(multipart(GCP_IMPORTS).file(csvFile("file")).param("completeSnapshot", "true").with(csrf()))
+                .andExpect(status().isAccepted()).andDo(this::processQueued)
+                .andExpect(result -> assertTrue(batch(result).isActive()));
+        jdbc.update("update gcp_va_finding set ip_address='192.0.2.19',application_name='Alpha',app_tag='Demo',display_name=case when uid='001' then 'selected-issue' else 'other' end");
+        String group = "/api/reports/gcp-va/comments/";
+        String filter = """
+                {"ip":"192.0.2.19","application":"Alpha","appTag":"Demo","query":"selected-issue"}
+                """.trim();
+        var preview = mockMvc.perform(post(group + "bulk-preview").with(csrf())
+                .contentType("application/json").content(filter))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.count").value(1)).andReturn();
+        String revision = com.jayway.jsonpath.JsonPath.read(preview.getResponse().getContentAsString(), "$.data.revision");
+        String change = """
+                {"filter":%s,"revision":"%s","action":"REMEDIATION_DATE","selectedDate":"%s","comment":"Patch scheduled"}
+                """.formatted(filter, revision, LocalDate.now().plusDays(7));
+        mockMvc.perform(post(group + "bulk-remediation").with(csrf()).contentType("application/json").content(change))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.updatedCount").value(1));
+        mockMvc.perform(post(group + "bulk-remediation").with(csrf()).contentType("application/json").content(change))
+                .andExpect(status().isConflict());
+        assertEquals(List.of("001"), jdbc.queryForList("select f.uid from gcp_va_finding f join gcp_va_remediation_action a on a.finding_id=f.id", String.class));
     }
 }

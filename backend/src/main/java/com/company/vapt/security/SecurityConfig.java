@@ -77,7 +77,18 @@ public class SecurityConfig {
                 .csrfTokenRequestHandler(new SpaCsrfTokenRequestHandler())
                 .ignoringRequestMatchers("/actuator/**", "/api/auth/login", "/api/auth/logout")
             )
-            .exceptionHandling(ex -> ex.accessDeniedHandler((request,response,exception) -> {
+            .exceptionHandling(ex -> ex
+            .authenticationEntryPoint((request,response,exception) -> {
+                String correlationId=java.util.Optional.ofNullable(MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY)).orElse("unknown");
+                response.setStatus(401);
+                response.setContentType("application/json");
+                response.setCharacterEncoding("UTF-8");
+                response.getWriter().write(new ObjectMapper().writeValueAsString(Map.of(
+                        "success",false,
+                        "error",Map.of("code","UNAUTHORIZED","message","Authentication is required. Sign in and try again.","correlationId",correlationId),
+                        "timestamp",Instant.now().toString(),"correlationId",correlationId)));
+            })
+            .accessDeniedHandler((request,response,exception) -> {
                 var authentication=SecurityContextHolder.getContext().getAuthentication();
                 String principal=authentication==null?"ANONYMOUS":authentication.getName();
                 String authorities=authentication==null?"[]":authentication.getAuthorities().toString();

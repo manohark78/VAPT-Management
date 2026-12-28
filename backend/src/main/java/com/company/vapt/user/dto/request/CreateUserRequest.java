@@ -2,13 +2,16 @@ package com.company.vapt.user.dto.request;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 public class CreateUserRequest {
 
     @NotBlank(message = "Email is required")
+    @Size(max = 255)
     private String email;
 
     @NotBlank(message = "Full name is required")
+    @Size(max = 255)
     private String fullName;
 
     @Pattern(regexp = "ADMIN|USER|EXECUTIVE", message = "Role must be ADMIN, USER, or EXECUTIVE")

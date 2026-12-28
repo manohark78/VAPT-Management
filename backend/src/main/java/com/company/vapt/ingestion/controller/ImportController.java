@@ -13,12 +13,12 @@ import com.company.vapt.common.exception.ApiError;
 import com.company.vapt.common.exception.ResourceNotFoundException;
 import com.company.vapt.common.exception.ValidationException;
 import com.company.vapt.common.logging.CorrelationIdFilter;
-import com.company.vapt.common.time.TimezoneUtils;
 import com.company.vapt.common.observability.PerformanceTimer;
 import com.company.vapt.ingestion.dto.response.ImportBatchDetailDto;
 import com.company.vapt.ingestion.dto.response.ImportBatchDto;
 import com.company.vapt.ingestion.dto.response.ImportProgressDto;
 import com.company.vapt.ingestion.service.ImportBatchService;
+import com.company.vapt.ingestion.service.ReportIngestionService;
 import com.company.vapt.enrichment.repository.EnrichmentRunRepository;
 import com.company.vapt.finding.repository.FindingReconciliationRunRepository;
 import com.company.vapt.enrichment.entity.EnrichmentRun;
@@ -45,6 +45,9 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.multipart.MultipartFile;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -80,6 +83,7 @@ public class ImportController {
     private final ReportSectionRegistry reportSectionRegistry;
     private final EnrichmentRunRepository enrichmentRunRepository;
     private final FindingReconciliationRunRepository findingReconciliationRunRepository;
+    private final ReportIngestionService reportIngestionService;
 
     public ImportController(
             FileStorageService fileStorageService,
@@ -89,7 +93,8 @@ public class ImportController {
             ImportBatchStageRepository importBatchStageRepository,
             ReportSectionRegistry reportSectionRegistry,
             EnrichmentRunRepository enrichmentRunRepository,
-            FindingReconciliationRunRepository findingReconciliationRunRepository) {
+            FindingReconciliationRunRepository findingReconciliationRunRepository,
+            ReportIngestionService reportIngestionService) {
         this.fileStorageService = fileStorageService;
         this.importBatchService = importBatchService;
         this.performanceTimer = performanceTimer;
@@ -98,6 +103,7 @@ public class ImportController {
         this.reportSectionRegistry = reportSectionRegistry;
         this.enrichmentRunRepository = enrichmentRunRepository;
         this.findingReconciliationRunRepository = findingReconciliationRunRepository;
+        this.reportIngestionService = reportIngestionService;
     }
 
     // -------------------------------------------------------------------------
@@ -111,41 +117,14 @@ public class ImportController {
             @PathVariable("reportType") String sectionId,
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "reportDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate reportDate,
-            // Preserve older API clients as complete snapshots. The current UI sends an explicit checkbox value.
-            @RequestParam(value = "completeSnapshot", required = false, defaultValue = "true") boolean completeSnapshot,
+            @RequestParam("completeSnapshot") boolean completeSnapshot,
             Authentication authentication) {
 
         Instant startedAt = Instant.now();
         String result = "FAILURE";
-        ReportType reportType = reportSectionRegistry.resolve(sectionId);
         try {
-            LocalDate today = TimezoneUtils.currentDate();
-            if (reportDate != null && reportDate.isAfter(today)) throw new ValidationException("Report date cannot be in the future");
-            LocalDate effectiveReportDate = reportDate == null ? today : reportDate;
-            if (importBatchRepository.existsCompleteReportDate(reportType.name(), effectiveReportDate)) {
-                if (!completeSnapshot) {
-                    throw new ValidationException("Cannot upload a partial report after a complete report already exists for "
-                            + effectiveReportDate + ". The complete report has already reconciled findings for this date.");
-                }
-                throw new ValidationException("A complete report already exists for " + effectiveReportDate + ".");
-            }
-            if (effectiveReportDate.isBefore(today.minusDays(90))) {
-                log.warn("Report date is more than 90 days old: section={} reportDate={}",
-                        reportType.name(), effectiveReportDate);
-            }
-            var latestReportDate = importBatchRepository.findLatestCommittedReportDate(reportType.name());
-            if (latestReportDate.isPresent()) {
-                long daysBehind = java.time.temporal.ChronoUnit.DAYS.between(effectiveReportDate, latestReportDate.get());
-                if (daysBehind > 30 && daysBehind <= 90) {
-                    log.warn("operation=import.validation event=old_report_date status=WARNING reportType={} reportDate={} latestReportDate={} daysBehind={} message=Historical report-date ordering still applies",
-                            reportType.name(), effectiveReportDate, latestReportDate.get(), daysBehind);
-                }
-            }
-            if (latestReportDate.isPresent() && effectiveReportDate.isBefore(latestReportDate.get())) {
-                throw new ValidationException("Reports must be uploaded in report-date order. Historical report replay is not available yet.");
-            }
             ResponseEntity<ApiResponse<ImportBatchDto>> response = uploadImportInternal(sectionId, file,
-                    effectiveReportDate, completeSnapshot, authentication);
+                    reportDate, completeSnapshot, authentication);
             ImportBatchDto uploadedBatch = response.getBody() != null ? response.getBody().getData() : null;
             if (uploadedBatch != null && "FAILED".equals(uploadedBatch.status())) {
                 result = "FAILURE";
@@ -259,7 +238,7 @@ public class ImportController {
         batchPage = importBatchRepository.findByReportTypeAndStatusAndCompleteSnapshotOrderByCreatedAtDesc(
                 resolvedSectionId.name(), importStatus, completeOnly, pageable);
 
-        Page<ImportBatchDto> dtoPage = batchPage.map(ImportBatchDto::from);
+        Page<ImportBatchDto> dtoPage = batchPage.map(batch -> ImportBatchDto.from(batch, importBatchRepository.canRollBack(batch)));
         return ResponseEntity.ok(ApiResponse.ok(PageResponse.from(dtoPage), correlationId));
     }
 
@@ -277,7 +256,7 @@ public class ImportController {
 
         Optional<ImportBatch> activeBatch = importBatchService.getActiveBatch(resolvedSectionId);
 
-        ImportBatchDto dto = activeBatch.map(ImportBatchDto::from).orElse(null);
+        ImportBatchDto dto = activeBatch.map(batch -> ImportBatchDto.from(batch, importBatchRepository.canRollBack(batch))).orElse(null);
         return ResponseEntity.ok(ApiResponse.ok(dto, correlationId));
     }
 
@@ -320,8 +299,8 @@ public class ImportController {
             case VALIDATING -> message = "Validating report format and required columns.";
             case STAGING -> {
                 rowsTotal = Math.max(batch.getTotalRows(), batch.getRowsDone());
-                stagePercent = rowsTotal > 0 ? (int) Math.min(100, rowsProcessed * 100 / rowsTotal) : null;
-                message = "Staging " + rowsProcessed + " of " + rowsTotal + " rows.";
+                stagePercent = null; // File length is unknown until parsing finishes.
+                message = "Reading and validating source rows.";
             }
             case ENRICHING -> {
                 EnrichmentRun run = enrichmentRunRepository.findFirstByImportBatchIdAndStatusOrderByStartedAtDesc(
@@ -340,9 +319,28 @@ public class ImportController {
                     resolvedFindings = run.getMissingSnapshot();
                     stagePercent = rowsTotal > 0 ? (int) Math.min(100, rowsProcessed * 100 / rowsTotal) : null;
                 }
-                message = !processing ? "Reconciliation is paused. Resume it from Import history."
-                        : "Reconciling " + rowsProcessed + " of " + rowsTotal + " source rows.";
+                boolean baseline = !importBatchRepository.existsByReportTypeAndStatus(
+                        batch.getReportSection().getId(), ImportStatus.COMMITTED);
+                if (baseline) stage = "BASELINE";
+                if (!processing) {
+                    message = baseline ? "Baseline creation is paused. Resume it from Import history."
+                            : "Reconciliation is paused. Resume it from Import history.";
+                } else if (baseline) {
+                    if (run == null || rowsProcessed >= rowsTotal) {
+                        stagePercent = null;
+                        message = "Preparing baseline publication.";
+                    } else {
+                        message = "Creating the first findings baseline.";
+                    }
+                } else if (run == null || !"SOURCE".equals(run.getReconciliationPhase()) || rowsProcessed >= rowsTotal) {
+                    stagePercent = null;
+                    message = run == null ? "Preparing reconciliation." : "Checking missing findings and preparing publication.";
+                } else {
+                    message = "Reconciling source rows.";
+                }
             }
+            case REVIEW_REQUIRED -> message = "Approval required. Review the impact in Import history.";
+            case ROLLED_BACK -> message = "Report rolled back.";
             case COMMITTED -> message = "Report import completed successfully.";
             case FAILED -> message = "Report import failed. Review Import history for details.";
             case CANCELLED -> message = "Report import was cancelled.";
@@ -351,7 +349,7 @@ public class ImportController {
             default -> message = "Import processing is underway.";
         }
 
-        if (!processing && batch.getErrorMessage() != null) message = batch.getErrorMessage();
+        if (!processing && batch.getErrorMessage() != null) message += " " + batch.getErrorMessage();
         return ImportProgressDto.from(batch, stage, processing, message, rowsProcessed, rowsTotal,
                 resolvedFindings, stagePercent);
     }
@@ -389,11 +387,57 @@ public class ImportController {
     public ResponseEntity<ApiResponse<ImportBatchDto>> retryReconciliation(@PathVariable("reportType") String sectionId,
             @PathVariable UUID batchId) {
         ImportBatch batch = importBatchService.getBatch(batchId);
-        if (!sectionId.equals(batch.getReportSection().getId()))
+        if (!reportSectionRegistry.resolve(sectionId).name().equals(batch.getReportSection().getId()))
             throw new ResourceNotFoundException("ImportBatch", batchId.toString());
-        ImportBatch retried = reportIngestionService.resumeReconciliation(batchId);
+        ImportBatch retried = importBatchService.queueRetry(batchId);
         return ResponseEntity.ok(ApiResponse.ok(ImportBatchDto.from(retried), correlationId()));
     }
+
+    @PostMapping("/{batchId}/finalize")
+    public ApiResponse<ImportBatchDto> finalizePartials(@PathVariable String reportType,@PathVariable UUID batchId,Authentication auth) {
+        requireBatchInSection(reportType,batchId);
+        return ApiResponse.ok(ImportBatchDto.from(importBatchService.finalizePartials(batchId,auth.getName())),correlationId());
+    }
+
+    @PostMapping("/{batchId}/cancel")
+    public ApiResponse<ImportBatchDto> cancel(@PathVariable String reportType,@PathVariable UUID batchId,
+            @Valid @RequestBody SnapshotReviewRequest request,Authentication auth) {
+        requireBatchInSection(reportType,batchId);
+        return ApiResponse.ok(ImportBatchDto.from(importBatchService.cancelBatch(batchId,request.reason(),auth.getName())),correlationId());
+    }
+
+    @PostMapping("/{batchId}/rollback")
+    public ApiResponse<ImportBatchDto> rollback(@PathVariable String reportType,@PathVariable UUID batchId,
+            @Valid @RequestBody SnapshotReviewRequest request,Authentication auth) {
+        requireBatchInSection(reportType,batchId);
+        return ApiResponse.ok(ImportBatchDto.from(importBatchService.rollback(batchId,request.reason(),auth.getName())),correlationId());
+    }
+
+    @PostMapping("/{batchId}/snapshot-review/approve")
+    public ResponseEntity<ApiResponse<ImportBatchDto>> approveSnapshotReview(@PathVariable("reportType") String sectionId,
+            @PathVariable UUID batchId, @Valid @RequestBody SnapshotReviewRequest request, Authentication authentication) {
+        ImportBatch batch = requireBatchInSection(sectionId, batchId);
+        ImportBatch approved = importBatchService.approveSnapshotReview(batchId, authentication.getName(), request.reason());
+        return ResponseEntity.accepted().body(ApiResponse.ok(ImportBatchDto.from(approved), correlationId()));
+    }
+
+    @PostMapping("/{batchId}/snapshot-review/reject")
+    public ResponseEntity<ApiResponse<ImportBatchDto>> rejectSnapshotReview(@PathVariable("reportType") String sectionId,
+            @PathVariable UUID batchId, @Valid @RequestBody SnapshotReviewRequest request, Authentication authentication) {
+        requireBatchInSection(sectionId, batchId);
+        ImportBatch rejected = importBatchService.rejectSnapshotReview(batchId, authentication.getName(), request.reason());
+        reportIngestionService.discardRejectedSnapshot(batchId);
+        return ResponseEntity.ok(ApiResponse.ok(ImportBatchDto.from(rejected), correlationId()));
+    }
+
+    private ImportBatch requireBatchInSection(String sectionId, UUID batchId) {
+        ReportType section = reportSectionRegistry.resolve(sectionId);
+        if (!importBatchRepository.existsByIdAndReportType(batchId, section.name()))
+            throw new ResourceNotFoundException("ImportBatch", batchId.toString());
+        return importBatchService.getBatch(batchId);
+    }
+
+    public record SnapshotReviewRequest(@NotBlank @Size(max = 500) String reason) { }
 
     // -------------------------------------------------------------------------
     // Helpers

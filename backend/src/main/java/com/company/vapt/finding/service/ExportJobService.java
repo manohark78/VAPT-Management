@@ -3,6 +3,7 @@ package com.company.vapt.finding.service;
 import com.company.vapt.common.exception.ConflictException;
 import com.company.vapt.common.exception.ResourceNotFoundException;
 import com.company.vapt.common.exception.VaptException;
+import com.company.vapt.common.coordination.DatabaseAdvisoryLock;
 import com.company.vapt.ingestion.repository.ImportBatchRepository;
 import org.springframework.http.HttpStatus;
 import com.company.vapt.report.domain.ReportSectionRegistry;
@@ -47,19 +48,21 @@ public class ExportJobService {
     private final ReportExportService exports;
     private final ReportSectionRegistry sections;
     private final ImportBatchRepository batches;
+    private final DatabaseAdvisoryLock workerLock;
     private final Path root;
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicReference<UUID> activeJobId = new AtomicReference<>();
     private final ScheduledExecutorService heartbeatExecutor;
 
     public ExportJobService(JdbcTemplate jdbc, ReportExportService exports, ReportSectionRegistry sections,
-            ImportBatchRepository batches,
+            ImportBatchRepository batches, DatabaseAdvisoryLock workerLock,
             @Value("${vapt.export.storage-dir:./data/storage/exports}") String root,
             @Value("${vapt.export.heartbeat-interval-ms:30000}") long heartbeatIntervalMs) {
         this.jdbc = jdbc;
         this.exports = exports;
         this.sections = sections;
         this.batches = batches;
+        this.workerLock = workerLock;
         this.root = Path.of(root).toAbsolutePath().normalize();
         this.heartbeatExecutor = Executors.newSingleThreadScheduledExecutor(task -> {
             Thread thread = new Thread(task, "vapt-export-heartbeat");
@@ -101,15 +104,28 @@ public class ExportJobService {
     }
 
     public Optional<Job> find(UUID id, Authentication auth) {
-        List<Job> jobs = jdbc.query("select * from report_export_job where id=?", (rs, n) ->
+        List<Job> jobs = jdbc.query("select * from report_export_job where id=?", this::job,id);
+        return jobs.stream().filter(j->j.requestedBy().equalsIgnoreCase(auth.getName())).findFirst();
+    }
+
+    private Job job(java.sql.ResultSet rs,int n) throws java.sql.SQLException {
+        return
                 new Job(rs.getObject("id", UUID.class), rs.getString("report_type"), rs.getString("status"),
                         rs.getString("requested_by"), rs.getTimestamp("created_at").toInstant(),
-                        instant(rs, "started_at"), instant(rs, "completed_at"), rs.getString("error_message")), id);
-        if (jobs.isEmpty()) return Optional.empty();
-        Job job = jobs.getFirst();
-        boolean admin = auth.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
-        if (!job.requestedBy().equalsIgnoreCase(auth.getName()) && !admin) return Optional.empty();
-        return Optional.of(job);
+                        instant(rs, "started_at"), instant(rs, "completed_at"), rs.getString("error_message"),rs.getLong("rows_written"),instant(rs,"expires_at"));
+    }
+
+    public String canonical(String section) { return sections.resolve(section).name(); }
+
+    public List<Job> history(String section,Authentication auth) {
+        return jdbc.query("select * from report_export_job where requested_by=? and report_type=? order by created_at desc limit 25",
+                this::job,auth.getName(),canonical(section));
+    }
+
+    public void cancel(String section,UUID id,Authentication auth) {
+        if(jdbc.update("update report_export_job set status='CANCELLED',completed_at=current_timestamp "+
+                "where id=? and report_type=? and requested_by=? and status in ('RUNNING','QUEUED')",
+                id,canonical(section),auth.getName())!=1) throw new ConflictException("JOB_CHANGED","Refresh the download list.");
     }
 
     public InputStream download(UUID id, Authentication auth) throws java.io.IOException {
@@ -130,20 +146,28 @@ public class ExportJobService {
         UUID id = null;
         Path partial = null;
         Path target = null;
-        try {
+        try (DatabaseAdvisoryLock.Lease lease = workerLock.tryAcquire("vapt:export-worker")) {
+            if (lease == null) return;
             Instant now = Instant.now();
             List<UUID> claimed = jdbc.query("""
                     update report_export_job
                     set status='RUNNING', started_at=coalesce(started_at, ?), heartbeat_at=?
                     where id=(select id from report_export_job where status='QUEUED'
+                              and report_type not in (%s)
                               order by created_at for update skip locked limit 1)
                     returning id
-                    """, (rs, n) -> rs.getObject(1, UUID.class), Timestamp.from(now), Timestamp.from(now));
+                    """.formatted(ImportBatchRepository.busyReportTypesSql()), (rs, n) -> rs.getObject(1, UUID.class), Timestamp.from(now), Timestamp.from(now));
             if (claimed.isEmpty()) return;
             id = claimed.getFirst();
             activeJobId.set(id);
 
             Map<String, Object> data = jdbc.queryForMap("select * from report_export_job where id=?", id);
+            // A job may have been queued before an import started. Do not fail it or
+            // export across an active reconciliation; leave it queued for the next poll.
+            if (batches.findInProgressBatch(String.valueOf(data.get("report_type"))).isPresent()) {
+                jdbc.update("update report_export_job set status='QUEUED',started_at=null,heartbeat_at=null where id=? and status='RUNNING'", id);
+                return;
+            }
             String role = String.valueOf(data.get("actor_role"));
             Authentication auth = UsernamePasswordAuthenticationToken.authenticated(
                     String.valueOf(data.get("requested_by")), null,
@@ -158,7 +182,14 @@ public class ExportJobService {
             partial = root.resolve(id + ".xlsx.part");
             Files.deleteIfExists(partial);
             try (var output = Files.newOutputStream(partial)) {
-                exports.writeExcel(String.valueOf(data.get("report_type")), auth, filters, output);
+                exports.writeExcel(String.valueOf(data.get("report_type")), auth, filters, output,rows -> {
+                    // Use an independent connection so progress is visible while the cursor is open.
+                    try (var c=java.util.Objects.requireNonNull(jdbc.getDataSource()).getConnection();
+                            var update=c.prepareStatement("update report_export_job set rows_written=? where id=? and status='RUNNING'")) {
+                        update.setLong(1,rows); update.setObject(2,claimed.getFirst());
+                        if(update.executeUpdate()!=1) throw new java.util.concurrent.CancellationException();
+                    } catch(java.sql.SQLException e) { throw new IllegalStateException("Export progress unavailable",e); }
+                });
             }
             try {
                 Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -169,6 +200,8 @@ public class ExportJobService {
             int completedRows = jdbc.update("update report_export_job set status='COMPLETED',completed_at=?,heartbeat_at=?,expires_at=?,file_path=?,error_message=null where id=? and status='RUNNING'",
                     Timestamp.from(completed), Timestamp.from(completed), Timestamp.from(completed.plus(RETENTION)), target.toString(), id);
             if (completedRows != 1) throw new IllegalStateException("Export job lost its running status before publication");
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            deleteQuietly(partial);
         } catch (Exception failure) {
             log.error("Export job failed: jobId={} errorType={}", id, failure.getClass().getSimpleName(), failure);
             deleteQuietly(partial);
@@ -205,11 +238,11 @@ public class ExportJobService {
     }
 
     private void expireJobs() {
-        List<String> expired = jdbc.query("select file_path from report_export_job where status='COMPLETED' and coalesce(expires_at,completed_at + interval '24 hours')<=? and file_path is not null",
+        // Publish EXPIRED and detach the file path atomically before filesystem cleanup,
+        // so new downloads cannot start against a file being removed.
+        List<String> expired = jdbc.query("update report_export_job set status='EXPIRED',file_path=null where status='COMPLETED' and coalesce(expires_at,completed_at + interval '24 hours')<=? and file_path is not null returning file_path",
                 (rs, n) -> rs.getString(1), Timestamp.from(Instant.now()));
         for (String path : expired) deleteQuietly(Path.of(path));
-        jdbc.update("update report_export_job set status='EXPIRED',file_path=null where status='COMPLETED' and coalesce(expires_at,completed_at + interval '24 hours')<=?",
-                Timestamp.from(Instant.now()));
     }
 
     private void deleteQuietly(Path path) {
@@ -238,5 +271,5 @@ public class ExportJobService {
     }
 
     public record Job(UUID id, String reportType, String status, String requestedBy, Instant createdAt,
-            Instant startedAt, Instant completedAt, String errorMessage) { }
+            Instant startedAt, Instant completedAt, String errorMessage, long rowsWritten, Instant expiresAt) { }
 }

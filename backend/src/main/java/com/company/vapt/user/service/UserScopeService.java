@@ -14,7 +14,8 @@ import com.company.vapt.user.repository.AppUserRepository;
 import com.company.vapt.user.repository.UserScopeRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.security.access.AccessDeniedException;
+import com.company.vapt.enrichment.service.TargetClassifier;
+import com.company.vapt.report.domain.ReportType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
@@ -36,6 +37,9 @@ public class UserScopeService {
     private final AuditService auditService;
     private final AccountActivationService activationService;
     private final JdbcTemplate jdbc;
+    private final TargetClassifier targets;
+    private final org.springframework.context.ApplicationEventPublisher events;
+    public record MappedOwnerCreated(long id, String email) {}
     @Value("${vapt.security.allowed-email-domain:transunion.com}") private String allowedEmailDomain;
 
     public UserScopeService(AppUserRepository userRepository,
@@ -43,13 +47,15 @@ public class UserScopeService {
                             PasswordEncoder passwordEncoder,
                             AuditService auditService,
                             AccountActivationService activationService,
-                            JdbcTemplate jdbc) {
+                            JdbcTemplate jdbc, TargetClassifier targets, org.springframework.context.ApplicationEventPublisher events) {
         this.userRepository = userRepository;
         this.userScopeRepository = userScopeRepository;
         this.passwordEncoder = passwordEncoder;
         this.auditService = auditService;
         this.activationService = activationService;
         this.jdbc = jdbc;
+        this.targets = targets;
+        this.events = events;
     }
 
     @Transactional(readOnly = true)
@@ -89,6 +95,14 @@ public class UserScopeService {
         return new AdminCreatedUserDto(mapUserToDto(saved),token.activationPath(),token.expiresAt());
     }
 
+    @Transactional(readOnly=true)
+    public boolean hasFindingAccess(Long userId, String section, java.util.UUID findingId) {
+        String table = com.company.vapt.report.domain.ReportType.valueOf(section).name() + "_finding";
+        return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from " + table
+                + " f where f.id=? and f.lifecycle_state<>'WITHDRAWN' and "
+                + FindingScope.predicate("f","?","?") + ")", Boolean.class, findingId, userId, userId));
+    }
+
     /** Creates regular pending accounts for valid, CMDB-mapped associate emails. */
     @Transactional
     public int provisionMappedOwnerUsers(List<String> mappedEmails) {
@@ -100,15 +114,17 @@ public class UserScopeService {
             String email=candidate.trim().toLowerCase(java.util.Locale.ROOT);
             if (!email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$") || email.equals("unidentified")) continue;
             if (!domain.isBlank() && !email.endsWith("@"+domain)) continue;
+            if (userRepository.findByEmail(email).isPresent()) continue;
             byte[] randomPassword=new byte[48]; new java.security.SecureRandom().nextBytes(randomPassword);
             String passwordHash=passwordEncoder.encode(java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(randomPassword));
-            Instant now=Instant.now();
+            java.sql.Timestamp now=java.sql.Timestamp.from(Instant.now());
             List<Long> ids=jdbc.query("insert into app_user(email,password_hash,full_name,role,status,created_at,updated_at) "
                             + "values(?,?,?,'USER','PENDING',?,?) on conflict(email) do nothing returning id",
                     (rs,row)->rs.getLong(1),email,passwordHash,email,now,now);
             if (ids.isEmpty()) continue;
             auditService.record("SYSTEM","SYSTEM","OWNER_USER_AUTO_PROVISION","USER",String.valueOf(ids.get(0)),
                     "Created a pending regular account from a CMDB owner email mapping");
+            events.publishEvent(new MappedOwnerCreated(ids.getFirst(), email));
             created++;
         }
         return created;
@@ -133,6 +149,19 @@ public class UserScopeService {
 
         if (ip == null && app == null) {
             throw new ValidationException("At least an IP address or an application name must be provided to define a scope");
+        }
+
+        if (ip != null) {
+            if (ip.length() > 45 || !ip.matches("[0-9A-Fa-f:.]+") || !"IP".equals(targets.classify(ip))) {
+                throw new ValidationException("Enter a valid IPv4 or IPv6 address.");
+            }
+            if (!knownScopeValue(ip, true)) {
+                throw new ValidationException("IP address not found in active CMDB or report findings. Check the exact address.");
+            }
+        }
+        if (app != null && (app.length() > 1000 || app.chars().anyMatch(Character::isISOControl)
+                || !knownScopeValue(app, false))) {
+            throw new ValidationException("Enter an application name from active CMDB or report findings.");
         }
 
         UserScope scope = new UserScope(user, ip, app);
@@ -169,49 +198,18 @@ public class UserScopeService {
         log.info("Admin {} removed scope ID {} from user ID {}", adminActorId, scopeId, userId);
     }
 
-    @Transactional(readOnly = true)
-    public boolean hasAccess(Long userId, String ipAddress, String applicationName) {
-        return hasAccess(userId, ipAddress, applicationName, null);
-    }
-
-    @Transactional(readOnly = true)
-    public boolean hasAccess(Long userId, String ipAddress, String applicationName, String ownerEmail) {
-        AppUser user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("AppUser", String.valueOf(userId)));
-
-        // ADMIN has universal access
-        if ("ADMIN".equalsIgnoreCase(user.getRole())) {
-            return true;
-        }
-
-        if (ownerEmail != null && !ownerEmail.isBlank()
-                && ownerEmail.trim().equalsIgnoreCase(user.getEmail().trim())) {
-            return true;
-        }
-
-        List<UserScope> scopes = userScopeRepository.findByUserId(userId);
-        if (scopes.isEmpty()) {
-            return false;
-        }
-
-        // Check if caller's scopes match either IP or Application
-        for (UserScope scope : scopes) {
-            boolean ipMatch = scope.getIpAddress() != null && scope.getIpAddress().equalsIgnoreCase(ipAddress);
-            boolean appMatch = scope.getApplicationName() != null && scope.getApplicationName().equalsIgnoreCase(applicationName);
-
-            if (ipMatch || appMatch) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    public void enforceAccess(Long userId, String ipAddress, String applicationName) {
-        if (!hasAccess(userId, ipAddress, applicationName)) {
-            log.warn("Access denied: User {} lacks scope for IP: {}, App: {}", userId, ipAddress, applicationName);
-            throw new AccessDeniedException("Access denied: You do not have permissions for the requested asset or application");
-        }
+    // Explicit IP and application grants are additive. Check each independently
+    // against published findings or the currently active inventory before granting.
+    private boolean knownScopeValue(String value, boolean ip) {
+        String column = ip ? "ip_address" : "application_name";
+        String inventory = ip ? "asset_inventory" : "application_inventory";
+        String reports = java.util.Arrays.stream(ReportType.values())
+                .map(t -> "select " + column + " from " + t.name() + "_finding where lifecycle_state <> 'WITHDRAWN'")
+                .collect(Collectors.joining(" union all "));
+        String sql = "select exists(select 1 from (select i." + column + " from " + inventory
+                + " i join cmdb_import_batch b on b.id=i.version_id where b.stage='ACTIVE' and b.status='READY'"
+                + " union all " + reports + ") candidates where lower(" + column + ")=lower(?))";
+        return Boolean.TRUE.equals(jdbc.queryForObject(sql, Boolean.class, value));
     }
 
     private AuthUserDto mapUserToDto(AppUser user) {

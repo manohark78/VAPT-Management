@@ -10,6 +10,9 @@ import { ActivateAccountPage } from '../../features/auth/ActivateAccountPage';
 import { ChangePasswordDialog } from '../../features/auth/ChangePasswordDialog';
 import { APPSEC_REPORT_ID, isReportType, REPORT_SECTIONS } from '../../features/reports/reportTypes';
 
+import { cibilLogo } from '../../styles/brand';
+import { ThemeToggle } from '../../styles/Theme';
+
 interface ShellProps {
   children?: React.ReactNode;
 }
@@ -27,7 +30,32 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
     return isReportType(section) ? section : 'REPORT_SECTIONS';
   });
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 900px)').matches);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [desktopOpen, setDesktopOpen] = useState(true);
+  const sidebarOpen = compact ? mobileOpen : desktopOpen;
+
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 900px)');
+    const sync = () => {
+      setCompact(query.matches);
+      setMobileOpen(false);
+    };
+    query.addEventListener('change', sync);
+    return () => query.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileOpen(false);
+        document.getElementById('navigation-toggle')?.focus();
+      }
+    };
+    window.addEventListener('keydown', dismiss);
+    return () => window.removeEventListener('keydown', dismiss);
+  }, [mobileOpen]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -124,7 +152,7 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
     if (reportSections.some((section) => section.id === sectionId)) params.set('tab', 'Dashboard');
     window.history.pushState({ section: sectionId }, '', `${window.location.pathname}?${params.toString()}`);
     setActiveSection(sectionId);
-    setSidebarOpen(false);
+    setMobileOpen(false);
   };
 
   return (
@@ -134,38 +162,39 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
         <div className="app-header-brand">
           <button
             type="button"
+            id="navigation-toggle"
+            aria-controls="primary-navigation"
             className="app-menu-toggle"
             aria-label={sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={sidebarOpen}
-            onClick={() => setSidebarOpen((open) => !open)}
+            onClick={() => compact ? setMobileOpen(!mobileOpen) : setDesktopOpen(!desktopOpen)}
           >
             ☰
           </button>
-          <span className="brand-badge">VAPT</span>
+          <img className="app-brand-logo" src={cibilLogo} alt="TransUnion CIBIL" width="150" height="40" />
           <div className="app-header-title-group">
             <h1 className="app-header-title">VAPT Management Platform</h1>
-            <span className="app-header-subtitle">Enterprise Security Governance</span>
           </div>
         </div>
 
         <div className="app-header-meta">
           <span className="header-health">
-            <span>System:</span>
             <span className={`health-dot ${health === 'UP' ? 'is-up' : 'is-down'}`} aria-hidden="true" />
-            <strong>{health}</strong>
+            <strong>{health === 'UP' ? 'System online' : health === 'Checking...' ? 'Checking system' : 'System unavailable'}</strong>
           </span>
 
           <span className="header-divider" aria-hidden="true" />
 
           <span className="header-user">
             <span className="header-user-name" title={`${currentUser.fullName} (${currentUser.email})`}>
-              {currentUser.fullName} ({currentUser.email})
+              {currentUser.fullName}
             </span>
             <span className={`role-pill ${currentUser.role === 'ADMIN' ? 'is-admin' : 'is-user'}`}>
               {currentUser.role}
             </span>
           </span>
 
+          <ThemeToggle />
           <button type="button" className="header-action-btn" onClick={() => setChangePasswordOpen(true)}>
             Change password
           </button>
@@ -180,18 +209,18 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
         <div
           className={`sidebar-backdrop${sidebarOpen ? ' is-open' : ''}`}
           aria-hidden="true"
-          onClick={() => setSidebarOpen(false)}
+          onClick={() => setMobileOpen(false)}
         />
 
         {/* Left Sidebar */}
-        <aside className={`app-sidebar${sidebarOpen ? ' is-open' : ''}`} aria-label="Primary navigation">
-          <button
+        <aside id="primary-navigation" aria-hidden={!sidebarOpen} className={`app-sidebar${sidebarOpen ? ' is-open' : ''}`} aria-label="Primary navigation">
+          {currentUser.role !== 'USER' && <button
             type="button"
             className={`sidebar-link sidebar-link-bold ${activeSection === 'EXECUTIVE' ? 'active' : ''}`}
             onClick={() => navigateToSection('EXECUTIVE')}
           >
             Executive Summary
-          </button>
+          </button>}
           <button
             type="button"
             className={`sidebar-link sidebar-link-bold ${activeSection === 'REPORT_SECTIONS' ? 'active' : ''}`}
@@ -247,7 +276,7 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
             <AdminUsersPage />
           ) : activeSection.startsWith('CMDB') && currentUser.role === 'ADMIN' ? (
             <CmdbManagementPage focusDatasetId={activeSection.split(':')[1]} />
-          ) : activeSection === 'EXECUTIVE' ? (
+          ) : activeSection === 'EXECUTIVE' && currentUser.role !== 'USER' ? (
             <ExecutiveDashboardPage sections={reportSections} onSelect={navigateToSection} />
           ) : activeSection === 'REPORT_SECTIONS' ? (
             <ReportSectionsPage sections={reportSections} onSelect={navigateToSection} />
@@ -292,7 +321,7 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
                 <div className="report-notice">
                   <h4>Your Permitted Asset/Application Scopes</h4>
                   {currentUser.scopes.length === 0 ? (
-                    <p className="muted">No asset scopes mapped yet. Contact an administrator.</p>
+                    <p className="muted">No manual scopes. Your Owner, CM5 and CM6 mappings still apply.</p>
                   ) : (
                     <ul className="cmdb-version-list">
                       {currentUser.scopes.map((s) => (

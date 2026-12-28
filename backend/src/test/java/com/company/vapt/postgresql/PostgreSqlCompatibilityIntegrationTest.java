@@ -35,13 +35,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * Runs against a real PostgreSQL instance when VAPT_PG_TEST=true is set on UAT/server.
  */
-@SpringBootTest
+@SpringBootTest(properties = {"vapt.import.worker-poll-ms=3600000", "vapt.export.worker-poll-ms=3600000"})
 @AutoConfigureMockMvc
 @ActiveProfiles("integration-test")
 @EnabledIfEnvironmentVariable(named = "VAPT_PG_TEST", matches = "true")
 class PostgreSqlCompatibilityIntegrationTest {
 
     @Autowired MockMvc mvc;
+    @Autowired com.company.vapt.ingestion.service.ImportJobWorker worker;
     @Autowired CmdbManagementService cmdb;
     @Autowired FindingReadRepository findingReads;
     @Autowired FindingRemediationActionRepository remediations;
@@ -56,7 +57,7 @@ class PostgreSqlCompatibilityIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin@transunion.com", roles = "ADMIN")
+    @WithMockUser(username = "manohar.kaloni@transunion.com", roles = "ADMIN")
     void migrationsRepositoriesFiltersCommentsRemediationAndBatchActivationWorkOnPostgreSql() throws Exception {
         importCmdb("OWNER_EMAIL_MAPPING", "Preferred Name,Associate's Email,CM4,CM5,CM6\nAlice,alice@example.test,Org4,Org5,Org6\n");
         importCmdb("SERVER", "Host,IP Address,Name,Tu_AppName,Environment,OwnedBy,Application ID,Public Facing Application\npg01,10.99.0.1,pg01.example.test,PgApp,Prod,Alice,APP-PG,Yes\n");
@@ -67,7 +68,7 @@ class PostgreSqlCompatibilityIntegrationTest {
                 "APPLICATION_INVENTORY",
                 new MockMultipartFile("file", "duplicate-app-inventory.csv", "text/csv",
                         "ApplicationId,Plan Application Owner 1\nAPP-PG-2,Owner Two\n".getBytes(StandardCharsets.UTF_8)),
-                LocalDate.now(), "admin@transunion.com"));
+                LocalDate.now(), "manohar.kaloni@transunion.com"));
 
         String longDetails = "PostgreSQL large-text round-trip marker ".repeat(1200);
         LocalDate reportDate = LocalDate.now();
@@ -75,15 +76,20 @@ class PostgreSqlCompatibilityIntegrationTest {
                 ("Display name,Type,Risk Score,Risk Rating,Compliance Status,Date Created (UTC),First found (UTC),Last found (UTC),Reintroduced date,UID,Results,Targets\n"
                         + "CVE-2026-0001: Postgres TLS check,Vulnerability,9.0,Critical,Out of SLA,2026-11-01T00:00:00Z,2026-11-01T00:00:00Z,2026-11-29T00:00:00Z,,PG-UID-1,\"" + longDetails + "\",pg01\n")
                         .getBytes(StandardCharsets.UTF_8));
-        mvc.perform(multipart("/api/reports/internal_va/imports").file(report)
-                        .param("reportDate", reportDate.toString()).with(csrf()))
-                .andExpect(status().isCreated())
+        var accepted = mvc.perform(multipart("/api/reports/internal-va/imports").file(report)
+                        .param("reportDate", reportDate.toString()).param("completeSnapshot","true").with(csrf()))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.status").value("RECEIVED")).andReturn();
+        String batchId = com.jayway.jsonpath.JsonPath.read(accepted.getResponse().getContentAsString(), "$.data.id");
+        worker.dispatchNext();
+        mvc.perform(get("/api/reports/internal-va/imports/" + batchId))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("COMMITTED"));
 
         MockMultipartFile duplicateReportDate = new MockMultipartFile("file", "internal-pg-duplicate-date.csv", "text/csv",
                 "UID,Display name\nPG-UID-2,Duplicate report date test\n".getBytes(StandardCharsets.UTF_8));
-        mvc.perform(multipart("/api/reports/internal_va/imports").file(duplicateReportDate)
-                        .param("reportDate", reportDate.toString()).with(csrf()))
+        mvc.perform(multipart("/api/reports/internal-va/imports").file(duplicateReportDate)
+                        .param("reportDate", reportDate.toString()).param("completeSnapshot","true").with(csrf()))
                 .andExpect(status().isBadRequest());
 
         // Exercise native SQL queries with null and non-null parameters on PostgreSQL
@@ -122,30 +128,27 @@ class PostgreSqlCompatibilityIntegrationTest {
                 null, null, null, null, null, null, null, null);
         assertNotNull(summary);
 
-        // Comment create, edit, revision history, and soft delete
+        // Create a finding-specific comment and remediation action.
         var reportRow = pageAll.getContent().get(0);
         assertNotNull(reportRow.appTag(), "report row must have its derived AppTag for the Comments API");
         String commentBody = JsonMapper.builder().build().writeValueAsString(Map.of(
                 "ipAddress", reportRow.ipAddress(), "applicationName", reportRow.applicationName(),
                 "appTag", reportRow.appTag(), "findingId", findingId, "text", "Initial PG comment"));
-        mvc.perform(post("/api/reports/internal_va/comments").with(csrf())
-                        .contentType("application/json").content(commentBody))
-                .andExpect(status().isCreated());
         mvc.perform(post("/api/findings/" + findingId + "/remediation").with(csrf())
-                        .contentType("application/json").content("{\"action\":\"REMEDIATED\"}"))
+                        .contentType("application/json").content("{\"action\":\"REMEDIATED\",\"comment\":\"Initial PG comment\"}"))
                 .andExpect(status().isOk());
     }
 
     @SuppressWarnings("unchecked")
     private void importCmdb(String dataset, String csv) {
         MockMultipartFile file = new MockMultipartFile("file", dataset + ".csv", "text/csv", csv.getBytes(StandardCharsets.UTF_8));
-        Map<String, Object> draft = cmdb.beginUpload(dataset, file, "admin@transunion.com");
+        Map<String, Object> draft = cmdb.beginUpload(dataset, file, "manohar.kaloni@transunion.com");
         List<Map<String, Object>> candidates = (List<Map<String, Object>>) draft.get("candidates");
         Map<String, Object> first = candidates.get(0);
         cmdb.confirm(UUID.fromString(draft.get("id").toString()),
                 ((Number) first.get("sheetIndex")).intValue(),
                 ((Number) first.get("headerRow")).intValue(),
                 (Map<String, Integer>) first.get("suggestedMapping"),
-                "admin@transunion.com");
+                "manohar.kaloni@transunion.com");
     }
 }

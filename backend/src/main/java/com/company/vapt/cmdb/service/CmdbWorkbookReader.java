@@ -22,16 +22,28 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /** Streams CSV/XLS/XLSX rows. Excel worksheet rows are decoded with POI event models. */
+@org.springframework.stereotype.Component
 final class CmdbWorkbookReader {
+    private final com.company.vapt.workbook.UploadRowLimit rowLimit;
+
+    CmdbWorkbookReader(com.company.vapt.workbook.UploadRowLimit rowLimit) {
+        this.rowLimit=rowLimit;
+    }
     private static final int MAX_COLUMNS=512;
-    void read(Path file,String ignoredExtension,Consumer<RowData> consumer){
+    void read(Path file,String ignoredExtension,Consumer<RowData> target){
+        long[] rows={0};
+        Consumer<RowData> consumer = row -> {
+            // Sheet announcements have row number -1 and do not consume a row.
+            if (row.rowNumber() >= 0) rowLimit.check(++rows[0]);
+            target.accept(row);
+        };
         String detected = WorkbookReader.detectFormat(file);
         if(detected.equals(".csv")){readCsv(file,consumer);return;}
         if(detected.equals(".xlsx")){readXlsx(file,consumer);return;}
         readXls(file,consumer);
     }
     private void readCsv(Path path,Consumer<RowData> out){
-        try(CSVParser parser=CSVFormat.DEFAULT.parse(new InputStreamReader(java.nio.file.Files.newInputStream(path),StandardCharsets.UTF_8))){
+        try(CSVParser parser=CSVFormat.DEFAULT.builder().setIgnoreEmptyLines(false).build().parse(new InputStreamReader(java.nio.file.Files.newInputStream(path),StandardCharsets.UTF_8))){
             int row=0;for(CSVRecord record:parser){if(record.size()>MAX_COLUMNS)throw new IllegalArgumentException("CSV column limit exceeded");List<String> values=new ArrayList<>(record.size());record.forEach(values::add);out.accept(new RowData(0,"CSV",row++,values));}
         }catch(IOException e){throw new IllegalArgumentException("Could not read CSV file",e);}
     }
@@ -40,12 +52,14 @@ final class CmdbWorkbookReader {
             XSSFReader reader=new XSSFReader(pkg);StylesTable styles=reader.getStylesTable();SharedStrings strings=new ReadOnlySharedStringsTable(pkg);DataFormatter formatter=new DataFormatter(Locale.ROOT);
             XSSFReader.SheetIterator sheets=reader.getSheetIterator();int sheetIndex=0;
             while(sheets.hasNext()){try(InputStream sheet=sheets.next()){String name=sheets.getSheetName();out.accept(new RowData(sheetIndex,name,-1,List.of()));XSSFHandler handler=new XSSFHandler(sheetIndex,name,out);XMLReader xml=XMLHelper.newXMLReader();xml.setContentHandler(new XSSFSheetXMLHandler(styles,strings,handler,formatter,false));xml.parse(new InputSource(sheet));}sheetIndex++;}
-        }catch(Exception e){throw new IllegalArgumentException("Could not stream XLSX workbook",e);}
+        }catch(com.company.vapt.workbook.UploadRowLimit.Exceeded limit){throw limit;}
+        catch(Exception e){throw new IllegalArgumentException("Could not stream XLSX workbook",e);}
     }
     private void readXls(Path path,Consumer<RowData> out){
         try(POIFSFileSystem fs=new POIFSFileSystem(path.toFile(),true)){
             HSSFRows rows=new HSSFRows(out);MissingRecordAwareHSSFListener missing=new MissingRecordAwareHSSFListener(rows);FormatTrackingHSSFListener formatting=new FormatTrackingHSSFListener(missing,Locale.ROOT);rows.formatting=formatting;HSSFRequest request=new HSSFRequest();request.addListenerForAllRecords(formatting);new HSSFEventFactory().processWorkbookEvents(request,fs);rows.finish();
-        }catch(Exception e){throw new IllegalArgumentException("Could not stream XLS workbook",e);}
+        }catch(com.company.vapt.workbook.UploadRowLimit.Exceeded limit){throw limit;}
+        catch(Exception e){throw new IllegalArgumentException("Could not stream XLS workbook",e);}
     }
     record RowData(int sheetIndex,String sheetName,int rowNumber,List<String> values){}
     private static final class XSSFHandler implements XSSFSheetXMLHandler.SheetContentsHandler{

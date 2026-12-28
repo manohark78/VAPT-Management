@@ -91,7 +91,7 @@ public class ReportToCmdbEnrichmentService {
 
     /** Called by the import state machine while the batch is at ENRICHING. */
     public EnrichmentRun enrichNewImport(UUID batchId, String sectionId, String actor) {
-        EnrichmentRun run = coordinator.start(batchId, sectionId, actor, false, false);
+        EnrichmentRun run = coordinator.start(batchId, sectionId, actor);
         if ("FAILED".equals(run.getStatus())) {
             countRun(sectionId, "FAILURE");
             throw new ImportProcessingException("ENRICHING", run.getDiagnosticCode(), run.getDiagnosticMessage());
@@ -103,23 +103,6 @@ public class ReportToCmdbEnrichmentService {
                     completed.getDiagnosticMessage());
         }
         return completed;
-    }
-
-    /**
-     * Admin-only backfill/rerun entry point; it never changes the report import's
-     * active pointer.
-     */
-    public EnrichmentRun enrichCommittedImport(UUID batchId, String sectionId, String actor, boolean rerun) {
-        EnrichmentRun run = coordinator.start(batchId, sectionId, actor, true, rerun);
-        if ("FAILED".equals(run.getStatus())) {
-            countRun(sectionId, "FAILURE");
-            return run;
-        }
-        try {
-            execute(run);
-        } catch (ImportProcessingException expectedFailure) {
-            /* failure details are persisted on the run */ }
-        return runs.findById(run.getId()).orElseThrow();
     }
 
     private void execute(EnrichmentRun run) {
@@ -142,16 +125,9 @@ public class ReportToCmdbEnrichmentService {
         UniversalCmdbCache.PrimedCache primedCache = null;
         try {
             stage = "CACHE_PRIME";
-            if (run.getServerVersionId() != null)
-                indexService.ensureIndexed(run.getServerVersionId());
-            if (run.getNetworkVersionId() != null)
-                indexService.ensureIndexed(run.getNetworkVersionId());
-            if (run.getGcpVersionId() != null)
-                indexService.ensureIndexed(run.getGcpVersionId());
-            if (run.getOwnerEmailMappingVersionId() != null)
-                indexService.ensureIndexed(run.getOwnerEmailMappingVersionId());
-            if (run.getApplicationInventoryVersionId() != null)
-                indexService.ensureIndexed(run.getApplicationInventoryVersionId());
+            for (UUID versionId : UniversalCmdbCache.requiredVersions(run)) {
+                indexService.ensureIndexed(versionId);
+            }
 
             primedCache = universalCmdbCache.prime(run);
             accumulate(durations, "CACHE_PRIME", stageStarted);
@@ -163,7 +139,7 @@ public class ReportToCmdbEnrichmentService {
                 List<ReportImportRecord> page = reportRecords
                         .findByImportBatchIdAndSourceRowNumberGreaterThanOrderBySourceRowNumberAsc(
                                 run.getImportBatch().getId(), lastRow,
-                                org.springframework.data.domain.PageRequest.of(0, 5000));
+                                org.springframework.data.domain.PageRequest.of(0, dbCapabilities.getEnrichmentPageSize()));
                 accumulate(durations, "LOAD_SOURCE_ROWS", stageStarted);
                 if (page.isEmpty()) break;
                 lastRow = page.getLast().getSourceRowNumber();
@@ -380,6 +356,7 @@ public class ReportToCmdbEnrichmentService {
             serverTargets = primedCache.resolveTargets(targetVersionId, targetInputs);
         }
 
+        Map<UUID, Map<String, Object>> decodedRecords = new HashMap<>();
         List<Work> work = new ArrayList<>(contexts.size());
         if ("appsec_findings_pt".equals(sectionId)) {
             for (SourceContext context : contexts) {
@@ -392,7 +369,7 @@ public class ReportToCmdbEnrichmentService {
             Map<UUID, CmdbRecord> invData = loadRecords(work, "server", primedCache);
             for (Work item : work) {
                 if (item.serverMatch.uniqueCandidate() != null) {
-                    item.server = decodeRecord(invData.get(item.serverMatch.uniqueCandidate().recordId()));
+                    item.server = decodedRecords.computeIfAbsent(item.serverMatch.uniqueCandidate().recordId(), id -> decodeRecord(invData.get(id)));
                 }
             }
         } else {
@@ -402,7 +379,7 @@ public class ReportToCmdbEnrichmentService {
             Map<UUID, CmdbRecord> invData = loadRecords(work, "server", primedCache);
             for (Work item : work) {
                 if (item.serverMatch.uniqueCandidate() != null) {
-                    item.server = decodeRecord(invData.get(item.serverMatch.uniqueCandidate().recordId()));
+                    item.server = decodedRecords.computeIfAbsent(item.serverMatch.uniqueCandidate().recordId(), id -> decodeRecord(invData.get(id)));
                 }
             }
         }
@@ -431,7 +408,42 @@ public class ReportToCmdbEnrichmentService {
         Map<UUID, CmdbRecord> ownerEmailMappingData = loadRecords(work, "owner", primedCache);
         for (Work item : work) {
             if (item.ownerMatch.uniqueCandidate() != null) {
-                item.ownerEmailMapping = decodeRecord(ownerEmailMappingData.get(item.ownerMatch.uniqueCandidate().recordId()));
+                item.ownerEmailMapping = decodedRecords.computeIfAbsent(item.ownerMatch.uniqueCandidate().recordId(), id -> decodeRecord(ownerEmailMappingData.get(id)));
+            }
+        }
+
+        // Resolve hierarchy names against the same pinned directory as the primary owner.
+        // Only touch decoded owner records once per chunk, never the shared cache.
+        if (run.getOwnerEmailMappingVersionId()!=null && !ownerEmailMappingData.isEmpty()) {
+            Set<String> names=new HashSet<>();
+            for (UUID id:ownerEmailMappingData.keySet()) {
+                for (String level:List.of("CM5","CM6")) {
+                    String raw=field(decodedRecords.get(id),level);
+                    if (raw==null || raw.contains("@") || UNIDENTIFIED.equalsIgnoreCase(raw.trim())) continue;
+                    String key=normalizer.normalize("Preferred Name",raw);
+                    if (key!=null) names.add(key);
+                }
+            }
+            if(!names.isEmpty()){
+                var matches=primedCache.resolve(run.getOwnerEmailMappingVersionId(),"Preferred Name",names);
+                Set<UUID> ids=new HashSet<>();
+                for (var match:matches.values()) if(match.uniqueCandidate()!=null) ids.add(match.uniqueCandidate().recordId());
+                var records=primedCache.getRecords(ids);
+                for(UUID id:ownerEmailMappingData.keySet()){
+                    var mapping=decodedRecords.get(id);
+                    for(String level:List.of("CM5","CM6")){
+                        String raw=field(mapping,level);
+                        if(raw==null || raw.contains("@") || UNIDENTIFIED.equalsIgnoreCase(raw.trim())) continue;
+                        String key=normalizer.normalize("Preferred Name",raw);
+                        var match=key==null?null:matches.get(key);
+                        if(match==null) continue;
+                        if("AMBIGUOUS".equals(match.status())) mapping.put(level,UNIDENTIFIED);
+                        if(match.uniqueCandidate()==null) continue;
+                        UUID person=match.uniqueCandidate().recordId();
+                        String address=field(decodedRecords.computeIfAbsent(person,k->decodeRecord(records.get(k))),"Email");
+                        if(address!=null && address.contains("@")) mapping.put(level,address.trim());
+                    }
+                }
             }
         }
 
@@ -452,7 +464,7 @@ public class ReportToCmdbEnrichmentService {
             Map<UUID, CmdbRecord> appData = loadRecords(work, "application", primedCache);
             for (Work item : work) {
                 if (item.applicationMatch.uniqueCandidate() != null) {
-                    item.applicationInventory = decodeRecord(appData.get(item.applicationMatch.uniqueCandidate().recordId()));
+                    item.applicationInventory = decodedRecords.computeIfAbsent(item.applicationMatch.uniqueCandidate().recordId(), id -> decodeRecord(appData.get(id)));
                 }
             }
         }

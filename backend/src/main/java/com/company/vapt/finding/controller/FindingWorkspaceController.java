@@ -15,6 +15,7 @@ import com.company.vapt.common.response.PageResponse;
 import com.company.vapt.common.logging.CorrelationIdFilter;
 import com.company.vapt.finding.dto.response.*;
 import com.company.vapt.finding.service.FindingWorkspaceService;
+import com.company.vapt.finding.repository.FindingReadRepository;
 import com.company.vapt.finding.service.FindingWorkflowService;
 import com.company.vapt.finding.service.ReportReconciliationService;
 import com.company.vapt.finding.entity.FindingRemediationAction;
@@ -57,6 +58,24 @@ public class FindingWorkspaceController {
             @RequestParam(required=false) String publicFacing) {
         return ResponseEntity.ok(ApiResponse.ok(unifiedDashboard.getFullDashboard(sectionId, auth, application,
                 appTag, riskRating, compliance, environment, asset, publicFacing), correlation()));
+    }
+
+    @GetMapping("/api/reports/{reportType}/dashboard/date-coverage")
+    public ApiResponse<List<com.company.vapt.finding.repository.FindingReadRepository.DateCoverage>> dateCoverage(
+            @PathVariable String reportType,Authentication auth,@RequestParam(required=false) String application,
+            @RequestParam(required=false) String appTag,@RequestParam(required=false) String riskRating,
+            @RequestParam(required=false) String compliance,@RequestParam(required=false) String environment,
+            @RequestParam(required=false) String asset,@RequestParam(required=false) String publicFacing) {
+        return ApiResponse.ok(workspace.coverage(reportType,auth,application,appTag,riskRating,compliance,environment,asset,publicFacing),correlation());
+    }
+
+    @GetMapping("/api/reports/{reportType}/dashboard/date-coverage/findings")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
+    public ApiResponse<List<FindingReadRepository.CoverageFinding>> coverageFindings(
+            @PathVariable String reportType, Authentication auth, @ModelAttribute FindingReadRepository.CoverageQuery query,
+            @RequestParam(required=false) String email, @RequestParam String owner, @RequestParam String app,
+            @RequestParam String metric, @RequestParam(defaultValue="0") int page) {
+        return ApiResponse.ok(workflow.coverageFindings(reportType,auth,query,email,owner,app,metric,page),correlation());
     }
 
     @GetMapping("/api/reports/{reportType}/dashboard/summary")
@@ -144,13 +163,6 @@ public class FindingWorkspaceController {
             @RequestParam(required=false) String environment,@RequestParam(required=false) String query) {
         return ResponseEntity.ok(ApiResponse.ok(workspace.commentGroups(sectionId,auth,page,size,ip,application,appTag,riskRating,severity,compliance,environment,query),correlation()));
     }
-@PostMapping("/api/reports/{reportType}/comments")
-    @PreAuthorize("hasAnyRole('ADMIN','USER')")
-    public ResponseEntity<ApiResponse<FindingCommentDto>> addComment(@PathVariable("reportType") String sectionId,Authentication auth,
-            @RequestHeader("Idempotency-Key") UUID idempotencyKey,@Valid @RequestBody CommentRequest request) {
-        var saved=workflow.addComment(sectionId,request.ipAddress(),request.applicationName(),request.appTag(),request.findingId(),request.text(),idempotencyKey,auth);
-        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(saved,correlation()));
-    }
     @PutMapping("/api/findings/comments/{commentId}")
     @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<FindingCommentDto>> editComment(@PathVariable UUID commentId, Authentication auth, @Valid @RequestBody EditCommentRequest request) {
@@ -179,7 +191,7 @@ public class FindingWorkspaceController {
     @PostMapping("/api/findings/{findingId}/remediation")
     @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<RemediationDto>> remediation(@PathVariable UUID findingId,Authentication auth,@Valid @RequestBody RemediationRequest request) {
-        FindingRemediationAction a=workflow.updateRemediation(findingId,request.action(),request.selectedDate(),request.expectedActionId(),auth);
+        FindingRemediationAction a=workflow.updateRemediation(findingId,request.action(),request.selectedDate(),request.expectedActionId(),request.comment(),request.commentKey(),auth);
         unifiedDashboard.invalidate(a.getFinding().getReportSection().getId());
         return ResponseEntity.ok(ApiResponse.ok(new RemediationDto(a.getId(),findingId,
                 FindingRemediationAction.apiActionType(a.getActionType()),a.getSelectedDate(),a.getActorUserId(),a.getCreatedAt()),correlation()));
@@ -189,12 +201,17 @@ public class FindingWorkspaceController {
     public ResponseEntity<ApiResponse<UUID>> remediationVersion(@PathVariable UUID findingId,Authentication auth) {
         return ResponseEntity.ok(ApiResponse.ok(workflow.currentRemediationVersion(findingId,auth),correlation()));
     }
+    @PostMapping("/api/reports/{reportType}/comments/bulk-preview")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
+    public ApiResponse<FindingWorkflowService.BulkPreview> preview(@PathVariable String reportType,
+            @Valid @RequestBody FindingWorkflowService.BulkFilter filter,Authentication auth) {
+        return ApiResponse.ok(workflow.preview(reportType,filter,auth),correlation());
+    }
     @PostMapping("/api/reports/{reportType}/comments/bulk-remediation")
     @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<BulkRemediationDto>> bulkRemediation(@PathVariable("reportType") String sectionId,
             Authentication auth, @Valid @RequestBody BulkRemediationRequest request) {
-        int updated = workflow.bulkUpdateRemediationForGroup(sectionId, request.ip(), request.application(),
-                request.appTag(), request.riskRating(), request.action(), request.selectedDate(), request.comment(), auth);
+        int updated = workflow.bulkUpdateRemediationForGroup(sectionId,request.filter(),request.revision(),request.action(), request.selectedDate(), request.comment(), auth);
         unifiedDashboard.invalidate(sectionId);
         return ResponseEntity.ok(ApiResponse.ok(new BulkRemediationDto(updated), correlation()));
     }
@@ -203,13 +220,21 @@ public class FindingWorkspaceController {
     public ResponseEntity<ApiResponse<List<FindingHistoryItemDto>>> findingHistory(@PathVariable UUID findingId,Authentication auth) {
         return ResponseEntity.ok(ApiResponse.ok(workflow.history(findingId,auth),correlation()));
     }
+    @GetMapping("/api/reports/{reportType}/rca-queue")
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
+    public ApiResponse<List<com.company.vapt.finding.repository.FindingRcaRepository.RcaTask>> rcaQueue(
+            @PathVariable String reportType, Authentication auth, @RequestParam(defaultValue="0") int page,
+            @RequestParam(defaultValue="false") boolean reviewOnly) {
+        return ApiResponse.ok(workflow.rcaQueue(reportType,auth,page,reviewOnly),correlation());
+    }
+
     @PostMapping("/api/findings/{findingId}/rca")
     @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<FindingRcaDto>> submitRca(@PathVariable UUID findingId,Authentication auth,@Valid @RequestBody RcaRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(workflow.submitRca(findingId,request.narrative(),auth),correlation()));
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(workflow.submitRca(findingId,request.reopenEventId(),request.cause(),request.correction(),request.prevention(),request.targetDate(),auth),correlation()));
     }
-    @PostMapping("/api/admin/findings/{findingId}/rca/{rcaId}/review")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping({"/api/findings/{findingId}/rca/{rcaId}/review", "/api/admin/findings/{findingId}/rca/{rcaId}/review"})
+    @PreAuthorize("hasAnyRole('ADMIN','USER')")
     public ResponseEntity<ApiResponse<FindingRcaDto>> reviewRca(@PathVariable UUID findingId,@PathVariable UUID rcaId,Authentication auth,@Valid @RequestBody RcaReviewRequest request) {
         return ResponseEntity.ok(ApiResponse.ok(workflow.reviewRca(findingId,rcaId,request.approve(),request.note(),auth),correlation()));
     }
@@ -222,14 +247,17 @@ public class FindingWorkspaceController {
 
     private String correlation(){String id=MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY);return id==null?"unknown":id;}
     public record EditCommentRequest(@NotBlank @Size(max=10000) String text, @jakarta.validation.constraints.NotNull Long version) { }
-    public record CommentRequest(@NotBlank String ipAddress,@NotBlank String applicationName,@NotBlank String appTag,UUID findingId,@NotBlank @Size(max=10000) String text) { }
-    public record RemediationRequest(@NotBlank String action,LocalDate selectedDate,UUID expectedActionId) { }
-    public record BulkRemediationRequest(String ip, String application, @NotBlank String appTag,
-            String riskRating, String action, LocalDate selectedDate,
-            @jakarta.validation.constraints.Size(max=10000) String comment) { }
+    public record RemediationRequest(@NotBlank String action,LocalDate selectedDate,UUID expectedActionId,@NotBlank @Size(max=10000) String comment,UUID commentKey) { }
+    public record BulkRemediationRequest(@Valid @jakarta.validation.constraints.NotNull FindingWorkflowService.BulkFilter filter,
+            @jakarta.validation.constraints.NotNull UUID revision, @NotBlank String action, LocalDate selectedDate,
+            @NotBlank @jakarta.validation.constraints.Size(max=10000) String comment) { }
     public record BulkRemediationDto(int updatedCount) { }
-    public record RcaRequest(@NotBlank @Size(max=10000) String narrative) { }
-    public record RcaReviewRequest(boolean approve,@Size(max=1000) String note) { }
+    public record RcaRequest(@jakarta.validation.constraints.NotNull UUID reopenEventId,
+                             @NotBlank @Size(max=3900) String cause,
+                             @NotBlank @Size(max=2900) String correction,
+                             @NotBlank @Size(max=2900) String prevention,
+                             @jakarta.validation.constraints.NotNull LocalDate targetDate) { }
+    public record RcaReviewRequest(@jakarta.validation.constraints.NotNull Boolean approve,@Size(max=1000) String note) { }
     public record CloseRequest(@NotBlank @Size(max=500) String reason) { }
     public record RemediationDto(UUID id,UUID findingId,String action,LocalDate selectedDate,String actorUserId,Instant createdAt) { }
 }

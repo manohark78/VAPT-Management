@@ -3,6 +3,7 @@ package com.company.vapt.enrichment.cache;
 import com.company.vapt.cmdb.entity.CmdbRecord;
 import com.company.vapt.cmdb.repository.CmdbRecordRepository;
 import com.company.vapt.enrichment.entity.EnrichmentRun;
+import com.company.vapt.report.domain.ReportType;
 import com.company.vapt.enrichment.service.CmdbLookupNormalizer;
 import com.company.vapt.enrichment.service.CmdbLookupResolver;
 import com.company.vapt.enrichment.service.HostnameMatcher;
@@ -48,12 +49,7 @@ public class UniversalCmdbCache {
      */
     public PrimedCache prime(EnrichmentRun run) {
         long started = System.nanoTime();
-        Set<UUID> versionIds = new LinkedHashSet<>();
-        addIfNonNull(versionIds, run.getServerVersionId());
-        addIfNonNull(versionIds, run.getNetworkVersionId());
-        addIfNonNull(versionIds, run.getGcpVersionId());
-        addIfNonNull(versionIds, run.getOwnerEmailMappingVersionId());
-        addIfNonNull(versionIds, run.getApplicationInventoryVersionId());
+        Set<UUID> versionIds = requiredVersions(run);
 
         Map<UUID, Map<String, Map<String, CmdbLookupResolver.MatchSet>>> lookupsByVersion = new HashMap<>();
         Map<UUID, CmdbRecord> recordsById = new HashMap<>();
@@ -124,6 +120,24 @@ public class UniversalCmdbCache {
                 totalMs);
     }
 
+    public static Set<UUID> requiredVersions(EnrichmentRun run) {
+        Set<UUID> ids = new LinkedHashSet<>();
+        ReportType type = ReportType.valueOf(run.getReportType());
+        switch (type) {
+            case internal_va -> {
+                addIfNonNull(ids, run.getServerVersionId());
+                addIfNonNull(ids, run.getNetworkVersionId());
+                addIfNonNull(ids, run.getGcpVersionId());
+            }
+            case verizon_network_pt -> addIfNonNull(ids, run.getNetworkVersionId());
+            case appsec_findings_pt -> { }
+            default -> addIfNonNull(ids, run.getGcpVersionId());
+        }
+        addIfNonNull(ids, run.getOwnerEmailMappingVersionId());
+        if (type != ReportType.appsec_findings_pt) addIfNonNull(ids, run.getApplicationInventoryVersionId());
+        return ids;
+    }
+
     private static void addIfNonNull(Set<UUID> set, UUID id) {
         if (id != null) set.add(id);
     }
@@ -155,6 +169,7 @@ public class UniversalCmdbCache {
     public static final class PrimedCache {
         private final Map<UUID, Map<String, Map<String, CmdbLookupResolver.MatchSet>>> lookupsByVersion;
         private final Map<UUID, CmdbRecord> recordsById;
+        private final Map<UUID, Set<String>> fqdnLabels;
         private final CmdbLookupNormalizer normalizer;
         private final HostnameNormalizer hostnameNormalizer;
         private final long primeDurationMs;
@@ -168,6 +183,16 @@ public class UniversalCmdbCache {
                 HostnameNormalizer hostnameNormalizer,
                 long primeDurationMs) {
             this.lookupsByVersion = lookupsByVersion;
+            Map<UUID, Set<String>> labels = new HashMap<>();
+            lookupsByVersion.forEach((id, lookup) -> {
+                Set<String> theseLabels = new HashSet<>();
+                for (String fqdn : lookup.getOrDefault("FQDN", Map.of()).keySet()) {
+                    int dot = fqdn.indexOf('.');
+                    if (dot >= 0) theseLabels.add(fqdn.substring(0, dot));
+                }
+                labels.put(id, theseLabels);
+            });
+            this.fqdnLabels = labels;
             this.recordsById = recordsById;
             this.normalizer = normalizer;
             this.hostnameNormalizer = hostnameNormalizer;
@@ -224,8 +249,7 @@ public class UniversalCmdbCache {
                 } else if ("UNMATCHED".equals(match.status()) && HostnameMatcher.isFqdn(norm)) {
                     String configuredHost = hostnameNormalizer.registrableHost(norm);
                     String firstLabel = HostnameMatcher.firstLabel(norm);
-                    boolean conflictingFqdn = fqdnMap.keySet().stream()
-                            .anyMatch(value -> value.startsWith(firstLabel + "."));
+                    boolean conflictingFqdn = fqdnLabels.getOrDefault(versionId, Set.of()).contains(firstLabel);
                     String fallbackHost = configuredHost != null ? configuredHost
                             : (conflictingFqdn ? null : firstLabel);
                     if (fallbackHost != null) {

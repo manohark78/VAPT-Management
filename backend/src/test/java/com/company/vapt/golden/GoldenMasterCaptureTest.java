@@ -48,7 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Expected hostname outcomes are written from spec section 4.3, and assert that
  * matches use only an exact hostname or the first FQDN label.
  */
-@SpringBootTest
+@SpringBootTest(properties = "vapt.import.worker-poll-ms=3600000")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class GoldenMasterCaptureTest {
@@ -57,6 +57,7 @@ class GoldenMasterCaptureTest {
     private static final Path STORAGE_ROOT = createTempStorage();
 
     @Autowired private MockMvc mvc;
+    @Autowired private com.company.vapt.ingestion.service.ImportJobWorker worker;
     @Autowired private CmdbManagementService cmdb;
     @Autowired private EnrichmentRunRepository runs;
     @Autowired private ReportRecordEnrichmentRepository enrichmentResults;
@@ -85,20 +86,21 @@ class GoldenMasterCaptureTest {
         importCmdb(golden.resolve("application_inventory.csv"), datasetWithKeyField("ApplicationId"));
         importCmdb(golden.resolve("owner_email_mapping.csv"), "OWNER_EMAIL_MAPPING");
 
-        Map<String, ReportType> currentSections = currentSectionAdapters();
         Map<String, UUID> batchByReport = new LinkedHashMap<>();
         int reportIndex = 0;
         for (String reportType : List.of("internal_va", "gcp_va", "wiz_va", "verizon_network_pt",
                 "verizon_gcp_pt", "appsec_findings_pt")) {
-            ReportType currentSection = currentSections.get(reportType);
+            ReportType currentSection = ReportType.valueOf(reportType);
             byte[] bytes = Files.readAllBytes(golden.resolve(reportType + ".csv"));
             var response = mvc.perform(MockMvcRequestBuilders.multipart(
                             "/api/reports/" + currentSection.name() + "/imports")
                     .file(new MockMultipartFile("file", reportType + ".csv", "text/csv", bytes))
-                    .param("reportDate", LocalDate.now().minusDays(20L - reportIndex++).toString())
+                    .param("completeSnapshot","true").param("reportDate", LocalDate.now().minusDays(20L - reportIndex++).toString())
                     .with(SecurityMockMvcRequestPostProcessors.user(ADMIN).roles("ADMIN"))
                     .with(csrf()))
-                    .andExpect(status().isCreated())
+                    .andExpect(status().isAccepted())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.status").value("RECEIVED"))
+                .andDo(result -> worker.dispatchNext())
                     .andReturn();
             String responseBody = response.getResponse().getContentAsString(StandardCharsets.UTF_8);
             UUID batchId = UUID.fromString(JSON.readTree(responseBody).path("data").path("id").asText());
@@ -169,17 +171,6 @@ class GoldenMasterCaptureTest {
                 .findFirst().orElseThrow().name();
     }
 
-    private Map<String, ReportType> currentSectionAdapters() {
-        Map<String, ReportType> map = new LinkedHashMap<>();
-        ReportType[] values = ReportType.values();
-        map.put("gcp_va", values[0]);
-        map.put("internal_va", java.util.Arrays.stream(values).filter(v -> v.getDisplayName().contains("Internal")).findFirst().orElseThrow());
-        map.put("wiz_va", java.util.Arrays.stream(values).filter(v -> v.getDisplayName().equals("Wiz")).findFirst().orElseThrow());
-        map.put("verizon_network_pt", java.util.Arrays.stream(values).filter(v -> v.getDisplayName().contains("Network")).findFirst().orElseThrow());
-        map.put("verizon_gcp_pt", java.util.Arrays.stream(values).filter(v -> v.getDisplayName().contains("GCP")).findFirst().orElseThrow());
-        map.put("appsec_findings_pt", java.util.Arrays.stream(values).filter(v -> v.getDisplayName().startsWith("AppSec")).findFirst().orElseThrow());
-        return map;
-    }
 
     private Map<String, Object> capturedRow(ReportRecordEnrichment row) {
         Map<String, Object> captured = new LinkedHashMap<>();

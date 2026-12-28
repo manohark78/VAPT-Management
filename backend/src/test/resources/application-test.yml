@@ -1,6 +1,4 @@
 spring:
-  profiles:
-    active: dev
   datasource:
     url: jdbc:postgresql://localhost:5432/postgres
     driver-class-name: org.postgresql.Driver
@@ -16,6 +14,11 @@ spring:
     clean-disabled: true
 
 vapt:
+  # Integration tests explicitly dispatch the worker after observing the 202 response.
+  import:
+    worker-poll-ms: 3600000
+  export:
+    worker-poll-ms: 3600000
   embedded-postgres:
     data-directory: ./target/test-embedded-postgres-data
     port: 0

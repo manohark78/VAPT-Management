@@ -10,7 +10,7 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.util.Locale;
 
-/** PostgreSQL capabilities used to size import, enrichment, and JDBC batches. */
+/** PostgreSQL detection and bounded enrichment sizing. */
 @Component
 public class DatabaseCapabilities {
     public enum DatabaseType { POSTGRESQL }
@@ -20,17 +20,18 @@ public class DatabaseCapabilities {
     private final DataSource dataSource;
     private final int enrichmentThreads;
     private final int chunkSize;
-    private final int jdbcBatchSize;
+    private final int pageSize;
 
     public DatabaseCapabilities(
             DataSource dataSource,
             @Value("${vapt.performance.enrichment.postgres-threads:4}") int enrichmentThreads,
             @Value("${vapt.performance.enrichment.postgres-chunk-size:2000}") int chunkSize,
-            @Value("${vapt.performance.jdbc.postgres-batch-size:1000}") int jdbcBatchSize) {
+            @Value("${vapt.performance.enrichment.postgres-page-size:0}") int pageSize) {
         this.dataSource = dataSource;
-        this.enrichmentThreads = Math.max(1, enrichmentThreads);
-        this.chunkSize = Math.max(100, chunkSize);
-        this.jdbcBatchSize = Math.max(50, jdbcBatchSize);
+        this.enrichmentThreads = Math.clamp(enrichmentThreads, 1, 16);
+        this.chunkSize = Math.clamp(chunkSize, 100, 5000);
+        this.pageSize = pageSize > 0 ? Math.clamp(pageSize, 5000, 10000)
+                : Math.clamp(this.enrichmentThreads * this.chunkSize, 5000, 10000);
     }
 
     @PostConstruct
@@ -43,13 +44,16 @@ public class DatabaseCapabilities {
         } catch (Exception exception) {
             throw new IllegalStateException("Unable to verify the required PostgreSQL database", exception);
         }
-        log.info("Database detected: PostgreSQL - Applying optimizations (enrichmentThreads={}, chunkSize={}, jdbcBatchSize={})",
-                enrichmentThreads, chunkSize, jdbcBatchSize);
+        log.info("Database detected: PostgreSQL (enrichmentThreads={}, chunkSize={}, pageSize={})",
+                enrichmentThreads, chunkSize, getEnrichmentPageSize());
     }
 
     public DatabaseType getType() { return DatabaseType.POSTGRESQL; }
     public boolean isPostgreSQL() { return true; }
     public int getOptimalEnrichmentThreads() { return enrichmentThreads; }
     public int getOptimalChunkSize() { return chunkSize; }
-    public int getOptimalJdbcBatchSize() { return jdbcBatchSize; }
+    public int getEnrichmentPageSize() {
+        return pageSize;
+    }
+
 }

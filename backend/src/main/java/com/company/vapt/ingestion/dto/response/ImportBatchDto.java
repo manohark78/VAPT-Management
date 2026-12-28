@@ -7,6 +7,7 @@ import com.company.vapt.ingestion.entity.ImportBatch;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
+import java.util.Map;
 
 /**
  * Public DTO for an import batch summary.
@@ -23,6 +24,7 @@ public record ImportBatchDto(
         String fileExtension,
         String status,
         boolean active,
+        boolean rollbackAvailable,
         boolean completeSnapshot,
         int totalRows,
         int acceptedRows,
@@ -32,9 +34,14 @@ public record ImportBatchDto(
         Instant startedAt,
         Instant completedAt,
         LocalDate reportDate,
-        boolean multiPart
+        boolean multiPart,
+        Map<String, Object> snapshotReview
 ) {
     public static ImportBatchDto from(ImportBatch entity) {
+        return from(entity, false);
+    }
+
+    public static ImportBatchDto from(ImportBatch entity, boolean rollbackAvailable) {
         return new ImportBatchDto(
                 entity.getId(),
                 entity.getReportSection().getId(),
@@ -45,6 +52,7 @@ public record ImportBatchDto(
                 entity.getSourceFile().getFileExtension(),
                 entity.getStatus().name(),
                 entity.isActive(),
+                rollbackAvailable,
                 entity.isCompleteSnapshot(),
                 entity.getTotalRows(),
                 entity.getAcceptedRows(),
@@ -54,8 +62,25 @@ public record ImportBatchDto(
                 entity.getStartedAt(),
                 entity.getCompletedAt(),
                 entity.getReportDate(),
-                isMultiPart(entity.getDiagnostics())
+                isMultiPart(entity.getDiagnostics()),
+                snapshotReview(entity.getDiagnostics())
         );
+    }
+
+    private static Map<String, Object> snapshotReview(String diagnostics) {
+        if (diagnostics == null || diagnostics.isBlank()) return null;
+        try {
+            var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+            Map<String, Object> root = mapper.readValue(diagnostics,
+                    mapper.getTypeFactory().constructMapType(Map.class, String.class, Object.class));
+            Object value = root.get("snapshotReview");
+            if (value instanceof Map<?, ?> map) {
+                Map<String, Object> result = new java.util.LinkedHashMap<>();
+                map.forEach((key, item) -> result.put(String.valueOf(key), item));
+                return result;
+            }
+        } catch (Exception ignored) { }
+        return null;
     }
 
     private static boolean isMultiPart(String diagnostics) {

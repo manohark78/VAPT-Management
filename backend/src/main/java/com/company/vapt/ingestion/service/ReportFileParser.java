@@ -5,6 +5,7 @@ import com.company.vapt.finding.entity.Finding;
 import com.company.vapt.ingestion.storage.FileStorageService;
 import com.company.vapt.report.domain.ReportType;
 import com.company.vapt.workbook.WorkbookReader;
+import com.company.vapt.workbook.UploadRowLimit;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
@@ -68,6 +69,8 @@ public class ReportFileParser {
             Map.entry("uid", "UID"),
             Map.entry("results", "Results"),
             Map.entry("targets", "Targets"),
+            Map.entry("port", "Port"),
+            Map.entry("hostname", "Hostname"),
             Map.entry("severity", "Severity")
     );
     private static final Map<String, String> APPSEC_FIELDS = Map.of(
@@ -75,10 +78,35 @@ public class ReportFileParser {
             "title", "Title", "severity", "Severity", "detailed finding description", "Detailed Finding Description",
             "public facing application", "Public Facing Application");
 
+    // Keep source columns distinct from derived, mapped and workflow values. A raw field
+    // named CM5, for instance, must never be interpreted as an approved CMDB mapping.
+    private static final Set<String> RESERVED_FIELDS = Set.of(
+            "apptag", "apptags", "apptagsfindings", "ipaddress", "asset", "environment",
+            "tuappname", "ownedby", "email", "cm4", "cm5", "cm6", "applicationid",
+            "planapplicationowner1", "planapplicationowner2", "publicfacingapplication",
+            "primaryowner", "remediationdate", "remediationstatus", "remediationaction",
+            "latestcomment", "comment", "commentby", "commentat", "owneremail", "primaryowneremail");
+
     private final FileStorageService fileStorageService;
 
+    private final UploadRowLimit rowLimit;
+
     public ReportFileParser(FileStorageService fileStorageService) {
+        this(fileStorageService, new UploadRowLimit(UploadRowLimit.DEFAULT));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ReportFileParser(FileStorageService fileStorageService, UploadRowLimit rowLimit) {
         this.fileStorageService = fileStorageService;
+        this.rowLimit = rowLimit;
+    }
+
+    private void checkRows(long rows) {
+        try {
+            rowLimit.check(rows);
+        } catch (UploadRowLimit.Exceeded limit) {
+            throw new ImportProcessingException("VALIDATING", "TOO_MANY_ROWS", limit.getMessage());
+        }
     }
 
     public void parse(ReportType sectionId, String storagePath, String extension,
@@ -155,6 +183,7 @@ public class ReportFileParser {
             List<String> rawHeaders = null;
             while (iterator.hasNext() && scanned < HEADER_SCAN_LIMIT) {
                 CSVRecord record = iterator.next();
+                checkRows(record.getRecordNumber());
                 List<String> values = values(record);
                 candidates.add(values);
                 if (containsIdentityHeader(sectionId, values)) {
@@ -170,6 +199,7 @@ public class ReportFileParser {
             for (int i = headerIndex + 1; i < candidates.size(); i++) emitCsvRow(candidates.get(i), i + 1, header, rowStarted, rowConsumer);
             while (iterator.hasNext()) {
                 CSVRecord record = iterator.next();
+                checkRows(record.getRecordNumber());
                 emitCsvRow(values(record), (int) record.getRecordNumber(), header, rowStarted, rowConsumer);
             }
         } catch (ImportProcessingException e) {
@@ -339,7 +369,8 @@ public class ReportFileParser {
         if (raw == null || raw.isEmpty() || raw.size() > MAX_COLUMNS) {
             throw new ImportProcessingException("VALIDATING", "INVALID_HEADER", "The report header is empty or contains too many columns.");
         }
-        Map<String, Integer> seen = new HashMap<>();
+        Set<String> seen = new HashSet<>();
+        Set<String> mapped = new HashSet<>();
         List<String> columns = new ArrayList<>(raw.size());
         int identityColumn = -1;
         String identityName = sectionId == ReportType.appsec_findings_pt ? "Record Id" : "UID";
@@ -347,8 +378,16 @@ public class ReportFileParser {
             String original = raw.get(i) == null ? "" : raw.get(i).replace("\uFEFF", "").trim();
             if (original.isEmpty()) throw new ImportProcessingException("VALIDATING", "BLANK_HEADER", "The report header contains a blank column name.");
             String key = normalizeHeader(original);
-            if (seen.putIfAbsent(key, i) != null) throw new ImportProcessingException("VALIDATING", "DUPLICATE_HEADER", "The report header contains duplicate column names.");
+            if (!seen.add(key.isEmpty() ? original.toLowerCase(Locale.ROOT) : key))
+                throw new ImportProcessingException("VALIDATING", "DUPLICATE_HEADER", "The report header contains duplicate column names.");
             String canonical = canonicalField(sectionId, key);
+            if (canonical == null) {
+                canonical = RESERVED_FIELDS.contains(key) ? "Source: " + original : original;
+            }
+            if (!mapped.add(canonical.toLowerCase(Locale.ROOT))) {
+                throw new ImportProcessingException("VALIDATING", "AMBIGUOUS_COLUMN",
+                        "Multiple columns map to the same report field. Keep only one alias per field.");
+            }
             columns.add(canonical);
             if (normalizeHeader(identityName).equals(key)) identityColumn = i;
         }
@@ -439,6 +478,8 @@ public class ReportFileParser {
         private final Consumer<ReportRecordPersistenceService.SourceRow> rowConsumer;
         private final List<String> row = new ArrayList<>();
 
+        private long rowsRead;
+
         private DataHandler(int headerRow, Header header, Runnable rowStarted,
                             Consumer<ReportRecordPersistenceService.SourceRow> rowConsumer) {
             this.headerRow = headerRow;
@@ -457,6 +498,7 @@ public class ReportFileParser {
         }
 
         @Override public void endRow(int rowNum) {
+            checkRows(++rowsRead);
             if (rowNum > headerRow) emitRow(row, rowNum + 1, header, rowStarted, rowConsumer);
         }
     }
@@ -476,6 +518,7 @@ public class ReportFileParser {
         private SSTRecord sharedStrings;
         private int sheetIndex = -1;
         private int currentRowNumber = -1;
+        private long rowsRead;
         private List<String> currentRow = new ArrayList<>();
         private int pendingFormulaRow = -1;
         private int pendingFormulaColumn = -1;
@@ -569,6 +612,7 @@ public class ReportFileParser {
 
         private void finishRow() {
             if (currentRowNumber < 0) return;
+            checkRows(++rowsRead);
             if (!currentRow.isEmpty()) {
                 if (targetSheet < 0) {
                     if (currentRowNumber < HEADER_SCAN_LIMIT && containsIdentityHeader(sectionId, currentRow)) {

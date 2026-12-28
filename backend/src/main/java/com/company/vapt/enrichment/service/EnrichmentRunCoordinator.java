@@ -37,20 +37,14 @@ public class EnrichmentRunCoordinator {
     }
 
     @Transactional
-    public EnrichmentRun start(UUID batchId, String sectionId, String actor, boolean backfill, boolean rerun) {
+    public EnrichmentRun start(UUID batchId, String sectionId, String actor) {
         ImportBatch batch = batches.lockById(batchId)
                 .orElseThrow(() -> new ResourceNotFoundException("ImportBatch", batchId.toString()));
         if (!batch.getReportSection().getId().equals(sectionId)) {
             throw new ResourceNotFoundException("ImportBatch", batchId.toString());
         }
-        if (backfill && batch.getStatus() != ImportStatus.COMMITTED) {
-            throw new ValidationException("Only committed report imports can be enriched through backfill");
-        }
-        if (!backfill && batch.getStatus() != ImportStatus.ENRICHING) {
+        if (batch.getStatus() != ImportStatus.ENRICHING) {
             throw new ValidationException("The report import is not at the enrichment stage");
-        }
-        if (backfill && !rerun && runs.existsByImportBatchIdAndStatus(batchId, "COMPLETED")) {
-            throw new ValidationException("This report import already has a completed enrichment; set rerun=true to retain history and create another run");
         }
 
         CmdbVersionSnapshot snapshot = snapshots.capture();

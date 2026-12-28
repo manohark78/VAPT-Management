@@ -18,89 +18,67 @@ export interface ImportProgress {
   completedAt: string | null;
 }
 
-const POLL_INTERVAL_MS = 1500;
-
-export function useImportProgress(reportType: string, enabled: boolean) {
-  const [progress, setProgress] = useState<ImportProgress | null>(null);
-  const [pollRevision, setPollRevision] = useState(0);
-  const [completionRevision, setCompletionRevision] = useState(0);
-  const activeBatchId = useRef<string | null>(null);
-  const lastFinishedBatchId = useRef<string | null>(null);
-  const hasPolled = useRef(false);
-  const refreshRef = useRef<() => void>(() => undefined);
-
-  useEffect(() => {
+export function useImportProgress(reportType:string,enabled:boolean) {
+  const key='vapt:batch:'+reportType;
+  const [progress,setProgress]=useState<ImportProgress|null>(null);
+  const [pollRevision,setPollRevision]=useState(0);
+  const [completionRevision,setCompletionRevision]=useState(0);
+  const [revision,restart]=useState(0);
+  const [issue,setIssue]=useState('');
+  const last=useRef('');
+  const track=(id:string)=>{
     setProgress(null);
-    activeBatchId.current = null;
-    lastFinishedBatchId.current = null;
-    hasPolled.current = false;
-    if (!enabled) return;
-    let stopped = false;
-    let timer: number | undefined;
-    let controller: AbortController | undefined;
-    const poll = async () => {
-      controller = new AbortController();
+    localStorage.setItem(key,id);
+    restart(n=>n+1);
+  };
+  useEffect(()=>{
+    if(!enabled)return;
+    let timer:number|undefined;
+    let busy=false;
+    let previousStatus="";
+    const controller=new AbortController();
+    let id=localStorage.getItem(key);
+    const schedule=()=>{timer=window.setTimeout(poll,document.hidden?15000:2000);};
+    async function poll(){
+      if(busy||controller.signal.aborted)return;
+      busy=true;
+      if(timer!==undefined) window.clearTimeout(timer);
+      timer=undefined;
       try {
-        const response = await request<ApiResponse<ImportProgress | null>>(
-          reportApiPath(reportType, 'imports/progress'), { signal: controller.signal });
-        if (stopped) return;
-        const next = response.data || null;
-        const finished = next && ['COMMITTED', 'FAILED', 'CANCELLED'].includes(next.status);
-        if (finished) {
-          if (window.localStorage.getItem('vapt:active-import-report') === reportType)
-            window.localStorage.removeItem('vapt:active-import-report');
-          const isObservedBatch = activeBatchId.current === next.batchId;
-          const isNewUnobservedCompletion = hasPolled.current && activeBatchId.current === null
-            && lastFinishedBatchId.current !== next.batchId;
-          if (isObservedBatch || isNewUnobservedCompletion) setCompletionRevision(value => value + 1);
-          lastFinishedBatchId.current = next.batchId;
-          activeBatchId.current = null;
-          setProgress(null);
-        } else {
-          if (next) activeBatchId.current = next.batchId;
-          else if (activeBatchId.current !== 'pending') activeBatchId.current = null;
-          setProgress(next);
+        const url=reportApiPath(reportType,id?'imports/'+id+'/progress':'imports/progress');
+        const next=(await request<ApiResponse<ImportProgress|null>>(url,{signal:controller.signal})).data||null;
+        if(controller.signal.aborted)return;
+        setIssue('');
+        setProgress(next);
+        if (previousStatus !== next?.status) setPollRevision(n=>n+1);
+        previousStatus = next?.status || "";
+        if(next?.processing){
+          id=next.batchId;
+          localStorage.setItem(key,id);
+          schedule();
+        }else{
+          localStorage.removeItem(key);
+          if(next){
+            const marker=next.batchId+next.status;
+            if(marker!==last.current && ['COMMITTED','ROLLED_BACK'].includes(next.status)) setCompletionRevision(n=>n+1);
+            last.current=marker;
+          }
         }
-        hasPolled.current = true;
-        setPollRevision(value => value + 1);
-      } catch {
-        // Polling is opportunistic; a transient failure should not hide the last known status.
-      } finally {
-        if (!stopped && progressShouldPoll()) timer = window.setTimeout(poll, POLL_INTERVAL_MS);
-      }
-    };
-
-    const progressShouldPoll = () => activeBatchId.current !== null;
-    refreshRef.current = () => { if (!stopped) void poll(); };
-    const onImportStarted = (event: Event) => {
-      const startedFor = (event as CustomEvent<{ reportType?: string }>).detail?.reportType;
-      if (startedFor !== reportType) return;
-      activeBatchId.current = 'pending';
-      void poll();
-    };
-    const onImportFinished = (event: Event) => {
-      const finishedFor = (event as CustomEvent<{ reportType?: string }>).detail?.reportType;
-      if (finishedFor !== reportType) return;
-      const committed = (event as CustomEvent<{ committed?: boolean }>).detail?.committed === true;
-      activeBatchId.current = null;
-      setProgress(null);
-      if (window.localStorage.getItem('vapt:active-import-report') === reportType)
-        window.localStorage.removeItem('vapt:active-import-report');
-      if (timer !== undefined) window.clearTimeout(timer);
-      if (committed) setCompletionRevision(value => value + 1);
-    };
-    window.addEventListener('vapt:import-started', onImportStarted);
-    window.addEventListener('vapt:import-finished', onImportFinished);
-
+      } catch(e) {
+        if(controller.signal.aborted)return;
+        if(id && (e as ApiResponse<unknown>)?.error?.code==='RESOURCE_NOT_FOUND'){
+          localStorage.removeItem(key); id=null;
+        }
+        setIssue('Progress temporarily unavailable. Retrying…');
+        schedule();
+      }finally{busy=false;}
+    }
+    const resume=()=>{if(!document.hidden) { id=localStorage.getItem(key); void poll(); }};
+    const sync=(event:StorageEvent)=>{if(event.key===key && event.newValue)restart(n=>n+1);};
+    window.addEventListener("storage",sync);
+    document.addEventListener('visibilitychange',resume);
     void poll();
-    return () => {
-      stopped = true;
-      window.removeEventListener('vapt:import-started', onImportStarted);
-      window.removeEventListener('vapt:import-finished', onImportFinished);
-      if (timer !== undefined) window.clearTimeout(timer);
-      controller?.abort();
-    };
-  }, [enabled, reportType]);
-
-  return { progress, pollRevision, completionRevision, refresh: () => refreshRef.current() };
+    return ()=>{controller.abort();window.clearTimeout(timer);document.removeEventListener('visibilitychange',resume);window.removeEventListener('storage',sync);};
+  },[reportType,enabled,key,revision]);
+  return {progress,pollRevision,completionRevision,track,issue};
 }

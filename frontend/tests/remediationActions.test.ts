@@ -15,6 +15,7 @@ test('only remediation date requires a selected date and only known actions can 
   assert.equal(canSaveRemediation('FALSE_POSITIVE_RAISED', ''), true);
   assert.equal(canSaveRemediation('REMEDIATED', ''), true);
   assert.equal(canSaveRemediation('REMEDIATION_DATE', ''), false);
-  assert.equal(canSaveRemediation('REMEDIATION_DATE', '2026-11-29'), true);
+  assert.equal(canSaveRemediation('REMEDIATION_DATE', '2026-11-29', new Date('2026-11-29T18:29Z')), true);
+  assert.equal(canSaveRemediation('REMEDIATION_DATE', '2026-11-29', new Date('2026-11-29T18:30Z')), false);
   assert.equal(canSaveRemediation('UNKNOWN', '2026-11-29'), false);
 });

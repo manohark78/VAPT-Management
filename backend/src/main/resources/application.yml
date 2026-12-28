@@ -1,6 +1,13 @@
 spring:
   application:
     name: vapt-management
+  profiles:
+    default: dev
+  session:
+    store-type: jdbc
+    jdbc:
+      initialize-schema: embedded
+      cleanup-cron: "0 */5 * * * *"
   mvc:
     async:
       request-timeout: 10m
@@ -26,7 +33,10 @@ spring:
       max-request-size: ${VAPT_MAX_REQUEST_SIZE:1100000000B}
   datasource:
     hikari:
+      data-source-properties:
+        reWriteBatchedInserts: true
       maximum-pool-size: ${VAPT_DB_POOL_MAX_SIZE:10}
+      leak-detection-threshold: ${VAPT_DB_LEAK_DETECTION_MS:0}
       minimum-idle: ${VAPT_DB_POOL_MIN_IDLE:2}
       connection-timeout: ${VAPT_DB_CONNECTION_TIMEOUT_MS:30000}
 
@@ -56,8 +66,6 @@ management:
         enabled: true
 
 vapt:
-  ingestion:
-    max-concurrent: ${VAPT_IMPORT_MAX_CONCURRENT:1}
   security:
     admin-initial-password: ${VAPT_ADMIN_INITIAL_PASSWORD:}
     allowed-email-domain: ${VAPT_ALLOWED_EMAIL_DOMAIN:transunion.com}
@@ -69,14 +77,15 @@ vapt:
     storage-dir: ${VAPT_EXPORT_STORAGE_ROOT:./data/storage/exports}
     pptx-template: ${VAPT_PPTX_TEMPLATE:}
   enrichment:
-    batch-size: ${VAPT_ENRICHMENT_BATCH_SIZE:250}
     hostname-normalization:
       suffixes: ${VAPT_ENRICHMENT_HOST_SUFFIXES:}
   reconciliation:
     batch-size: ${VAPT_RECONCILIATION_BATCH_SIZE:250}
-    close-missing-on-complete-snapshot: ${VAPT_CLOSE_MISSING_FINDINGS:true}
-    rca-admin-review-required: ${VAPT_RCA_ADMIN_REVIEW_REQUIRED:true}
   performance:
+    enrichment:
+      postgres-threads: ${VAPT_ENRICHMENT_THREADS:4}
+      postgres-chunk-size: ${VAPT_ENRICHMENT_CHUNK_SIZE:2000}
+      postgres-page-size: ${VAPT_ENRICHMENT_PAGE_SIZE:0}
     monitoring:
       enabled: ${VAPT_PERFORMANCE_MONITORING_ENABLED:true}
     thresholds:

@@ -56,12 +56,14 @@ public class AuthenticationService {
         this.auditService = auditService;
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = VaptException.class)
     public AuthUserDto login(LoginRequest request, HttpServletRequest httpRequest) {
         Instant now = Instant.now();
-        String normalizedEmail = request.getEmail().trim().toLowerCase();
+        String normalizedEmail = request.getEmail().trim().toLowerCase(java.util.Locale.ROOT);
 
-        AppUser user = userRepository.findByEmail(normalizedEmail)
+        // Serialize password failures for this account so concurrent requests cannot
+        // overwrite one another's lockout counter.
+        AppUser user = userRepository.findByEmailForUpdate(normalizedEmail)
                 .orElse(null);
 
         if (user == null) {
@@ -102,6 +104,35 @@ public class AuthenticationService {
         user.resetFailedAttempts(now);
         userRepository.save(user);
 
+        return startSession(user,httpRequest,"LOGIN_SUCCESS");
+    }
+
+    // Only the TLS connector populates this attribute. Never accept identity headers or body fields.
+    @Transactional
+    public AuthUserDto certificateLogin(HttpServletRequest request) {
+        if (request.isSecure() && request.getAttribute("jakarta.servlet.request.X509Certificate")
+                instanceof java.security.cert.X509Certificate[] chain && chain.length>0) {
+            try {
+                chain[0].checkValidity();
+                var names=chain[0].getSubjectAlternativeNames();
+                if (names!=null) {
+                    var emails=names.stream().filter(n->Integer.valueOf(1).equals(n.get(0)) && n.get(1) instanceof String)
+                            .map(n->n.get(1).toString().strip().toLowerCase(java.util.Locale.ROOT)).distinct().toList();
+                    if(emails.size()==1) {
+                        var user=userRepository.findByEmailForUpdate(emails.getFirst()).orElse(null);
+                        if(user!=null && "ACTIVE".equals(user.getStatus()) && !user.isAccountLocked(Instant.now()))
+                            return startSession(user,request,"CERTIFICATE_LOGIN_SUCCESS");
+                    }
+                }
+            } catch (java.security.cert.CertificateException invalid) {
+                log.warn("Rejected invalid client certificate");
+            }
+        }
+        throw new VaptException("SSO_DENIED","A valid enterprise certificate and an active account are required",HttpStatus.UNAUTHORIZED);
+    }
+
+    private AuthUserDto startSession(AppUser user,HttpServletRequest httpRequest,String action) {
+        String normalizedEmail=user.getEmail();
         // Setup Spring Security Context in Session
         SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + user.getRole());
         UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
@@ -115,7 +146,7 @@ public class AuthenticationService {
         httpRequest.changeSessionId();
         session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, securityContext);
 
-        auditService.record(String.valueOf(user.getId()), user.getRole(), "LOGIN_SUCCESS", "AUTH", normalizedEmail, "Login successful");
+        auditService.record(String.valueOf(user.getId()), user.getRole(), action, "AUTH", normalizedEmail, "Login successful");
         log.info("Login successful for user: {}, role: {}", normalizedEmail, user.getRole());
 
         return mapToDto(user);

@@ -13,13 +13,13 @@ import com.company.vapt.report.domain.ReportType;
 import com.company.vapt.enrichment.service.ReportToCmdbEnrichmentService;
 import com.company.vapt.finding.service.FindingReconciliationService;
 import com.company.vapt.finding.repository.ReportFindingRepository;
-import com.company.vapt.user.service.UserScopeService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import com.company.vapt.common.logging.SanitizedLogException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -32,8 +32,8 @@ import java.util.UUID;
 public class ReportIngestionService {
 
     private static final Logger log = LoggerFactory.getLogger(ReportIngestionService.class);
-    private static final int CHUNK_SIZE = 1000;
-    private static final int PROGRESS_ROW_INTERVAL = 2000;
+    private static final int CHUNK_SIZE = 2000;
+    private static final int PROGRESS_ROW_INTERVAL = 5000;
     private static final long PROGRESS_TIME_INTERVAL_NANOS = java.time.Duration.ofSeconds(1).toNanos();
 
     private final ImportBatchService importBatchService;
@@ -43,7 +43,14 @@ public class ReportIngestionService {
     private final ReportToCmdbEnrichmentService enrichmentService;
     private final FindingReconciliationService reconciliationService;
     private final ReportFindingRepository reportFindings;
-    private final UserScopeService userScopeService;
+    @Value("${vapt.import.snapshot-review.enabled:true}")
+    private boolean snapshotReviewEnabled;
+    @Value("${vapt.import.snapshot-review.minimum-previous-open:100}")
+    private long snapshotReviewMinimumPreviousOpen;
+    @Value("${vapt.import.snapshot-review.maximum-drop-percent:30}")
+    private double snapshotReviewMaximumDropPercent;
+    @Value("${vapt.import.snapshot-review.minimum-proposed-closures:50}")
+    private long snapshotReviewMinimumProposedClosures;
 
     public ReportIngestionService(ImportBatchService importBatchService,
                                   ReportRecordPersistenceService recordPersistenceService,
@@ -51,8 +58,7 @@ public class ReportIngestionService {
                                   FileStorageService fileStorageService,
                                   ReportToCmdbEnrichmentService enrichmentService,
                                   FindingReconciliationService reconciliationService,
-                                  ReportFindingRepository reportFindings,
-                                  UserScopeService userScopeService) {
+                                  ReportFindingRepository reportFindings) {
         this.importBatchService = importBatchService;
         this.recordPersistenceService = recordPersistenceService;
         this.parser = parser;
@@ -60,7 +66,6 @@ public class ReportIngestionService {
         this.enrichmentService = enrichmentService;
         this.reconciliationService = reconciliationService;
         this.reportFindings = reportFindings;
-        this.userScopeService = userScopeService;
     }
 
     public ImportBatch process(ImportBatch createdBatch, StoredFile sourceFile) {
@@ -130,55 +135,39 @@ public class ReportIngestionService {
                 log.info("operation=report.multipart event=merged status=STARTED batchId={} reportType={} reportDate={} partialBatches={} appendedRows={}",
                         batchId, sectionId, createdBatch.getReportDate(), partialIds.size(), appendedRows);
             }
+            var impact = reportFindings.impact(sectionId, batchId, partialIds);
+            long previousOpen=impact.previous();
+            long proposedClosures=impact.closures();
+            double dropPercent=previousOpen==0 ? 0 : proposedClosures*100d/previousOpen;
+            if (proposedClosures > 0 && impact.ambiguous() >= counters.accepted) {
+                throw new ImportProcessingException("STAGING", "NO_RELIABLE_IDENTITIES",
+                        "All incoming identities are missing or duplicated. Correct the file before closing prior findings.");
+            }
+            // Turning off volume thresholds must not allow a changed asset or broken key to close findings silently.
+            boolean unsafeIdentity = impact.identityConflicts()>0 || (proposedClosures>0 && impact.ambiguous()>0);
+            if (unsafeIdentity || snapshotReviewEnabled && (impact.ambiguous()>0 || dropPercent>=snapshotReviewMaximumDropPercent
+                    || proposedClosures>=snapshotReviewMinimumProposedClosures
+                    || (previousOpen<snapshotReviewMinimumPreviousOpen && proposedClosures>0))) {
+                log.warn("operation=import.snapshot_review event=required status=REVIEW_REQUIRED batchId={} reportType={} previousOpen={} candidateRows={} proposedClosures={} dropPercent={}",
+                        batchId, sectionId, previousOpen, counters.accepted, proposedClosures,
+                        String.format(java.util.Locale.ROOT, "%.2f", dropPercent));
+                return importBatchService.requireSnapshotReview(batchId, previousOpen, counters.accepted,
+                        proposedClosures, dropPercent, impact.additions(), impact.reopened(), impact.ambiguous(),
+                        impact.identityConflicts(), impact.firstConflictRow());
+            }
             log.info("operation=report.validation event=completed status=SUCCESS batchId={} reportType={} rowsParsed={} validRows={} rejectedRows={} skippedRows={}",
                     batchId, sectionId, counters.total, counters.accepted,
                     Math.max(0, counters.total - counters.accepted), 0);
-            log.info("operation=report.staging.persistence event=completed status=SUCCESS batchId={} reportType={} rows={} chunks={} rowPreparationMs={} jdbcBatchMs={}",
+            log.info("operation=report.staging.persistence event=completed status=SUCCESS batchId={} reportType={} rows={} chunks={} rowPreparationMs={} copyMs={}",
                     batchId, sectionId, counters.persistedRows, counters.persistenceChunks,
                     counters.rowPreparationNanos / 1_000_000L, counters.jdbcBatchNanos / 1_000_000L);
             complete(batchId, "STAGING", ImportStatus.ENRICHING, stageStartedNanos.get(),
                     "Validated source rows persisted in bounded batches");
-
-            failedStage.set("ENRICHING");
-            stageStarted.set(Instant.now());
-            stageStartedNanos.set(System.nanoTime());
-            var run = enrichmentService.enrichNewImport(batchId, sectionId.name(), createdBatch.getSourceFile().getUploadedBy());
-            complete(batchId, "ENRICHING", ImportStatus.RECONCILING, stageStartedNanos.get(),
-                    "Enriched " + run.getProcessedRows() + " report records using pinned CMDB versions "
-                            + run.getServerVersionId() + "," + run.getOwnerEmailMappingVersionId() + "," + run.getApplicationInventoryVersionId());
-
-            failedStage.set("RECONCILING");
-            stageStarted.set(Instant.now());
-            stageStartedNanos.set(System.nanoTime());
-            var published = reconciliationService.reconcileAndActivate(
-                    batchId, sectionId.name(), createdBatch.getSourceFile().getUploadedBy());
-            var result = published.result();
-            long durationMs = elapsedMillis(stageStartedNanos.get());
-            importBatchService.recordStageExecution(batchId, "RECONCILING", StageStatus.COMPLETED,
-                    durationMs, stageStarted.get(), Instant.now(),
-                    "identity=" + (sectionId == ReportType.appsec_findings_pt ? "Record Id" : "UID")
-                            + ";processed=" + result.processedRows() + ";baseline=" + result.baselineFindings()
-                            + ";new=" + result.newFindings()
-                            + ";existingOpen=" + result.existingOpen()
-                            + ";unmatchedIdentity=" + result.unmatchedIdentity());
-            ImportBatch committed = published.batch();
-            try {
-                int createdUsers=userScopeService.provisionMappedOwnerUsers(reportFindings.findMappedOwnerEmails(sectionId,batchId));
-                if (createdUsers > 0) log.info("operation=owner.account.provision event=completed status=SUCCESS batchId={} reportType={} createdUsers={}",batchId,sectionId,createdUsers);
-            } catch (Exception provisioningFailure) {
-                log.warn("operation=owner.account.provision event=completed status=PARTIAL batchId={} reportType={} errorType={}",
-                        batchId,sectionId,provisioningFailure.getClass().getSimpleName());
-            }
-            finalizeMergedPartials(batchId);
-            try {
-                recordPersistenceService.deleteBatchRows(batchId);
-            } catch (Exception cleanupFailure) {
-                log.error("Committed import but failed to clear transient report stage: batchId={} reportType={} correlationId={} errorType={}",
-                        batchId, sectionId.name(), correlationId(), cleanupFailure.getClass().getSimpleName(),
-                        SanitizedLogException.from(cleanupFailure));
-            }
-            return committed;
+            return enrichReconcileAndPublish(batchId, sectionId, createdBatch.getSourceFile().getUploadedBy());
         } catch (Exception e) {
+            var current = importBatchService.getBatch(batchId);
+            if(current.getStatus().isTerminal()) return current;
+            failedStage.set(current.getStatus().name());
             String safeMessage = safeMessage(e);
             String diagnosticCode = e instanceof ImportProcessingException p ? p.getDiagnosticCode() : "PROCESSING_FAILED";
             String stage = e instanceof ImportProcessingException p ? p.getStage() : failedStage.get();
@@ -192,7 +181,8 @@ public class ReportIngestionService {
                     e.getClass().getSimpleName(), rootCause.getClass().getSimpleName(), correlationId(),
                     counters.total, counters.accepted, Math.max(0, counters.total - counters.accepted));
             if ("RECONCILING".equals(stage)) {
-                String retryMessage = "Reconciliation paused at a saved checkpoint. The previous active report and staged rows are retained; an administrator can resume this import.";
+                String retryMessage = "OWNER_PROVISIONING_FAILED".equals(diagnosticCode) ? e.getMessage()
+                        : "Reconciliation paused at a saved checkpoint. The previous active report and staged rows are retained; an administrator can resume this import.";
                 return importBatchService.recordRetryableReconciliationFailure(batchId, diagnosticCode, retryMessage);
             }
             try {
@@ -216,6 +206,54 @@ public class ReportIngestionService {
         }
     }
 
+    public ImportBatch resumeApprovedSnapshot(UUID batchId) {
+        ImportBatch batch = importBatchService.getBatch(batchId);
+        if (batch.getStatus() != ImportStatus.ENRICHING || !"snapshot-review-approved".equals(batch.getErrorDetails()))
+            throw new ImportProcessingException("ENRICHING", "SNAPSHOT_REVIEW_NOT_APPROVED", "This snapshot is not approved for processing.");
+        try {
+            importBatchService.startApprovedSnapshot(batchId);
+            return enrichReconcileAndPublish(batchId, ReportType.valueOf(batch.getReportSection().getId()),
+                    batch.getSourceFile().getUploadedBy());
+        } catch (Exception failure) {
+            var current=importBatchService.getBatch(batchId);
+            if(current.getStatus().isTerminal()) return current;
+            String code = failure instanceof ImportProcessingException p ? p.getDiagnosticCode() : "PROCESSING_FAILED";
+            String stage = failure instanceof ImportProcessingException p ? p.getStage() : current.getStatus().name();
+            if ("RECONCILING".equals(stage))
+                return importBatchService.recordRetryableReconciliationFailure(batchId, code,
+                        "Reconciliation paused at a saved checkpoint. The previous active report remains unchanged; retry will resume from the last committed chunk.");
+            return importBatchService.failBatch(batchId, safeMessage(failure), "code=" + code + ";stage=" + stage, stage, 0);
+        }
+    }
+
+    public void discardRejectedSnapshot(UUID batchId) {
+        ImportBatch batch = importBatchService.getBatch(batchId);
+        if (batch.getStatus() != ImportStatus.CANCELLED || !"snapshot-review-rejected".equals(batch.getErrorDetails()))
+            throw new ImportProcessingException("STAGING", "SNAPSHOT_NOT_REJECTED", "This staged snapshot was not rejected.");
+        recordPersistenceService.deleteBatchRows(batchId);
+    }
+
+    private ImportBatch enrichReconcileAndPublish(UUID batchId, ReportType sectionId, String actor) {
+        Instant stageStarted = Instant.now();
+        long stageStartedNanos = System.nanoTime();
+        var run = enrichmentService.enrichNewImport(batchId, sectionId.name(), actor);
+        complete(batchId, "ENRICHING", ImportStatus.RECONCILING, stageStartedNanos,
+                "Enriched " + run.getProcessedRows() + " report records using pinned CMDB versions "
+                        + run.getServerVersionId() + "," + run.getOwnerEmailMappingVersionId() + "," + run.getApplicationInventoryVersionId());
+
+        stageStarted = Instant.now();
+        stageStartedNanos = System.nanoTime();
+        var published = reconciliationService.reconcileAndActivate(batchId, sectionId.name(), actor);
+        var result = published.result();
+        importBatchService.recordStageExecution(batchId, "RECONCILING", StageStatus.COMPLETED,
+                elapsedMillis(stageStartedNanos), stageStarted, Instant.now(),
+                "identity=" + (sectionId == ReportType.appsec_findings_pt ? "Record Id" : "UID")
+                        + ";processed=" + result.processedRows() + ";baseline=" + result.baselineFindings()
+                        + ";new=" + result.newFindings() + ";existingOpen=" + result.existingOpen()
+                        + ";unmatchedIdentity=" + result.unmatchedIdentity());
+        return published.batch();
+    }
+
     public ImportBatch resumeReconciliation(UUID batchId) {
         ImportBatch batch = importBatchService.getBatch(batchId);
         if (batch.getStatus() != ImportStatus.RECONCILING)
@@ -224,7 +262,6 @@ public class ReportIngestionService {
         Instant started = Instant.now();
         try {
             var published = reconciliationService.resumeAndActivate(batchId);
-            finalizeMergedPartials(batchId);
             var result = published.result();
             boolean stageRecorded = importBatchService.getBatchStages(batchId).stream()
                     .anyMatch(stage -> "RECONCILING".equals(stage.getStage()));
@@ -239,23 +276,6 @@ public class ReportIngestionService {
         } catch (ImportProcessingException failure) {
             return importBatchService.recordRetryableReconciliationFailure(batchId,
                     failure.getDiagnosticCode(), failure.getMessage());
-        }
-    }
-
-    private void finalizeMergedPartials(UUID completeBatchId) {
-        ImportBatch completeBatch = importBatchService.getBatch(completeBatchId);
-        if (completeBatch.getReportDate() == null) return;
-        List<ImportBatch> partials = importBatchService.findStagedPartials(
-                completeBatch.getReportSection().getId(), completeBatch.getReportDate());
-        for (ImportBatch partial : partials) {
-            try {
-                importBatchService.markMerged(partial.getId(), completeBatchId);
-                recordPersistenceService.deleteBatchRows(partial.getId());
-            } catch (Exception finalizeFailure) {
-                log.error("Committed multi-part report but failed to finalize partial batch: batchId={} mergedIntoBatchId={} errorType={}",
-                        partial.getId(), completeBatchId, finalizeFailure.getClass().getSimpleName(),
-                        SanitizedLogException.from(finalizeFailure));
-            }
         }
     }
 

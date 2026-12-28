@@ -1,9 +1,244 @@
 # Implementation Handoff Document
 
+## December 28, 2026 — Preview with existing data and six-section sign-in
+
+- Stop the local embedded app before running the following command from the repository root in PowerShell. It requires the existing offline Maven cache and enough temporary disk space for a PostgreSQL copy (about 3.5 GB on this laptop).
+
+```powershell
+.\backend\scripts\preview-owner-logins.ps1 -Emails samples
+```
+
+- Wait for OWNER_PREVIEW_READY, then visit http://127.0.0.1:5182/ for up to 15 minutes. The launcher lists mapped example.com sample users. The first three lowercase email characters plus 123 work for those accounts in the local preview. To test a subset pass comma-separated mapped addresses from one domain. Let the process finish so JUnit cleans up the temporary copy.
+- LocalOwnerPreviewTest runs only on explicit opt-in, uses the dev profile on loopback, checks the copied data directory, disables outgoing email, isolates storage and clears copied sessions. It excludes admins, executives and locked accounts from the password change. Test changes are discarded. Regular dev and prod keep one-time activation links under User & Scope Management → Issue new link. Only pending users may receive and redeem an activation link.
+- The saved snapshot had 185,000 open Internal VA findings, 149,907 with owner emails, ten example.com sample logins and no open rows in the other five sections. Browser checks returned 15,105 and 15,045 scoped rows for two different sample users. Both signed out. No browser errors were recorded.
+- Synthetic integration checks cover HTTP admin login, complete CSV upload, worker dispatch, committed publication, mapped owner and CM5/CM6 logins, dashboard, scope exclusion and forbidden import history across all six sections. First pass using the test-only password listener passed all six after splitting the fixture IP ranges across inventories. Internal VA treats duplicate inventory matches as ambiguous.
+- Repeated the six-section integration run with normal activation and no demo listener. All 16 checks passed (six import and scope cases, nine authentication cases, one production configuration check). No live enterprise database was used.
+
+
+## December 28, 2026 — Owner sign-in and role checks
+
+- Fixed PostgreSQL provisioning of new mapped accounts by binding SQL timestamps. Existing accounts retain their status and credentials. Publication uses the enriched owner email (AppSec Primary Owner, otherwise CMDB Owned By) plus CM5 and CM6 emails.
+- The synthetic password demo runs inside OwnerLoginDemoTest with disposable embedded PostgreSQL and mail disabled. Newly provisioned @example.test owners with at least three characters before @ receive the first three lowercase characters plus 123. Other domains are excluded and short names stay pending. Real deployments and normal dev runs keep activation links. The listener is absent from the production artifact.
+- To run locally from backend with cached Maven dependencies, open a separate PowerShell window and run the following. The loopback demo lasts up to 15 minutes. Use only synthetic data. Close the window after the test exits so the worker settings stay local to that shell.
+
+```powershell
+$env:VAPT_DEMO_PORT = '5182'
+$env:VAPT_IMPORT_WORKER_POLL_MS = '1500'
+$env:VAPT_EXPORT_WORKER_POLL_MS = '2000'
+mvn -o -Pdev "-Dtest=OwnerLoginDemoTest" test
+```
+
+- At OWNER_DEMO_READY open http://127.0.0.1:5182/ and use manisha@example.test with man123. The demo calls the same owner provisioning service used during publication. It seeds four Internal VA findings directly, without uploading a workbook.
+- Verification used the actual frontend and backend. Admin saw four records across Portal and Finance. USER saw two Portal records in Dashboard, Data and Comments, with only scoped Excel available. The remediation form blocked saving without a comment and accepted the paired update. Both roles signed out. No browser console errors observed. Tested 774 and 1366 px layouts. No export files downloaded. 62 focused backend tests and one demo test passed.
+
+
+## December 28, 2026 — Findings, comparison and import controls
+
+- The remediation pivot counted historical actions and closed findings. It now counts one current action per open finding in the same IP, application and tag, respecting scope and reopen history. A regression covers six open findings, five closed, another application and an older action.
+- New single and bulk updates require an action and a nonblank comment in one transaction. Use the remediation API for both. Standalone comment creation was removed. Existing comment history, edits and deletions remain. The action enum is shared within the workflow service. Remediation and RCA targets cannot precede today in India.
+- Compare two reports is independent of Monthly reconciliation. It starts with the latest two complete reports, supports older pairs and keeps the difference column after four uploads. The trend shows up to eight recent reports at 360–390 px high. The four-ID comparison API remains available.
+- Clients must send completeSnapshot explicitly. The service determines the report date in India. Missing findings close on complete publication subject to review. Repeat RCA goes to CM5. Removed the ineffective closure and admin-review switches. Committed staging is empty, so the rerun POST was removed and enrichment history remains readable.
+- Owner provisioning failures stop publication with OWNER_PROVISIONING_FAILED. Import and export locks are separate. A busy section may wait while another exports. The default scheduler uses four threads even with the optional mail scheduler. Removed the unused concurrency limiter, batch-size setting, unused repository, empty configuration and conflicting access helpers.
+- Scope assignment validates IP literals and known applications or IPs against existing records. Full names are limited to 255 characters. VAPT_MAX_UPLOAD_ROWS defaults to 1,048,576 including headers and blank records for both upload types.
+- Migration V25 tracks original file removal. At 03:15 IST the job removes completed COMMITTED, MERGED, ROLLED_BACK and READY CMDB sources after 30 days, including existing eligible files. Set VAPT_SOURCE_RETENTION_DAYS=0 before startup to disable. Partial and unfinished sources remain. History stays in PostgreSQL. File encryption remains a storage deployment responsibility.
+- Browser verification used the production frontend with synthetic responses at 1280 px width. Two, four and ten reports retained the difference column. Selecting report 1 and 10 showed 100,000 to 190,000 (+90,000). The chart measured 895 × 390 px with centered categories. No live user records were changed.
+- Offline validation passed. Backend ran 208 tests with 204 passing and four skipped (large upload, large Excel and two PostgreSQL compatibility checks). After the scheduler adjustment, 50 focused tests passed. All 12 frontend tests and the production build passed. Restart the backend to apply V25 and serve the rebuilt assets.
+
+
 **Project:** VAPT Management System - Critical Fixes  
 **Date:** December 20, 2026
 **Implemented By:** Kiro AI Agent  
-**Status:** Historical handoff with a newer source-review update below; pending user validation.
+**Status** — Implementation and offline validation in progress. Enterprise rollout is pending.
+
+## Executive report and loading fixes
+
+- The executive date fields use India time. As of cannot exceed today and the baseline must precede the effective cutoff. Both UI and service tests cover date validation.
+- The supplied local export contained 332 table cell text bodies without required DrawingML body properties. The generator now supplies them and validates cell XML after writing and reopening the 13-slide deck in tests. A local corrected copy preserved the original. Desktop PowerPoint repair behavior and visual layout remain to be checked.
+- V22 backfills empty totals for pre-V20 data on startup. Allow time for this once, with other workers stopped. Older data was preserved because dev sets cleanDataDirectory to false. The launcher uses backend/data/embedded-postgres-data by default. Test profiles use isolated storage.
+- Executive reads group breakdowns before materializing them in Java. Scoped comments use published counts. Data loads filter choices in one grouped query. The client cancels outdated requests, limits rendered tag suggestions, and avoids redundant summary and comparison requests. The four-report identity comparison now starts on demand. The chart uses date-aligned bars and straight lines, responsive resizing and horizontal scrolling at narrow widths.
+- Offline checks passed for 59 distinct targeted backend cases and 12 frontend tests plus production build. The 150,123-row groupedReadsPreserveWeightsAndScope test used one synthetic Internal VA batch, 200 IPs, 5,000 tags and 20 owners. Local service measurements were 410 ms executive overview, 47 ms dashboard summary, 57 ms combined comments queries including an empty scope, 54 ms first Data page, 60 ms filter options and 443 ms date coverage. These exclude client rendering, network and concurrent users. Repeat against representative history and the actual enterprise environment. Set -Dvapt.read.rows=150123 for this test.
+
+## Weekly workflow implementation
+
+1. **Build and roles.** The five compiler errors have been resolved. TypeScript, ten frontend tests and the focused Maven run (user scopes, uploads, persistence, dashboard and comparison) passed. USER has scoped data, comments, remediation and Excel in all six sections. ADMIN has administration and reporting. EXECUTIVE has the overview, report dashboards and PPT. Owner email, CM5 and CM6 are matched against each finding. A name must be unique and non-placeholder. Plan owners are informational. Explicit IP and application grants remain many-to-one rows. See [original gap assessment](WEEKLY_WORKFLOW_REVIEW.md) for the pre-change baseline.
+
+2. **Identity and repeat workflow.** V18 keeps reopened events available until RCA review. The CM5 queue covers repeat events individually, including repeats followed by a closure. CM5 is resolved from the current mapping. A reason is required for an admin override. Self-review is blocked. V19 scopes report hashes to a section and date. Identity conflicts and ambiguous inputs are surfaced during impact review. The focused run passed weekly integrity, concurrent lifecycle and RCA cases.
+3. **Database.** V20 adds per-section scoped totals, invalidation on live changes, a live fallback and a paging index. The missing phase now works on bounded IDs. The first four-worker test with 1 GB WAL published 150,123-row Internal VA scans in 65.427 and 124.813 seconds and produced Excel in 16.721 seconds. The follow-up had 148,622 carried, 1,501 new and 1,501 missing. No requests failed at 25, 50 or 100 scoped sessions (107, 211 and 422 attempts). Aggregate p95 was 4.97, 4.51 and 4.56 seconds. At 100 sessions Data p95 was 3.94 seconds and dashboard p95 was 5.53 seconds. This was a synthetic loopback run on the laptop with embedded PostgreSQL, relaxed durability and background development activity. It predates the single-finding tag grouping and final Excel source-column changes. For large sections the aggregate groups singleton tags under Other single-finding tags. Exact tag filters, data and exports retain source detail.
+4. **Accountability.** Admin > Users now includes a searchable owner directory. IPs and applications are returned as lists grouped from open findings. Primary Owner drives AppSec. CM5 and CM6 apply beside owner mappings, while plan owners grant no automatic access. The dashboard tracks seven-day freshness, missing dates, missed promises, approval status and repeated findings. Scoped USER and ADMIN drill down to findings.
+5. **History and new columns.** Parsed source JSON retains additional fields, rejects ambiguous aliases and distinguishes reserved fields. Use History & source fields or the scoped XLSX to inspect. As-of reads restore the published classification, observation time and batch, excluding rolled-back changes. Access is evaluated against current assignments.
+6. **Executive reporting.** All six sections feed the IST publication cutoff and optional baseline. The sample is a layout reference. Slide 13 reports unidentified mappings. AppSec Yes/public maps to external and No/private to internal. Verify these conventions against real files. Unsupported SLA inputs stay unknown. The two executive integration tests passed, including the role and generated-deck checks.
+7. **Enterprise integrations.** Both are off by default. See [enterprise setup](backend/docs/enterprise-integrations.md). No real Outlook messages or enterprise sign-ins were attempted.
+8. **Release gate.** Apply migrations with old workers stopped and an independently restorable backup. Rehearse backup and recovery of database and files, realistic all-section mixed roles during publication and export, real SSO and a restricted test mailbox before rollout. Verify two weekly cycles against approved data. Synthetic results do not certify the shared 16-vCPU, 32-GB host.
+
+### Offline checks after integration
+
+The final focused run passed 81 backend tests across 16 suites, including real PostgreSQL migrations, weekly checksums, rejected input, owner mapping, CM5 review, coverage drill-down, new columns in Excel, rollback, role checks, simulated delivery and certificate login. All ten frontend tests and the production build passed. The output was synced to Spring static assets. The SMTP/Graph network and corporate identity systems were not contacted. A simulated recipient test exposed an SQL alias collision. The corrected query now passes exact-recipient and reassignment checks.
+
+### Final 150,123-row run
+
+The separate LargeReportUploadIntegrationTest passed. First publish 211.459 s, follow-up 127.781 s, Excel generation 10.186 s. PostgreSQL requested 4 and 8 checkpoints respectively with 1 GB max WAL, 5-minute timeout and 0.9 completion target unchanged. The first upload overlapped other local test activity. Timings varied substantially. The first publication remains a performance concern.
+
+| Concurrent USER sessions | Attempts | Failures | Data p95 | Dashboard summary p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 25 | 125 | 0 | 1.245 s | 2.019 s |
+| 50 | 250 | 0 | 1.175 s | 2.310 s |
+| 100 | 500 | 0 | 0.922 s | 2.340 s |
+
+All three windows drained immediately. These are post-publication loopback reads with six-second pauses, one application, 20 pool connections, four enrichment workers and dashboard cache disabled. Later windows can benefit from warming. Repeat under concurrent publication with realistic scope diversity on the shared enterprise machine. The restricted test run used a workspace copy of cached Maven artifacts, Maven offline and the local Mockito agent explicitly loaded at JVM startup. No additional software was downloaded.
+
+## Enrichment thread and HTTP load comparison
+
+Use the same 150,123-row Internal VA first and follow-up CSV fixtures. The thread comparison fixes the page size at 10,000 rows and the chunk size at 1,250, which gives every full page eight chunks regardless of worker count. The run uses 1 GB max WAL, a 5-minute checkpoint timeout, a 0.9 checkpoint completion target, 20 Hikari connections and the production dashboard cache setting. Each setting gets a fresh embedded PostgreSQL database. The test laptop has 10 cores, 16 logical processors and 16 GB RAM. The HTTP generator, app and database share that machine.
+
+The first combined attempt used four enrichment threads and 50 signed-in users during the upload. The first report committed. As the published report became visible, all 20 database connections were busy, up to 30 requests waited, and the benchmark could not obtain a connection for verification. The client recorded 100 transport errors in 1,245 attempts and a 2.69 s aggregate p95 among successful responses. This overlapping test ended before the follow-up. The final matrix separates the upload timing and HTTP sweeps so the connection-pool incident does not discard the thread comparison.
+
+The HTTP sweeps use 25, 50 and 100 distinct scoped USER sessions against the published report. Each user makes one GET at a time and waits six seconds between requests. Requests include current-user, Data paging and dashboard summary calls. Each sweep offers 30 seconds of traffic. Metrics include completed requests, errors and successful-response p50/p95/p99 by endpoint. A status of zero indicates a client timeout or transport error. The benchmark waits for outstanding database work to drain between sweeps.
+
+### Upload results
+
+All main comparisons use time from the upload request to the recorded end of publication. Verification time is measured separately. Enrichment uses four, six or eight workers on the same 1,250-row chunks and 10,000-row pages.
+
+| Workers | First publish | Follow-up publish | First enrichment | Follow-up enrichment |
+| --- | ---: | ---: | ---: | ---: |
+| 4 | 132.4 s | 196.6 s | 25.6 s | 25.8 s |
+| 6 | 36.3 s | 51.2 s | 7.4 s | 4.5 s |
+| 8 | 132.6 s | 198.8 s | 25.3 s | 27.4 s |
+| 4 repeat, upload only | 132.2 s | 226.6 s | 25.2 s | 29.6 s |
+
+Parallel matching alone took 5.81/2.75 s at four threads, 1.27/0.99 s at six, and 5.15/3.05 s at eight. Six was the fastest observed run. Its staging and database phases also ran much faster, and the four-thread follow-up varied by about 30 s between runs. This single-laptop comparison cannot attribute the six-thread speedup to thread count. Eight showed no repeatable gain over four. Four is the recommended starting point when the app and PostgreSQL share the enterprise server.
+
+The original eight-thread follow-up committed before its legacy wide validation join stalled. The revised test counts the narrow lineage links and raw evidence separately and checks the compatibility view on a sampled mapping. The four-thread repeat passed the revised test and Excel verification. In the eight-thread repeat, the first snapshot passed, then PostgreSQL spent over four minutes in the missing-findings anti-join on the follow-up. A live sample showed `IO / BuffileRead`. That disposable repeat was stopped after sampling. The HTTP sweep for eight uses a separate baseline with the same 150,123 open findings. The first and follow-up publish times above come from the original eight-thread run.
+
+### HTTP results
+
+Cells show successful-response p95 and failed requests out of all attempts. Four and six used the published follow-up snapshot. Eight used the fresh baseline. All three had 150,123 open findings mapped to the same application. The enrichment workers were idle during these sweeps.
+
+| Signed-in users | Four-thread run | Six-thread run | Eight-thread run |
+| ---: | ---: | ---: | ---: |
+| 25 | 13.36 s · 29/65 failed | 3.91 s · 0/104 failed | 5.37 s · 0/99 failed |
+| 50 | 14.79 s · 66/120 failed | 9.41 s · 0/166 failed | 10.48 s · 0/161 failed |
+| 100 | 11.97 s · 35/266 failed | 14.27 s · 106/225 failed | 14.69 s · 55/229 failed |
+
+At 100 users, dashboard summary failed on 34/48, 33/40 and 30/38 attempts respectively. Data paging failed on 1/91, 41/76 and 25/82 attempts. The request deadline was 15 seconds. Failed requests do not enter the latency percentile. Sweeps ran in ascending order, with a connection drain between windows, so later windows may benefit from a warmer database. The six-thread test returned a failure status because two connections remained busy after its 90-second drain guard. Its uploads and export assertions had already passed. The eight-thread baseline and load sweep passed the harness, including draining after the 100-user window. Its 55 HTTP failures remain part of the measured outcome.
+
+The additional eight-thread first uploads published in 175.6 s and 54.4 s with the same worker and WAL settings. The range reinforces the effect of run conditions. Increasing enrichment workers did not address the read bottleneck. Improve scoped Data counts and dashboard aggregation before using the laptop results to sign off the expected concurrency. The laptop used embedded PostgreSQL's relaxed durability defaults, so repeat the workload with the enterprise server's normal durability and representative users and data. On that server, the application and PostgreSQL share the 16 vCPU and 32 GB RAM.
+
+Repeat on a disposable local database from `backend` using cached Maven dependencies. Run the cases sequentially. The optional flags `-Dvapt.validate.http-overlap=true` and `-Dvapt.upload.baseline.only=true` reproduce the overlapping diagnostic and the baseline-only HTTP fallback respectively.
+
+```powershell
+$options = @(
+  '-o', '-Pdev', '-Dtest=LargeReportUploadIntegrationTest',
+  '-Dvapt.validate.upload=true', '-Dvapt.validate.http-load=true', '-DargLine=-Xmx1g',
+  '-Dvapt.embedded-postgres.max-wal-size=1GB',
+  '-Dspring.datasource.hikari.maximum-pool-size=20',
+  '-Dvapt.dashboard.cache.enabled=false',
+  '-Dvapt.performance.enrichment.postgres-chunk-size=1250',
+  '-Dvapt.performance.enrichment.postgres-page-size=10000'
+)
+foreach ($workers in 4, 6, 8) {
+  mvn @options "-Dvapt.performance.enrichment.postgres-threads=$workers" test
+}
+```
+
+## COPY, publication, and WAL benchmark
+
+The upload pipeline uses PostgreSQL COPY for bounded staging and enrichment batches. It keeps pinned CMDB snapshots and durable chunk checkpoints. The enrichment executor is reused, each report primes only the CMDB versions it reads, and candidate payloads are decoded once per chunk. V15 removes non-unique indexes from private publication tables. V16 moves the finding association to a narrow per-source-row table and preserves historical reads through the enrichment lineage view. The previous wide lineage UPDATE was observed active for 220 s in an intermediate 1 GB run. That disposable run was stopped after the SQL and plan were captured. Both final runs started from fresh databases and completed.
+
+Each run ingested a synthetic 150,123-row Internal VA baseline and a 150,123-row follow-up with four enrichment threads. Each verified lineage and 148,622 carried, 1,501 added, and 1,501 closed after normal snapshot approval, then exported 150,123 rows. The 4 GB run came first. The earlier measurements are from the prior validation and are not a controlled repeat.
+
+| Stage | Earlier first | Earlier follow-up | New 1 GB first | New 1 GB follow-up | New 4 GB first | New 4 GB follow-up |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Staging or time to review | 80.1 s | 32.8 s | 4.0 s | 14.2 s | 12.2 s | 16.2 s |
+| Enrichment | 74.6 s | 47.9 s | 6.7 s | 16.9 s | 24.1 s | 30.7 s |
+| Baseline or reconciliation, including publication | 412.2 s | 317.8 s | 43.1 s | 169.7 s | 93.7 s | 167.9 s |
+| End to end | 574.8 s | 404.6 s | 58.1 s | 212.4 s | 133.8 s | 225.2 s |
+| Requested checkpoints | — | — | 3 | 8 | 0 | 1 |
+| WAL bytes | — | — | 2,102,154,528 | 4,330,599,656 | 1,329,914,448 | 2,926,537,072 |
+
+The new lineage insert took 10.4–16.4 s across the four uploads. Queued Excel took 30.1 s at 1 GB and 26.8 s at 4 GB. The larger WAL limit reduced checkpoint requests and WAL bytes in this sample. The 1 GB run had lower total elapsed time, so the timing sample does not show a speedup from the larger limit. The embedded library ran with fsync and synchronous commit off in both cases. These are local comparisons using synthetic data and one import at a time. Use production durability settings for the managed comparison.
+
+Both large tests and 47 targeted backend regression tests passed. The regression run covered all staging table families, COPY special characters, migration coverage, concurrency, rollback, and import routes. Repeat the local comparison with cached dependencies from `backend` and use the [server sizing and checkpoint guide](backend/docs/performance-validation.md#server-sizing-and-checkpoint-checks) for the managed environment.
+
+```powershell
+mvn -o -Pdev "-Dtest=LargeReportUploadIntegrationTest" "-Dvapt.validate.upload=true" "-DargLine=-Xmx768m" "-Dvapt.embedded-postgres.max-wal-size=4GB" test
+mvn -o -Pdev "-Dtest=LargeReportUploadIntegrationTest" "-Dvapt.validate.upload=true" "-DargLine=-Xmx768m" "-Dvapt.embedded-postgres.max-wal-size=1GB" test
+```
+
+## Ingestion and export performance follow-up
+
+The backend log captured a 150,000-row Internal VA baseline. Validation took 0.229 s, staging 65.833 s, enrichment 76.284 s, and the final stage 328.554 s. The worker spent 177.911 s creating baseline findings before publication, leaving about 150.6 s in the final stage for publication and adjacent work. PostgreSQL logged repeated WAL checkpoints during publication. The CSV parser reported 29.779 s of parser work and 35.770 s in the row consumer. The consumer time included 28.032 s of JDBC batch execution and 6.835 s of row preparation. The root log captured a separate 510-row run. The December 20 archive contains another 150,000-row Internal VA baseline. It recorded 39.466 s staging, 40.086 s enriching, 809.515 s in the final stage, and 889.213 s total. Its parser spent 19.180 s outside the row consumer and 19.924 s in the consumer. The two runs used different CMDB match distributions, so their timings do not isolate the cause of the difference.
+
+During the 150,123-row follow-up benchmark, the original staging transaction spent more than 352 s in the duplicate scrub UPDATE even though the file contained no duplicate IDs. The shared import pipeline now checks for duplicate identities with a separate indexed query and only scrubs matched identities in groups. It also uses larger staging batches and JDBC insert rewriting on both database modes. The publication worker reads the first target enrichment values directly using the existing ordered unique index. A first report creates baseline findings and skips the missing-findings pass. Publication uses a plain insert when no prior findings exist, with separate timings for findings, history, lineage and candidate cleanup. Excel streams the same Data columns and leaves null cells sparse. Existing transaction, checkpoint and rollback boundaries remain in place. Candidate cleanup uses transactional TRUNCATE when the database role permits it and row deletion otherwise.
+
+The offline PostgreSQL regression runs passed 41 initial tests and 6 targeted tests after the duplicate scrub change. The targeted run covered both duplicate payload cleanup and preservation of duplicate identity outcomes. The large fixture uses 150,123 Internal VA CSV rows per snapshot, five synthetic CMDB datasets, and the standard import and queued export entry points. It is opt-in. Run from `backend` with Java 21 and the Maven dependencies already cached.
+
+```powershell
+mvn -o -Pdev "-Dtest=LargeReportUploadIntegrationTest" "-Dvapt.validate.upload=true" "-DargLine=-Xmx768m" test
+```
+
+| Offline Internal VA benchmark | First snapshot | Follow-up snapshot |
+| --- | ---: | ---: |
+| Incoming rows | 150,123 | 150,123 |
+| Header validation | 0.212 s | 0.027 s |
+| Staging | 80.110 s | 32.837 s to review |
+| Enrichment | 74.570 s | 47.889 s |
+| Finding worker | 179.579 s (baseline) | 226.592 s (comparison) |
+| Full final stage, including publication | 412.215 s | 317.816 s |
+| Upload acceptance through verified publication | 574.817 s | 404.611 s |
+
+The follow-up recorded 148,622 carried, 1,501 added and 1,501 missing. The normal approval endpoint released the held snapshot, and 1,501 prior findings closed. Time from the review warning to enrichment was 2.367 s with immediate test approval. The queued Excel worker reported 13.812 s. Independent ZIP64-compatible XML verification confirmed one Data sheet, the expected 150,123 unique open UIDs, a filter through row 150,124, and a 12,441,562-byte workbook. The large run's original verification reader failed on the ZIP64 header after the service had completed the export. Its replacement uses the ZIP central directory, and a separate 5,123-row run passed end to end with actual review approval, a 5,123-row workbook and a 1.673 s queued export.
+
+The synthetic first-stage times varied under machine and database load. The earlier code's follow-up spent more than 352 s in duplicate cleanup alone, compared with 6.530 s for all post-parse checks before review in the latest run. The local measurements do not establish a first-upload or Excel speedup. The scale run covered Internal VA. Shared code applies the ingestion changes across the six report sections.
+
+The header and sign-in screen use the transparent TransUnion CIBIL logo and offer a persistent Light/Dark toggle. The application follows the system preference on first use. The production frontend build and 10 tests passed. Browser preview was unavailable.
+
+## Local startup and database selection
+
+The user selected `dev` as the default Spring profile. This supersedes earlier profile notes. The [launcher](start-vapt.ps1) enables Maven `-Pdev` for embedded development and supports explicit `postgresql` and `prod` runs. Local data survives normal shutdown by disabling the embedded library cleanup in development. The test profile retains isolated cleanup. See [setup instructions](POSTGRESQL-SETUP.md) for the ignored per-machine settings, password prompts, profile precedence and port overrides. Backend compilation and launcher configuration previews passed. The application was not started or migrated for this configuration change.
+
+## Validation follow-up — 2026-12-26
+
+All runs used temporary copies, generated records and embedded PostgreSQL. The browser used the production React bundle with a synthetic account and synthetic dashboard responses.
+
+| Scenario | Observed result |
+| --- | --- |
+| Internal VA queued Excel, ADMIN | 150,123 unique UIDs, one Data sheet, 18,300,590 bytes. Queue creation through local file copy took 134.227 seconds. |
+| Same dataset, USER | 4,842 expected mapped UIDs, one Data sheet, 586,326 bytes in 6.041 seconds. |
+| Same-section and CMDB contention | One of six concurrent partial uploads and one of three concurrent complete uploads succeeded in separate runs. Competing requests received HTTP 409, including a late partial while the complete upload was queued. One of three CMDB requests succeeded. Cancellation released each dataset for replacement. |
+| Independent sections | GCP VA and Internal VA requests both staged. Neither partial changed the live GCP snapshot. |
+| Merge and finalize | Verified earliest-part precedence for unchecked files, checked-final precedence for overlapping identities, and finalization without another upload. |
+| Decisions and rollback | Competing approvals and competing rollbacks each applied once. Verified restored values, active ID and history, then accepted the same multipart files again. |
+| Interrupted reconciliation | A temporary constraint rejected the second candidate chunk. The first chunk stayed private. Retry published four expected findings with four presence rows and empty staging. |
+| Cold restore rehearsal | Started a separate cold copy of the stopped synthetic PostgreSQL cluster. Verified active and previous finding IDs, active publication pointer, four presence rows, five active CMDB datasets, one staged Internal VA row and nine matching report source files. |
+| Browser and branding | Checked the supplied SVG before the application name at 320, 390, 768, 920, 1100 and 1440 px. Opened the pending-date card and checked the application and severity breakdown and lifecycle chart. All 10 frontend tests passed and the production build copied the original SVG unchanged. |
+
+The XLSX test used a 512 MiB JVM heap limit. It populated the database directly, ran the export worker, downloaded via the job service and parsed the worksheet XML to check every expected UID, the row count and filter range. Times include local file copying and exclude fixture generation and XML verification. They are measurements on this machine, not production service targets. No large report import, WAN download or Microsoft Excel desktop timing is implied.
+
+Repeat from `backend` using Java 21 and Maven with the dev dependencies available.
+
+```powershell
+mvn -Pdev "-Dtest=LargeExcelExportIntegrationTest" "-Dvapt.validate.exports=true" "-DargLine=-Xmx512m" test
+mvn -Pdev "-Dtest=ConcurrentReportLifecycleTest,ImportBatchServiceIntegrationTest,ImportControllerIntegrationTest" test
+```
+
+The restore used a disposable local test cluster. Production backup tooling, real data distribution, network throughput and multiple application replicas still need validation in the deployment environment.
+
+## Current implementation and release checks
+
+The working tree implements the 16 items mapped in [BUGS.md](BUGS.md). Publication still waits for reconciliation. PowerPoint work remains deferred. Use the [runbook](backend/docs/runbooks/multipart-report-uploads.md) for staged files, approval, cancellation and one-step rollback. React assets have been rebuilt and synced to the Spring static directory.
+
+- Deploy the application and migrations through V16 together. Finish active imports and stop old workers first. Preserve stored files, which are needed for replay and finalization.
+- The recovery point covers the latest eligible report per section. CMDB recovery uses a previously ready version. It does not remap published reports. An administrator must cancel abandoned CMDB processing from history.
+- The KPI shows pending dates for eligible open findings grouped by SPOC email and application. Unmapped owners, overdue dates and false-positive reviews are separate. A missing assignment is not attributed to a named person.
+- The main offline Maven dev suite completed with 175 passing tests and two opt-in skips. Both PostgreSQL compatibility checks passed separately with the test and integration-test profiles on a disposable embedded PostgreSQL instance. The first full run reported a shutdown timeout in the embedded database cleanup. The test context cache now retains at most three instances. A full rerun passed with the same counts and no shutdown timeout.
+- All 10 frontend tests and the TypeScript/Vite production build passed. Packaging without the Maven dev profile succeeded. The packaged JAR includes the rebuilt React assets, V14 and HikariCP, and excludes embedded PostgreSQL.
+- Verification used isolated project copies and synthetic data. No production upgrade or restore was performed. See the validation follow-up above for the later scale, interruption, concurrency, browser and restore checks.
+
+## Production review fixes — 2026-12-23
+
+The review follow-up fixed failed-login rollback/concurrent counter updates, scoped the legacy group-comments query and removed deleted comments from that response, made XLSX pagination use one repeatable-read snapshot with an early worksheet row limit, requeued export jobs when an import is already active, and added JSON 401 handling. The upload UI now requires a second explicit confirmation before a complete snapshot can resolve absent findings. Expiry now changes job state before file cleanup.
+
+Not completed: a server-side suspicious-drop hold/approval workflow, durable import resume, shared cluster coordination, migration/build/runtime verification, and the restore/load/security evidence. Continue to deploy one application instance only and keep production release blocked pending these gates. `PRODUCTION_READINESS_REVIEW.md` is the current detailed checklist.
 
 ## Go-live plan implementation pass — 2026-12-23
 
@@ -376,3 +611,131 @@ curl -v http://localhost:8080/api/admin/cmdb/datasets
 ---
 
 Good luck with deployment! 🚀✨
+
+
+---
+
+## Reliability & Multi-Instance Review Update (2026-12-25)
+
+### Completed & Verified
+- **Compilation & Build Fixes:**
+  - Removed unreachable `catch (IOException e)` in `EmbeddedPostgresConfiguration.java`.
+  - Added `case REVIEW_REQUIRED -> ImportStatus.ENRICHING;` to `ImportStateMachine.getNextHappyPathStatus`.
+  - Both `mvn test-compile -q` and `npm.cmd run build` pass (exit code `0`).
+- **Snapshot-Review UI Controls:**
+  - Added `Approve Snapshot` and `Reject Snapshot` buttons for `REVIEW_REQUIRED` batches in `frontend/src/features/reports/ReportSectionPage.tsx`, calling `POST /api/reports/{reportType}/imports/{batchId}/snapshot-review/approve` and `/reject`.
+- **Code Review of Multi-Instance Components:**
+  - **`V13__shared_sessions.sql`:** Verified standard Spring Session JDBC PostgreSQL schema (`spring_session`, `spring_session_attributes`, `ON DELETE CASCADE`, `BYTEA`, and `ix1`/`ix2`/`ix3` indexes).
+  - **`DatabaseAdvisoryLock.java`:** Verified session-scoped `pg_try_advisory_lock(hashtextextended(?, 0))` acquisition and `pg_advisory_unlock` + connection close in `Lease.close()`. On worker crash or DB disconnect, PostgreSQL releases the session lock automatically.
+  - **`ImportJobWorker.java`:** Verified stale-batch requeue (>15 min), approved snapshot resume, and stale reconciliation resume (>1 min) all run inside the `vapt:import-export-worker` advisory lock, preventing cross-replica resets. Failure handler guards with `!latest.getStatus().isTerminal()`.
+
+### Remaining Before Production Go-Live
+- Run the full `mvn test` suite against PostgreSQL (embedded or live).
+- Perform an end-to-end manual test of the `REVIEW_REQUIRED` approve/reject flow in a running environment.
+
+
+## Phase 1 — RCA CM5 Approval Enforcement (2026-12-27)
+
+### Summary
+Enforced **CM5** approval on reopened-finding RCA reviews using the existing `cm5` field populated from the `OWNER_EMAIL_MAPPING` CMDB dataset (no `manager_id` column or migration needed):
+
+- **Schema:** No migration needed; reverted `V17__app_user_manager_for_rca_approval.sql` and `AppUser.managerId` per user clarification.
+- **Workflow Enforcement:** Updated `FindingWorkflowService.reviewRca(...)` in [FindingWorkflowService.java](backend/src/main/java/com/company/vapt/finding/service/FindingWorkflowService.java) to:
+  - Read `finding.getCm5()` (ignoring blank or `"Unidentified"`).
+  - Match the reviewer against `cm5` case-insensitively by email or full name (`CM5` role in audit), or allow `ADMIN`.
+  - Record `adminOverride=true` and `cm5=<value>` in audit details when an admin who is not the mapped CM5 approves/rejects an RCA.
+
+### Next Planned Step
+- **Phase 3 (per user direction, skipping Phase 2 for now):** Executive PPT export upgrade (`PowerPointExportService`).
+
+
+## Phase 3 — Executive PPT Export Upgrade & RBAC Lockdown (2026-12-27)
+
+### Summary
+Locked down PPT downloads to `ADMIN` and `EXECUTIVE` only (users can only export their scoped Excel data) and upgraded `PowerPointExportService` to follow the approved 12-slide executive template:
+
+- **RBAC Lockdown:** Updated [ReportExportController.java](backend/src/main/java/com/company/vapt/finding/controller/ReportExportController.java):
+  - All `/xlsx` and `/xlsx/jobs/**` endpoints are restricted to `@PreAuthorize("hasAnyRole('ADMIN','USER')")`.
+  - `/pptx` and new `/executive/pptx` endpoints are restricted to `@PreAuthorize("hasAnyRole('ADMIN','EXECUTIVE')")`. `USER` can no longer download PPT files.
+- **12-Slide Executive Deck Template:** Upgraded [PowerPointExportService.java](backend/src/main/java/com/company/vapt/finding/service/PowerPointExportService.java) with:
+  - 16:9 widescreen layout and template color palette (slate dark `#1E293B`, teal `#1B9AAA`, soft teal banner `#E0F2F1`, green/amber/red status tones, rounded cards, alternating row tints).
+  - `writeExecutiveDeck(...)` generating all 12 slides:
+    1. Accountability Summary | Who Is Holding The Risk (all 6 reports)
+    2. Internal VA Executive Snapshot (3 KPI cards + 4 asset-group cards: SERVER, GCP, NETWORK, EUC)
+    3–6. Internal VA Asset Detail slides (SERVER, GCP, NETWORK, EUC)
+    7–10. Remediation Summary slides (WIZ VA, GCP VA, Verizon Network PT, Verizon GCP PT) with 4 KPI cards, horizontal bar charts, top applications table, and "So what:" banner
+    11–12. AppSec PT Open Findings Summary (Internal & External)
+  - Updated per-section `write(...)` to use the same styled template layout.
+
+### Remaining Enhancements (Follow-Up)
+- Wire baseline-vs-current date comparison deltas, `CM5`/owner gap table, and SLA Within/Out counts into `DashboardDto` queries so slides 1–12 populate 100% live numbers without placeholders.
+- Hide the PPT download button in the frontend for `USER` role.
+
+
+### Two-Date Comparison & Dynamic Statements (2026-12-27)
+- Added optional `fromDate` and `toDate` ISO date query params to `/pptx` and `/executive/pptx` in [ReportExportController.java](backend/src/main/java/com/company/vapt/finding/controller/ReportExportController.java).
+- Wired both dates through `PowerPointExportService` ([PowerPointExportService.java](backend/src/main/java/com/company/vapt/finding/service/PowerPointExportService.java)) to compute live deltas (`+X` / `-X`), directional arrows (`↑` / `↓` / `→`), color coding (green/red/muted), dynamic headlines, and dynamic `"So what:"` statements.
+- Locked consistent `Calibri` font family and label truncation (`truncate(...)`) across tables and cards so alignment remains stable regardless of data values.
+
+### Dashboard and executive performance follow-up (2026-12-27)
+- Latest unfiltered Executive Summary now counts baseline membership and still-open findings in PostgreSQL during the current scan. Historical snapshots and slides keep their detailed reconstruction. The integration test compares both calculations on the same dated cohort.
+- Date coverage groups matching records after applying access and report filters, before normalizing owner and risk text. Weighted totals preserve finding and RCA counts. Drill-down retains individual identities.
+- Dashboard charts show eight categories per page without nested vertical scrolling. Lifecycle chart uses wider endpoint spacing at desktop sizes, a wrapping legend and a fluid mobile plot.
+- Offline validation passed 9 targeted backend tests (ExecutiveSnapshotIntegrationTest, RcaQueueIntegrationTest, UnifiedDashboardServiceTest), 12 frontend tests and the TypeScript/Vite production build.
+- Browser baseline on an isolated copy of Internal VA (185,000 open, 150,000 closed, only published section), three warm keyboard-navigation trials at 1440px. Median Executive Summary 3.63s, first dashboard chart 0.14s, dashboard including remediation 1.27s, Comments 1.03s and Data 0.52s. Retested on the updated build using the same local Admin flow and a fresh copy of the existing database, with email disabled.
+
+| Browser readiness signal | Before median (ms) | Updated trials (ms) | Updated median (ms) |
+| --- | ---: | --- | ---: |
+| Executive Summary populated comparison row | 3627 | 2547, 2582, 2549 | 2549 |
+| Dashboard totals and first canvas | 144 | 120, 106, 119 | 119 |
+| Dashboard with all nine canvases, pending count and no loading message | 1269 | 1072, 1239, 1299 | 1239 |
+| Comments populated IP groups | 1026 | 1167, 1258, 988 | 1167 |
+| Data populated finding row | 523 | 513, 545, 530 | 530 |
+
+- Executive Summary took 1.08s less (30%). The full dashboard difference of 30ms is within run-to-run variation. This does not establish a standalone remediation speedup. Comments took 141ms longer and Data 7ms longer. Repeat with more trials and profile Comments and date coverage before drawing conclusions. These are local single-user navigation measurements after warm-up, not cold loads or concurrent-user benchmarks.
+- Executive comparison matched the baseline for Dec 7 and Dec 27. Of 150,000 baseline findings, zero remained open. The current report showed 185,000 open, 150,000 closed, 185,000 without response, zero missed and 35,093 unidentified. Five sections were unpublished.
+- Verified the two-date lifecycle plot at 1440, 768 and 390px. All legend entries fit, wrapping on mobile. The plot and wrapper widths matched (1055, 671 and 294px), with no horizontal scroll. Desktop and tablet line markers aligned with date ticks. Individual nonzero bars can sit left of a tick because the grouped chart reserves slots for zero series. No nested vertical overflow in any of the nine chart cards. No browser errors or warnings observed. The separate desktop Risk Rating axis still has crowded numeric ticks. Four-date rendering remains unverified with this dataset.
+
+### V23 dashboard read performance (2026-12-27)
+
+- Flyway V23 backfills separate IP and overview summaries per report. Publication and rollback refresh both inside the transaction. Finding and reconciliation changes clear summaries so live queries can take over. IP groups retain IP, application, owner, CM5 and CM6 scope. The default latest overview uses publication totals plus live actions. Explicit date comparisons and PowerPoint keep the detailed path.
+- Unfiltered global date coverage combines static counts with live corrections for findings with actions or reopening events. Filtered requests, scoped user coverage and individual drill-downs retain live reads. The additional work at publication is a tradeoff. V22 and V23 together took 3.585s on the existing local database copy. Full-size upload overhead has not been measured.
+- Risk Rating and other count charts use compact axis ticks, fewer ticks on narrow plots and overlap suppression. Bars and tooltips retain exact counts.
+- Offline validation passed 57 backend tests across five suites, 12 frontend tests and the production build. Added comparisons for scoped reads, current summary versus detailed snapshot, and coverage after closure, reopening and response.
+- Separate local service benchmark on a copy of the existing database (185,000 open and 150,000 closed Internal VA findings). Five sequential admin trials in milliseconds, including the first call.
+
+| Service | Trials (ms) | Median (ms) |
+| --- | --- | ---: |
+| Latest Executive Summary | 71, 9, 7, 8, 10 | 9 |
+| Comments IP page and totals | 43, 8, 9, 8, 9 | 9 |
+| Unfiltered weekly remediation coverage | 15, 6, 6, 7, 7 | 7 |
+
+- The latest summary equaled the detailed read pinned to the same instant. The IP total and pending count were both 185,000. These measurements exclude HTTP and browser rendering. The browser comparison follows.
+
+### V23 signed-in browser validation
+
+Five warm navigation trials in a 1440 × 900 browser using Admin and the same local Internal VA data copy. Timed from keyboard activation until visible results, including browser automation overhead. Previous medians came from three trials. Only Internal VA was published. Executive totals matched 185,000 open, 150,000 closed and 35,093 unidentified. Comments showed 681 IPs and 185,000 records.
+
+| Readiness signal | Previous median (ms) | V23 trials (ms) | V23 median (ms) | Reduction |
+| --- | ---: | --- | ---: | ---: |
+| Executive Summary comparison and populated total | 2549 | 126, 82, 92, 77, 84 | 84 | 96.7% |
+| Comments first IP groups with actions | 1167 | 116, 90, 76, 86, 83 | 86 | 92.6% |
+| Remediation eligible and missing-SPOC totals | Unmeasured separately | 153, 118, 145, 132, 110 | 132 | — |
+| Dashboard with remediation, nine charts mounted and loading text cleared | 1239 | 290, 206, 236, 223, 209 | 223 | 82.0% |
+
+- All five trials met the one-second target. First observed Executive Summary and Comments navigations took 319 ms and 99 ms respectively. The full dashboard also took 226–315 ms when entering Internal VA from Executive Summary. This is single-user validation of default views, not a concurrent-load or cold-start guarantee.
+- Risk Rating at 1440 and 768 px displayed all six category names and separate 0, 20K, 40K, 60K and 80K ticks. At 390 px, 0, 30K, 60K and 90K ticks and all six exact bar values were readable. Emerging Threat and Breach Potential were shortened with ellipses. No browser warnings or errors were observed.
+
+### V24 scoped dashboard and laptop navigation
+
+- The hamburger button was hidden above 900px. It now toggles the pinned sidebar on larger screens. Mobile opens independently, closes on navigation or Escape, and does not change the desktop setting. Rebuilt the static frontend. Browser-checked the production bundle against a local synthetic account fixture with no database access. At 1366px, collapsing the sidebar expanded main content from 1102 to 1366px. Verified both themes, 900px drawer behavior and 390px Escape dismissal.
+- V24 adds a per-section coverage summary containing access keys and filter dimensions and a GIN index for dashboard scope checks. Current role grants apply to both baseline counts and live action/RCA adjustments. Exact app-tag filters and finding drill-downs retain the live path. Publication and rollback regenerate summaries in-transaction. The repeatable-read dashboard selects the available totals source directly to avoid parallel fallback plan overhead. Other isolation levels retain the combined view.
+- Local PostgreSQL repository benchmark, four calls per path before and after, using a disposable copy of Internal VA with a transaction-scoped test user. Medians in milliseconds. The final chart benchmark used the application's repeatable-read isolation. These are single-user query timings, excluding HTTP and rendering.
+
+| Read | Before | After |
+| --- | ---: | ---: |
+| Mapped-user remediation | 425 | 17.5 |
+| Global remediation filtered to High | 427.5 | 9.5 |
+| Mapped-user chart aggregation | 428 | 36.5 |
+
+- Verified 15,251 scoped findings and 29,923 High findings. Offline validation passed 58 backend tests, 12 frontend tests and the production build. Added coverage checks for overlapping owner/CM5 scope, filters and invalidation after reassignment. V24 index and summary maintenance add publication work. Large upload overhead and concurrent load remain unmeasured for this revision.

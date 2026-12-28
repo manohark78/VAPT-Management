@@ -28,9 +28,11 @@ public class FindingReconciliationCoordinator {
     private final FindingReconciliationRunRepository runs;
     private final AppUserRepository users;
     private final AuditService audit;
+    private final com.company.vapt.finding.repository.ReportPublication publication;
 
     public FindingReconciliationCoordinator(ImportBatchRepository batches, ReportSectionRepository sections,
-            FindingReconciliationRunRepository runs, AppUserRepository users, AuditService audit) {
+            FindingReconciliationRunRepository runs, AppUserRepository users, AuditService audit, com.company.vapt.finding.repository.ReportPublication publication) {
+        this.publication = publication;
         this.batches = batches;
         this.sections = sections;
         this.runs = runs;
@@ -54,7 +56,7 @@ public class FindingReconciliationCoordinator {
             throw new ValidationException("This report import already has a reconciliation run");
         }
         var section = sections.findById(sectionId).orElseThrow(() -> new ResourceNotFoundException("ReportSection", sectionId));
-        batches.lockReportBatches(sectionId);
+        publication.prepare(batch);
         if (runs.existsByReportTypeAndStatus(sectionId, "RUNNING"))
             throw new ValidationException("Another reconciliation is already running for this report section");
         String actorId = users.findByEmail(actor).map(user -> user.getId().toString()).orElse(actor);

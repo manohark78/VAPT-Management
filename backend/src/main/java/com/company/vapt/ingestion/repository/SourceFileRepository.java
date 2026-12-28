@@ -22,6 +22,12 @@ public class SourceFileRepository {
         }
         return Optional.empty();
     }
+    public boolean hasReportContent(ReportType section, java.time.LocalDate reportDate, String checksum) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists(select 1 from import_" + section.name() + "_batch where report_date=? and hash_lock=?)",
+                Boolean.class, reportDate, checksum));
+    }
+
     public Optional<SourceFile> findBySha256Checksum(String hash) {
         for (ReportType type : ReportType.values()) {
             var rows = jdbc.query("select * from import_" + type.name() + "_batch where hash_lock=? order by created_at desc", (rs, n) -> toFile(rs.getObject("id", UUID.class), rs.getString("file_name"), rs.getString("stored_path"), rs.getLong("file_size"), rs.getString("file_hash"), rs.getString("uploaded_by"), rs.getString("diagnostics")), hash);

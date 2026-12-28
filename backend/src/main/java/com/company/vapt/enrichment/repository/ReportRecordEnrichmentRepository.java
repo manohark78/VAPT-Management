@@ -59,7 +59,7 @@ public class ReportRecordEnrichmentRepository {
                 .addValue("findingId", findingId)
                 .addValue("batchId", batchId)
                 .addValue("sourceRowNumber", sourceRowNumber);
-        return jdbc.update("update " + reportType.name() + "_enrichment_lineage set finding_id=:findingId "
+        return jdbc.update("update " + reportType.name() + "_enrichment_lineage_rows set finding_id=:findingId "
                 + "where batch_id=:batchId and source_row_number=:sourceRowNumber", parameters);
     }
 
@@ -68,13 +68,13 @@ public class ReportRecordEnrichmentRepository {
         List<Object[]> args = findingBySourceRow.entrySet().stream()
                 .map(entry -> new Object[]{entry.getValue(), runId, batchId, entry.getKey()}).toList();
         return jdbc.getJdbcTemplate().batchUpdate("update " + reportType.name()
-                + "_enrichment_lineage set finding_id=? where run_id=? and batch_id=? and source_row_number=?", args);
+                + "_enrichment_lineage_rows set finding_id=? where run_id=? and batch_id=? and source_row_number=?", args);
     }
 
     public long count() {
         long total=0;
         for(ReportType type:ReportType.values())
-            total+=jdbc.getJdbcTemplate().queryForObject("select count(*) from "+type.name()+"_enrichment_lineage",Long.class);
+            total+=jdbc.getJdbcTemplate().queryForObject("select count(*) from "+type.name()+"_enrichment_lineage_rows",Long.class);
         return total;
     }
 
@@ -86,6 +86,20 @@ public class ReportRecordEnrichmentRepository {
         EnrichmentRun run=runs.findById(runId).orElseThrow();
         MapSqlParameterSource p=new MapSqlParameterSource().addValue("run",runId).addValue("rows",rowNumbers);
         return jdbc.query("select * from "+table(run)+" where run_id=:run and source_row_number in (:rows) order by source_row_number,target_ordinal",p,(rs,n)->map(rs,run));
+    }
+
+    /** Reads only the enrichment values consumed by the finding snapshot. */
+    public Map<Integer, String> firstEnrichedValuesByRow(ReportType type, UUID runId, int after, int through) {
+        var params = new MapSqlParameterSource().addValue("run", runId)
+                .addValue("after", after).addValue("through", through);
+        String sql = "select distinct on (source_row_number) source_row_number, enriched_values from "
+                + type.name() + "_enrichment_lineage_rows where run_id=:run and source_row_number>:after"
+                + " and source_row_number<=:through order by source_row_number, target_ordinal";
+        return jdbc.query(sql, params, rs -> {
+            Map<Integer, String> values = new java.util.HashMap<>();
+            while (rs.next()) values.put(rs.getInt(1), rs.getString(2));
+            return values;
+        });
     }
 
     /** Compatibility method for callers that still hold source-record IDs. */
@@ -120,7 +134,7 @@ public class ReportRecordEnrichmentRepository {
                 rs.getString("enriched_values"),rs.getString("candidate_details"),created==null?Instant.EPOCH:created.toInstant());
     }
 
-    private static String table(EnrichmentRun run){return ReportType.valueOf(run.getReportType()).name()+"_enrichment_lineage";}
+    private static String table(EnrichmentRun run){return ReportType.valueOf(run.getReportType()).name()+"_enrichment_lineage_rows";}
     private String versions(EnrichmentRun r){
         try {return tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(Map.of(
                 "server",value(r.getServerVersionId()),"network",value(r.getNetworkVersionId()),"gcp",value(r.getGcpVersionId()),

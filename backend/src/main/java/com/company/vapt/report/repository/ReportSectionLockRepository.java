@@ -16,9 +16,18 @@ public class ReportSectionLockRepository {
     }
 
     public void lock(String sectionId) {
+        lock(sectionId, false);
+    }
+
+    public void lockShared(String sectionId) {
+        lock(sectionId, true);
+    }
+
+    private void lock(String sectionId, boolean shared) {
         jdbc.execute((ConnectionCallback<Void>) connection -> {
             try (PreparedStatement statement = connection.prepareStatement(
-                    "select pg_advisory_xact_lock(hashtextextended(?, 0))")) {
+                    shared ? "select pg_advisory_xact_lock_shared(hashtextextended(?, 0))"
+                            : "select pg_advisory_xact_lock(hashtextextended(?, 0))")) {
                 statement.setString(1, "report-import:" + sectionId);
                 try (var result = statement.executeQuery()) {
                     while (result.next()) { /* Consume the advisory-lock result before releasing the connection. */ }

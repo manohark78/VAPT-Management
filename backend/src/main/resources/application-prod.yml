@@ -11,3 +11,8 @@ server:
         secure: true
         http-only: true
         same-site: lax
+
+vapt:
+  dashboard:
+    cache:
+      enabled: false

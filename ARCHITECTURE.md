@@ -2,7 +2,7 @@
 
 **Status:** Current source-oriented architecture reference
 **Application shape:** Modular monolith with a React single-page application
-**Database:** PostgreSQL; embedded PostgreSQL is available with the explicit development Maven/Spring profiles
+**Database:** PostgreSQL; Spring defaults to `dev` and embedded PostgreSQL requires the Maven `dev` profile
 **Runtime target:** Internal deployment on organisation-managed infrastructure
 
 This document describes the implementation present in the repository. It does not describe a future target state unless explicitly marked as a limitation or follow-up.
@@ -100,11 +100,11 @@ sequenceDiagram
 
 The implemented stages are **VALIDATING**, **STAGING**, **ENRICHING**, and **RECONCILING**. Parsing/staging and enrichment are bounded and use batched persistence. Enrichment records which CMDB versions were used, including server/network/GCP inventory, application inventory, and owner email mapping. It uses run-scoped lookup memoization and batch candidate loading.
 
-Upload requests persist source metadata and return a queued import batch. A scheduled worker claims `RECEIVED` batches in the report-specific tables. The configured limiter defaults to one active import per application instance. Queued batches survive restart; active stages older than the stale threshold are marked failed because the import pipeline does not yet have a durable resume boundary.
+The API returns a RECEIVED batch with HTTP 202. Each client polls the batch ID and stops automatic polling at a decision, pause or terminal state. The import and export schedulers each use their own PostgreSQL advisory lock. The export worker skips jobs for busy sections. Owner provisioning participates in the publication transaction. On failure, the previous report stays active and the administrator can retry from the reconciliation checkpoint. Committed enrichments expose read-only history because publication releases the staged input rows. Version checks and section locks coordinate admission, review decisions and publication. Independent finding edits take shared section locks and lock the rows they modify. An abandoned parsing or enrichment job can rebuild unpublished staging from its retained file after 15 minutes.
 
 For a multi-part report date, partial files are staged without changing active findings. A complete upload combines eligible staged partials and runs enrichment/reconciliation once. The final file takes precedence for duplicate identities across files. See the [multi-part upload runbook](backend/docs/runbooks/multipart-report-uploads.md).
 
-Reconciliation is transactionally atomic, but its outer transaction is long-running. Per-chunk progress is useful for observability; it is not a durable independently committed checkpoint until the transaction completes. Readers see the old committed report until the new report commits. A reconciliation retry can replay work after rollback. The planned staging-table publication pipeline is not implemented.
+V14 adds private candidate tables and one previous finding generation per section. Reconciliation commits each chunk with its checkpoint and uses a run ID index for lookup. A single publication transaction validates the predecessor, saves the previous findings, applies candidate findings and history, links lineage, consumes the staged partials and activates the batch. Rollback restores those findings and the previous active batch. New identities are withdrawn and the report history views omit the rolled-back batch. Notes, remediation actions and audit records remain stored.
 
 ## 6. Read and workflow paths
 
@@ -113,9 +113,13 @@ Reconciliation is transactionally atomic, but its outer transaction is long-runn
 - Data pages use server-side paging, filtering, sorting, JDBC projections, and batched retrieval of latest remediation/comment metadata.
 - The Comments view is a paged IP → Application → AppTag pivot. It shows risk counts, latest comment details, and remediation summaries. Bulk comment/remediation actions are applied to the selected group and preserve individual finding history.
 - Finding comments use a version and idempotency key. Only the author can edit; authors and administrators can delete. Remediation writes lock the finding while checking the client's expected action ID. RCA review is a conditional update from PENDING and active submissions are unique per reopen event.
-- Excel export carries current Data filters and ordering into a full multi-page export. Its workbook includes a report summary, a Comments Pivot sheet where supported, and a Data sheet with report-specific fields and latest comment/remediation values. XLSX export jobs use database queue claims with `SKIP LOCKED`, heartbeats, user ownership checks, `.part` files with rename on completion, and 24-hour expiry.
+- The XLSX job uses a repeatable-read PostgreSQL cursor and bounded-memory workbook writer. The Data selection applies the user's current scope and optional filters. Large results span multiple Data sheets. Progress and cancellation use separate transactions. Completed files expire after 24 hours.
+- Bulk confirmation passes the same filters as the preview and checks the selected IDs, last-seen batches and latest action IDs again while locking the findings. AppSec uses a finding ID for comments and requires a note in the remediation transaction.
+- Date coverage groups eligible open findings by normalized owner email and application. Missing dates, overdue dates and pending false-positive reviews are separate counts. A reopened finding requires a fresh date. Executive summaries report which sections loaded and distinguish unavailable and empty history.
 - PowerPoint export remains a per-report streaming dashboard export. The combined executive deck, template validation, stored historical summary statistics, SLA calculations, and exposure split are not implemented.
 - Important writes are audited. Logs include correlation IDs and operation/stage timings without intending to log report row payloads.
+
+Login attempts lock the account row while checking/updating the failed-attempt counter. Expected authentication failures commit their counter and audit updates before the 401/423 response. The legacy group-comments route uses the same current-finding authorization predicate as the scoped comments route and excludes deleted comments.
 
 ## 7. API surface overview
 
@@ -154,9 +158,9 @@ Vite builds the SPA, type-checks TypeScript, splits chart code into lazy-loaded 
 
 ## 9. Database and deployment
 
-No Spring profile is active by default. The `dev` Maven profile supplies the embedded PostgreSQL runtime dependency, and the Spring `dev` profile starts it at `backend/data/embedded-postgres-data`. Automated tests use a separate embedded database location under `backend/target`. The `postgresql` profile connects to an externally managed PostgreSQL database using `VAPT_DB_URL`, `VAPT_DB_USERNAME`, and `VAPT_DB_PASSWORD`. The `prod` profile imports the PostgreSQL settings and enables secure, HTTP-only, same-site session cookies and forwarded-header support.
+Spring defaults to `dev`. The [Windows launcher](start-vapt.ps1) selects the Maven and runtime profiles together. See [database setup](POSTGRESQL-SETUP.md) for per-machine settings. The `dev` Maven profile supplies the embedded PostgreSQL runtime dependency, and the Spring `dev` profile starts it at `backend/data/embedded-postgres-data`. Automated tests use a separate embedded database location under `backend/target`. The `postgresql` profile connects to an externally managed PostgreSQL database using `VAPT_DB_URL`, `VAPT_DB_USERNAME`, and `VAPT_DB_PASSWORD`. The `prod` profile imports the PostgreSQL settings and enables secure, HTTP-only, same-site session cookies and forwarded-header support.
 
-Flyway's active migration location is `classpath:db/migration/postgresql`; the current source chain is V1–V12. V12 adds comment versions/idempotency keys and export heartbeat/expiry fields. This is a fresh-schema baseline and not a conversion from the former V1–V23 database design. Existing legacy data needs a separately planned conversion. V12 has not been runtime-applied or migration-validated in this implementation pass.
+Flyway's active migration location is `classpath:db/migration/postgresql`; the current source chain is V1–V16. V12 adds comment versions/idempotency keys and export heartbeat/expiry fields. This is a fresh-schema baseline and not a conversion from the former V1–V23 database design. Existing legacy data needs a separately planned conversion. V13 adds shared sessions and V14 adds report publication support. V15 removes unused indexes from private publication tables. V16 stores finding associations separately from wide enrichment evidence and retains the previous lineage SELECT interface.
 
 For internal production deployment:
 
@@ -184,8 +188,7 @@ No external cloud service, hosted identity provider, telemetry service, or CDN i
 | `VAPT_EXPORT_STORAGE_ROOT` | `./data/storage/exports`; completed XLSX files are retained for 24 hours. |
 | `VAPT_PPTX_TEMPLATE` | Optional template path; the combined executive deck is not implemented. |
 | `VAPT_SCHEDULER_THREADS` | `4`; scheduled worker thread pool. |
-| `VAPT_IMPORT_MAX_CONCURRENT` | `1` import per application instance. |
-| `VAPT_ENRICHMENT_BATCH_SIZE` | `250` rows unless profile-specific tuning overrides it. |
+| `VAPT_ENRICHMENT_CHUNK_SIZE` | `2000` rows per enrichment chunk. |
 | `VAPT_RECONCILIATION_BATCH_SIZE` | `250` rows by default; the dev profile uses `1000`. |
 | `VAPT_PERFORMANCE_*` | Enables timing and sets enrichment/dashboard/data/comments warning thresholds. |
 | `VAPT_ARCHIVAL_ENABLED`, `VAPT_ARCHIVAL_RETENTION_DAYS`, `VAPT_ARCHIVAL_CRON` | Archival enablement, retention, and schedule. |

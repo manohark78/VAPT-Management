@@ -24,21 +24,18 @@ public class FindingReconciliationRunRepository {
     public FindingReconciliationRunRepository(ImportBatchRepository batches){this.batches=batches;}
 
     public FindingReconciliationRun save(FindingReconciliationRun run){
+        batches.indexRun(run.getId(),run.getImportBatch());
         batches.mergeDiagnostics(run.getImportBatch().getId(),Map.of("reconciliationRun",encode(run)));
         return run;
     }
     public FindingReconciliationRun saveAndFlush(FindingReconciliationRun run){return save(run);}
 
     public Optional<FindingReconciliationRun> findById(UUID id){
-        for(ImportBatch batch:batches.findAll()){
-            FindingReconciliationRun run=decode(batch);
-            if(run!=null&&run.getId().equals(id))return Optional.of(run);
-        }
-        return Optional.empty();
+        return batches.findRunBatch(id).map(this::decode).filter(r -> id.equals(r.getId()));
     }
     public boolean existsByImportBatchId(UUID batchId){return batches.findById(batchId).map(this::decode).map(Objects::nonNull).orElse(false);}
     public boolean existsByReportTypeAndStatus(String type,String status){
-        return batches.findAll().stream().filter(batch->type.equals(batch.getReportSection().getId()))
+        return batches.findByReportTypeAndStatusOrderByCreatedAtAsc(type, com.company.vapt.ingestion.domain.ImportStatus.RECONCILING).stream()
                 .map(this::decode).filter(Objects::nonNull).anyMatch(run->status.equals(run.getStatus()));
     }
     public Optional<FindingReconciliationRun> findFirstByImportBatchIdOrderByStartedAtDesc(UUID batchId){

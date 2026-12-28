@@ -10,7 +10,6 @@ import com.company.vapt.common.response.PageResponse;
 import com.company.vapt.common.exception.ResourceNotFoundException;
 import com.company.vapt.common.exception.ValidationException;
 import com.company.vapt.common.logging.CorrelationIdFilter;
-import com.company.vapt.enrichment.service.ReportToCmdbEnrichmentService;
 import com.company.vapt.enrichment.entity.EnrichmentRun;
 import com.company.vapt.enrichment.entity.ReportRecordEnrichment;
 import com.company.vapt.report.domain.ReportType;
@@ -19,10 +18,8 @@ import org.slf4j.MDC;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -39,28 +36,16 @@ import java.util.UUID;
 public class EnrichmentController {
     private static final int MAX_PAGE_SIZE = 100;
     private static final Set<String> RESULT_STATUSES = Set.of("MATCHED", "UNMATCHED", "AMBIGUOUS");
-    private final ReportToCmdbEnrichmentService enrichmentService;
     private final EnrichmentRunRepository runs;
     private final ReportRecordEnrichmentRepository results;
     private final ImportBatchRepository batches;
     private final ReportSectionRegistry sections;
     private final ObjectMapper json = JsonMapper.builder().build();
 
-    public EnrichmentController(ReportToCmdbEnrichmentService enrichmentService,
-            EnrichmentRunRepository runs, ReportRecordEnrichmentRepository results,
+    public EnrichmentController(EnrichmentRunRepository runs, ReportRecordEnrichmentRepository results,
             ImportBatchRepository batches, ReportSectionRegistry sections) {
-        this.enrichmentService = enrichmentService; this.runs = runs; this.results = results;
+        this.runs = runs; this.results = results;
         this.batches = batches; this.sections = sections;
-    }
-
-    @PostMapping("/reports/{reportType}/imports/{batchId}/enrichments")
-    public ResponseEntity<ApiResponse<Map<String, Object>>> enrichCommittedImport(
-            @PathVariable("reportType") String sectionId, @PathVariable UUID batchId,
-            @RequestParam(defaultValue = "false") boolean rerun, Authentication authentication) {
-        ReportType section = sections.resolve(sectionId);
-        EnrichmentRun run = enrichmentService.enrichCommittedImport(batchId, section.name(),
-                authentication.getName(), rerun);
-        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(runDto(run), correlationId()));
     }
 
     @GetMapping("/reports/{reportType}/imports/{batchId}/enrichments")

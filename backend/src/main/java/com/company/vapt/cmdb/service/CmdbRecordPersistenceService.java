@@ -12,10 +12,19 @@ import java.util.UUID;
 @Service
 public class CmdbRecordPersistenceService {
     private final CmdbRecordRepository repository;
-    public CmdbRecordPersistenceService(CmdbRecordRepository repository) { this.repository = repository; }
+    private final com.company.vapt.cmdb.repository.CmdbVersionRepository versions;
+    public CmdbRecordPersistenceService(CmdbRecordRepository repository, com.company.vapt.cmdb.repository.CmdbVersionRepository versions) {
+        this.repository=repository; this.versions=versions;
+    }
 
     @Transactional
-    public void saveChunk(UUID versionId, List<CmdbRecord> rows) { repository.saveChunk(versionId, rows); }
+    public void saveChunk(UUID versionId, List<CmdbRecord> rows) {
+        var version = versions.lockById(versionId).orElseThrow();
+        if (!"PROCESSING".equals(version.getStatus()))
+            throw new IllegalStateException("CMDB processing stopped");
+        repository.saveChunk(versionId, rows);
+        version.recordChunk(rows.size());
+    }
 
     @Transactional
     public void deleteRows(UUID versionId) { repository.deleteVersionRows(versionId); }

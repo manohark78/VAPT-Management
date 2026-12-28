@@ -13,7 +13,6 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.annotation.Order;
 
-import javax.sql.DataSource;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Paths;
@@ -39,7 +38,7 @@ public class EmbeddedPostgresConfiguration {
      * 
      * The database will:
      * - Run on port 5432 (can be connected via pgAdmin/DBVisualizer)
-     * - Use default credentials: postgres/postgres
+     * - Use the local postgres role
      * - Store data in ./data/embedded-postgres-data
      * - Automatically stop when Spring application shuts down
      * 
@@ -67,14 +66,29 @@ public class EmbeddedPostgresConfiguration {
             Class<?> embeddedPostgresClass = Class.forName("io.zonky.test.db.postgres.embedded.EmbeddedPostgres");
             Object builder = embeddedPostgresClass.getMethod("builder").invoke(null);
             builder = builder.getClass().getMethod("setPort", int.class).invoke(builder, port);
-            builder = builder.getClass().getMethod("setDataDirectory", java.nio.file.Path.class)
-                    .invoke(builder, Paths.get(dataDirectory));
+            // Zonky otherwise initializes and deletes even an explicitly supplied data directory.
+            builder = builder.getClass().getMethod("setCleanDataDirectory", boolean.class)
+                    .invoke(builder, testProfile);
+            builder = builder.getClass().getMethod("setServerConfig", String.class, String.class)
+                    .invoke(builder, "listen_addresses", "localhost");
+            String walLimit = environment.getProperty("vapt.embedded-postgres.max-wal-size");
+            if (walLimit != null && !walLimit.isBlank()) {
+                builder = builder.getClass().getMethod("setServerConfig", String.class, String.class)
+                        .invoke(builder, "max_wal_size", walLimit);
+            }
+            try {
+                builder = builder.getClass().getMethod("setDataDirectory", java.nio.file.Path.class)
+                        .invoke(builder, Paths.get(dataDirectory));
+            } catch (NoSuchMethodException ignored) {
+                builder = builder.getClass().getMethod("setDataDirectory", java.io.File.class)
+                        .invoke(builder, Paths.get(dataDirectory).toFile());
+            }
             Object postgres = builder.getClass().getMethod("start").invoke(builder);
             int actualPort = ((Number) postgres.getClass().getMethod("getPort").invoke(postgres)).intValue();
             
             log.info("[OK] Embedded PostgreSQL 18.7 started successfully on port {}", actualPort);
             log.info("[OK] Connection URL: jdbc:postgresql://localhost:{}/postgres", actualPort);
-            log.info("[OK] Username: postgres | Password: postgres");
+            log.info("[OK] Local database user: postgres");
             log.info("[OK] External tools (pgAdmin/DBVisualizer) can connect while app is running");
             log.info("============================================================");
             
@@ -85,15 +99,12 @@ public class EmbeddedPostgresConfiguration {
             if (cause instanceof IOException io) throw io;
             if (cause instanceof RuntimeException runtime) throw runtime;
             throw new IOException("Embedded PostgreSQL startup failed", cause);
+        } catch (ClassNotFoundException e) {
+            throw new IOException("Embedded PostgreSQL needs the Maven dev profile. Run start-vapt.ps1 "
+                    + "or mvn -Pdev spring-boot:run. For an external database select postgresql or prod.", e);
         } catch (ReflectiveOperationException e) {
-            throw new IOException("Embedded PostgreSQL development dependency is missing or incompatible", e);
-        } catch (IOException e) {
-            log.error("[FAILED] Failed to start Embedded PostgreSQL", e);
-            log.error("Common issues:");
-            log.error("  - Port 5432 is already in use (another PostgreSQL running?)");
-            log.error("  - Missing Microsoft Visual C++ 2013 Redistributable");
-            log.error("  - Insufficient disk space or permissions");
-            throw e;
+            log.error("[FAILED] Embedded PostgreSQL reflection error", e);
+            throw new IOException("Embedded PostgreSQL development dependency is missing or incompatible: " + e.getMessage(), e);
         }
     }
     
@@ -104,13 +115,14 @@ public class EmbeddedPostgresConfiguration {
     @Bean
     @Primary
     @DependsOn("embeddedPostgres")
-    public DataSource dataSource(@org.springframework.beans.factory.annotation.Qualifier("embeddedPostgres") Object embeddedPostgres) {
+    @org.springframework.boot.context.properties.ConfigurationProperties("spring.datasource.hikari")
+    public com.zaxxer.hikari.HikariDataSource dataSource(@org.springframework.beans.factory.annotation.Qualifier("embeddedPostgres") Object embeddedPostgres) {
         log.info("Creating DataSource for Embedded PostgreSQL...");
         
         // Build a standard HikariCP datasource pointing to the embedded PostgreSQL
         try {
         int port = ((Number) embeddedPostgres.getClass().getMethod("getPort").invoke(embeddedPostgres)).intValue();
-        DataSource dataSource = DataSourceBuilder.create()
+        var dataSource = DataSourceBuilder.create().type(com.zaxxer.hikari.HikariDataSource.class)
             .url("jdbc:postgresql://localhost:" + port + "/postgres")
             .username("postgres")
             .password("postgres")

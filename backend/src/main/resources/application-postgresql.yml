@@ -14,7 +14,6 @@ spring:
         prepareThreshold: 3
         preparedStatementCacheQueries: 256
         preparedStatementCacheSizeMiB: 5
-        reWriteBatchedInserts: true
   jpa:
     hibernate:
       ddl-auto: validate
@@ -28,11 +27,3 @@ spring:
 logging:
   level:
     org.flywaydb: INFO
-
-vapt:
-  performance:
-    enrichment:
-      postgres-threads: 4
-      postgres-chunk-size: 2000
-    jdbc:
-      postgres-batch-size: 1000

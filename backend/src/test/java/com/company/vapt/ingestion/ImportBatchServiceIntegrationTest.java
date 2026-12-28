@@ -38,6 +38,11 @@ import static org.junit.jupiter.api.Assertions.*;
 @ActiveProfiles("test")
 @DisplayName("ImportBatchService - Application Service & Concurrency Tests")
 class ImportBatchServiceIntegrationTest {
+    @Autowired private com.company.vapt.finding.repository.ReportPublication publication;
+    private ImportBatch publishFixture(UUID id) {
+        publication.prepare(batchService.getBatch(id));
+        return batchService.commitAndActivate(id);
+    }
 
     @Autowired
     private ImportBatchService batchService;
@@ -118,7 +123,7 @@ class ImportBatchServiceIntegrationTest {
 
         // 4. Record RECONCILING stage and commit/activate
         batchService.recordStageExecution(batchId, "RECONCILING", StageStatus.COMPLETED, 280L, null, null, "Reconciled UIDs");
-        ImportBatch committed = batchService.commitAndActivate(batchId);
+        ImportBatch committed = publishFixture(batchId);
         assertEquals(ImportStatus.COMMITTED, committed.getStatus());
         assertTrue(committed.isActive());
         assertEquals(ReportType.wiz_va.name(), committed.getActiveSectionId());
@@ -235,7 +240,7 @@ class ImportBatchServiceIntegrationTest {
         batchService.transitionTo(batch1.getId(), ImportStatus.STAGING);
         batchService.transitionTo(batch1.getId(), ImportStatus.ENRICHING);
         batchService.transitionTo(batch1.getId(), ImportStatus.RECONCILING);
-        batchService.commitAndActivate(batch1.getId());
+        publishFixture(batch1.getId());
 
         Optional<ImportBatch> activeInitial = batchService.getActiveBatch(ReportType.gcp_va);
         assertTrue(activeInitial.isPresent());
@@ -253,7 +258,7 @@ class ImportBatchServiceIntegrationTest {
         // 3. Second batch advances and commits -> batch1 is deactivated, batch2 is activated
         batchService.transitionTo(batch2.getId(), ImportStatus.ENRICHING);
         batchService.transitionTo(batch2.getId(), ImportStatus.RECONCILING);
-        batchService.commitAndActivate(batch2.getId());
+        publishFixture(batch2.getId());
 
         ImportBatch reloadedBatch1 = batchService.getBatch(batch1.getId());
         ImportBatch reloadedBatch2 = batchService.getBatch(batch2.getId());
@@ -279,7 +284,7 @@ class ImportBatchServiceIntegrationTest {
 
         // Attempting to commit/activate a FAILED batch throws InvalidStateTransitionException
         assertThrows(InvalidStateTransitionException.class, () -> {
-            batchService.commitAndActivate(batch.getId());
+            publishFixture(batch.getId());
         });
 
         assertFalse(batchService.getBatch(batch.getId()).isActive());
@@ -299,7 +304,7 @@ class ImportBatchServiceIntegrationTest {
         batchService.transitionTo(gcpBatch.getId(), ImportStatus.STAGING);
         batchService.transitionTo(gcpBatch.getId(), ImportStatus.ENRICHING);
         batchService.transitionTo(gcpBatch.getId(), ImportStatus.RECONCILING);
-        batchService.commitAndActivate(gcpBatch.getId());
+        publishFixture(gcpBatch.getId());
 
         // Commit Brinqa batch
         ImportBatch brinqaBatch = batchService.createBatch(ReportType.internal_va, brinqaFile);
@@ -307,7 +312,7 @@ class ImportBatchServiceIntegrationTest {
         batchService.transitionTo(brinqaBatch.getId(), ImportStatus.STAGING);
         batchService.transitionTo(brinqaBatch.getId(), ImportStatus.ENRICHING);
         batchService.transitionTo(brinqaBatch.getId(), ImportStatus.RECONCILING);
-        batchService.commitAndActivate(brinqaBatch.getId());
+        publishFixture(brinqaBatch.getId());
 
         // Both sections have independent active snapshots
         Optional<ImportBatch> gcpActive = batchService.getActiveBatch(ReportType.gcp_va);
@@ -358,7 +363,7 @@ class ImportBatchServiceIntegrationTest {
             ImportBatch batch = batchService.createBatch(ReportType.wiz_va, file);
             createdIds.add(batch.getId());
             return true;
-        } catch (ValidationException expected) {
+        } catch (com.company.vapt.common.exception.ConflictException expected) {
             return true;
         }
     }

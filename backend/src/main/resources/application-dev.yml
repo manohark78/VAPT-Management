@@ -1,3 +1,6 @@
+server:
+  address: 127.0.0.1
+
 spring:
   jpa:
     database-platform: org.hibernate.dialect.PostgreSQLDialect
@@ -17,5 +20,8 @@ logging:
     org.flywaydb: INFO
 
 vapt:
+  embedded-postgres:
+    port: ${VAPT_EMBEDDED_POSTGRES_PORT:5432}
+    data-directory: ${VAPT_EMBEDDED_POSTGRES_DATA_DIRECTORY:./data/embedded-postgres-data}
   reconciliation:
     batch-size: 1000  # Optimized for PostgreSQL performance

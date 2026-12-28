@@ -35,6 +35,20 @@ class AuthControllerIntegrationTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private com.company.vapt.user.service.UserScopeService owners;
+
+    @Test
+    void mappedOwnerRequiresActivationOutsideDemo() throws Exception {
+        String email = "new.owner@transunion.com";
+        org.junit.jupiter.api.Assertions.assertEquals(1, owners.provisionMappedOwnerUsers(java.util.List.of(email)));
+        org.junit.jupiter.api.Assertions.assertEquals("PENDING", jdbc.queryForObject(
+                "select status from app_user where email=? and role='USER'", String.class, email));
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"new.owner@transunion.com\",\"password\":\"new123\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
     @Test
     void loginWithValidCredentialsReturnsUserAndSetsSession() throws Exception {
         String requestJson = "{\"email\":\"app.owner@transunion.com\",\"password\":\"DevOwner@2026!\"}";
@@ -116,7 +130,7 @@ class AuthControllerIntegrationTest {
         String token=csrfCookie.getValue();
         MockMultipartFile emptyFile=new MockMultipartFile("file","empty.csv","text/csv",new byte[0]);
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart(
-                        "/api/reports/wiz_va/imports").file(emptyFile).session(session).cookie(csrfCookie)
+                        "/api/reports/wiz_va/imports").file(emptyFile).param("completeSnapshot","true").session(session).cookie(csrfCookie)
                         .header("X-XSRF-TOKEN",token))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("VALIDATION_FAILED"));

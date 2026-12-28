@@ -111,11 +111,22 @@ public class ReportImportRecordRepository {
     public int scrubDuplicateSourceValues(UUID batchId) {
         ReportType type = reportType(batchId);
         String column = type.getStageIdentityColumn();
-        String sql = "update " + stage(type) + " staged set source_values=? where staged.batch_id=? and staged." + column
-                + " is not null and staged." + column + " in (select duplicate_identity." + column + " from " + stage(type)
-                + " duplicate_identity where duplicate_identity.batch_id=? and duplicate_identity." + column
-                + " is not null group by duplicate_identity." + column + " having count(*)>1)";
-        return jdbc.update(sql, "{\"_outcome\":\"DUPLICATE_UID\"}", batchId, batchId);
+        String table = stage(type);
+        List<String> duplicates = jdbc.queryForList("select " + column + " from " + table
+                + " where batch_id=? and " + column + " is not null group by " + column + " having count(*)>1",
+                String.class, batchId);
+        int updated = 0;
+        for (int from = 0; from < duplicates.size(); from += 1000) {
+            List<String> group = duplicates.subList(from, Math.min(from + 1000, duplicates.size()));
+            String marks = String.join(",", java.util.Collections.nCopies(group.size(), "?"));
+            Object[] args = new Object[group.size() + 2];
+            args[0] = "{\"_outcome\":\"DUPLICATE_UID\"}";
+            args[1] = batchId;
+            for (int i = 0; i < group.size(); i++) args[i + 2] = group.get(i);
+            updated += jdbc.update("update " + table + " set source_values=? where batch_id=? and "
+                    + column + " in (" + marks + ")", args);
+        }
+        return updated;
     }
 
     public long count() {

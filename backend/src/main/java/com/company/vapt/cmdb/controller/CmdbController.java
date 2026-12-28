@@ -43,6 +43,11 @@ public class CmdbController {
         return ok(service.inspectUpload(uploadId));
     }
 
+    @GetMapping("/uploads/{uploadId}/progress")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> progress(@PathVariable UUID uploadId) {
+        return ok(service.progress(uploadId));
+    }
+
     @GetMapping("/uploads/{uploadId}/preview")
     public ResponseEntity<ApiResponse<Map<String, Object>>> preview(@PathVariable UUID uploadId, @RequestParam int sheetIndex, @RequestParam int headerRow) {
         return ok(service.preview(uploadId, sheetIndex, headerRow));
@@ -56,6 +61,11 @@ public class CmdbController {
     @PostMapping("/uploads/{uploadId}/confirm")
     public ResponseEntity<ApiResponse<Map<String, Object>>> confirm(@PathVariable UUID uploadId, @RequestBody ConfirmRequest request, Authentication auth) {
         return ok(service.confirm(uploadId, request.sheetIndex(), request.headerRow(), request.mapping(), auth.getName()));
+    }
+
+    @PostMapping("/uploads/{uploadId}/cancel")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> cancel(@PathVariable UUID uploadId, Authentication auth) {
+        return ok(service.cancel(uploadId, auth.getName()));
     }
 
     @GetMapping("/datasets/{datasetId}/versions")

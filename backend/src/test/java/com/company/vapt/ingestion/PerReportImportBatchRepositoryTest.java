@@ -97,9 +97,11 @@ class PerReportImportBatchRepositoryTest {
         ReportSection section = new ReportSection("gcp_va", "GCP VA", null, ReconciliationType.UID_BASED, true);
         ImportBatch first = new ImportBatch(UUID.randomUUID(), section,
                 new SourceFile(UUID.randomUUID(), "one.csv", "stored/one.csv", 10, "text/csv", "csv", hash, "test"));
+        first.setReportDate(java.time.LocalDate.of(2026,1,2));
         batches.save(first);
         ImportBatch duplicate = new ImportBatch(UUID.randomUUID(), section,
                 new SourceFile(UUID.randomUUID(), "renamed.csv", "stored/two.csv", 10, "text/csv", "csv", hash, "test"));
+        duplicate.setReportDate(first.getReportDate());
         assertDuplicateSaveInIsolatedTransaction(duplicate);
 
         first.markFailed("failed", "test");
@@ -109,6 +111,7 @@ class PerReportImportBatchRepositoryTest {
 
         ImportBatch cancelledRetry = new ImportBatch(UUID.randomUUID(), section,
                 new SourceFile(UUID.randomUUID(), "again.csv", "stored/three.csv", 10, "text/csv", "csv", hash, "test"));
+        cancelledRetry.setReportDate(first.getReportDate());
         assertDuplicateSaveInIsolatedTransaction(cancelledRetry);
         retry.markCancelled("test cancellation");
         batches.save(retry);
@@ -121,6 +124,8 @@ class PerReportImportBatchRepositoryTest {
         ReportSection section = new ReportSection("wiz_va", "Wiz VA", null, ReconciliationType.UID_BASED, true);
         ImportBatch one = batch(section, hash, "first.csv");
         ImportBatch two = batch(section, hash, "renamed.csv");
+        one.setReportDate(java.time.LocalDate.of(2026,1,3));
+        two.setReportDate(one.getReportDate());
         CountDownLatch start = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {
             var first = pool.submit(() -> trySave(one, start));

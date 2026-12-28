@@ -33,6 +33,18 @@ public class AuthController {
         this.csrfTokenRepository = csrfTokenRepository;
     }
 
+    @org.springframework.beans.factory.annotation.Value("${vapt.sso.certificate-enabled:false}")
+    private boolean enterpriseSso;
+
+    @GetMapping("/sso")
+    public ApiResponse<Boolean> ssoEnabled(){return ApiResponse.ok(enterpriseSso,getCorrelationId());}
+
+    @PostMapping("/sso")
+    public ResponseEntity<ApiResponse<AuthUserDto>> sso(HttpServletRequest request) {
+        if (!enterpriseSso) return ResponseEntity.notFound().build();
+        return ResponseEntity.ok(ApiResponse.ok(authenticationService.certificateLogin(request),getCorrelationId()));
+    }
+
     @PostMapping("/login")
     public ResponseEntity<ApiResponse<AuthUserDto>> login(@Valid @RequestBody LoginRequest request,
                                                           HttpServletRequest httpRequest) {

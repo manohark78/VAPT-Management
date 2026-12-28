@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 
 import java.time.Instant;
 import java.util.Map;
@@ -26,6 +27,8 @@ public class UniversalDashboardCache {
 
     private final FindingWorkspaceService workspaceService;
     private final ReportSectionRegistry registry;
+    @Value("${vapt.dashboard.cache.enabled:true}")
+    private boolean cacheEnabled;
     private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
 
     public UniversalDashboardCache(FindingWorkspaceService workspaceService, ReportSectionRegistry registry) {
@@ -45,6 +48,10 @@ public class UniversalDashboardCache {
             Authentication auth) {
         String canonical = registry.resolve(reportType).name();
         FindingWorkspaceService.UserContext user = workspaceService.context(auth);
+        if (!cacheEnabled) {
+            return workspaceService.dashboard(canonical, auth, application, appTag, riskRating, compliance,
+                    environment, asset, publicFacing);
+        }
         String key = buildKey(canonical, user, application, appTag, riskRating, compliance, environment, asset, publicFacing);
 
         long now = System.currentTimeMillis();

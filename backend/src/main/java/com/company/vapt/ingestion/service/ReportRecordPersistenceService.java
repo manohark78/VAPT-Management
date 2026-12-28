@@ -1,5 +1,6 @@
 package com.company.vapt.ingestion.service;
 
+import com.company.vapt.common.database.PostgresBulkCopy;
 import com.company.vapt.ingestion.repository.ImportBatchRepository;
 import com.company.vapt.ingestion.repository.ReportImportRecordRepository;
 import com.company.vapt.ingestion.entity.ImportBatch;
@@ -22,10 +23,13 @@ public class ReportRecordPersistenceService {
     private final ImportBatchRepository batchRepository;
     private final JdbcTemplate jdbc;
     private final ReportImportRecordRepository recordRepository;
+    private final org.springframework.transaction.support.TransactionTemplate transactions;
     private final ObjectMapper objectMapper = JsonMapper.builder().build();
 
     public ReportRecordPersistenceService(ImportBatchRepository batchRepository, JdbcTemplate jdbc,
-                                          ReportImportRecordRepository recordRepository) {
+                                          ReportImportRecordRepository recordRepository,
+                                          org.springframework.transaction.support.TransactionTemplate transactions) {
+        this.transactions = transactions;
         this.batchRepository = batchRepository;
         this.jdbc = jdbc;
         this.recordRepository = recordRepository;
@@ -33,12 +37,14 @@ public class ReportRecordPersistenceService {
 
     @Transactional
     public ChunkWriteStats saveChunk(UUID batchId, List<SourceRow> rows) {
-        ImportBatch batch = batchRepository.getReferenceById(batchId);
+        ImportBatch batch = batchRepository.lockById(batchId).orElseThrow();
+        if (batch.getStatus()==com.company.vapt.ingestion.domain.ImportStatus.CANCELLED)
+            throw new IllegalStateException("Import cancelled");
         ReportType type = ReportType.valueOf(batch.getReportSection().getId());
         String table = type.name() + "_stage";
         String identityColumn = type.getStageIdentityColumn();
-        String insert = "insert into " + table + " (id,batch_id,source_row_number," + identityColumn
-                + ",targets,display_name,risk_rating,primary_owner,title,source_values) values (?,?,?,?,?,?,?,?,?,?)";
+        String target = table + " (id,batch_id,source_row_number," + identityColumn
+                + ",targets,display_name,risk_rating,primary_owner,title,source_values)";
         List<Object[]> arguments = new java.util.ArrayList<>(rows.size());
         long prepareStarted = System.nanoTime();
         for (SourceRow row : rows) {
@@ -50,7 +56,7 @@ public class ReportRecordPersistenceService {
         }
         long rowPreparationNanos = System.nanoTime() - prepareStarted;
         long jdbcStarted = System.nanoTime();
-        jdbc.batchUpdate(insert, arguments);
+        PostgresBulkCopy.write(jdbc, target, arguments, java.util.function.Function.identity());
         long jdbcBatchNanos = System.nanoTime() - jdbcStarted;
         return new ChunkWriteStats(rows.size(), rowPreparationNanos, jdbcBatchNanos);
     }
@@ -101,7 +107,7 @@ public class ReportRecordPersistenceService {
                     if (identity != null) thisBatchIdentities.add(identity);
                     chunk.add(new SourceRow(++nextRow[0], identity, decodeFields(row.getSourceValues())));
                     if (chunk.size() == 1000) {
-                        saveChunk(targetBatchId, List.copyOf(chunk));
+                        transactions.executeWithoutResult(status -> saveChunk(targetBatchId, List.copyOf(chunk)));
                         appended[0] += chunk.size();
                         chunk.clear();
                         progressCallback.accept(appended[0]);
@@ -111,7 +117,7 @@ public class ReportRecordPersistenceService {
             identities.addAll(thisBatchIdentities);
         }
         if (!chunk.isEmpty()) {
-            saveChunk(targetBatchId, List.copyOf(chunk));
+            transactions.executeWithoutResult(status -> saveChunk(targetBatchId, List.copyOf(chunk)));
             appended[0] += chunk.size();
             progressCallback.accept(appended[0]);
         }

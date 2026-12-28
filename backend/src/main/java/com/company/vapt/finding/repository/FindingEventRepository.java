@@ -36,9 +36,12 @@ public class FindingEventRepository {
         return event;
     }
     public List<FindingEvent> saveAll(Collection<FindingEvent> events) {
+        return saveAll(events,false);
+    }
+    public List<FindingEvent> saveAll(Collection<FindingEvent> events, boolean candidate) {
         java.util.Map<String, List<Object[]>> byTable = new java.util.LinkedHashMap<>();
         for (FindingEvent event : events) {
-            String table = table(event.getFinding().getReportSection().getId());
+            String table = (candidate ? "candidate_" : "") + table(event.getFinding().getReportSection().getId());
             byTable.computeIfAbsent(table, ignored -> new ArrayList<>()).add(new Object[]{
                     event.getId(), event.getFinding().getId(), event.getImportBatch().getId(),
                     FindingEventType.fromStorage(event.getEventType()).name(), Timestamp.from(event.getOccurredAt()),

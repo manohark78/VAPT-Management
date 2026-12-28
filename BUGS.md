@@ -1,7 +1,75 @@
 # VAPT Management Platform — Bug Tracking
 
-**Last Updated:** 2026-12-20
-**Status:** Source fixes are in progress; runtime validation remains pending.
+**Last Updated:** 2026-12-26
+**Status** — Application review fixes implemented. Local scale and recovery checks passed on synthetic data. Deployment checks remain open.
+
+## Executive date, read latency and deck follow-up
+
+The executive export had invalid table cell XML that POI could read. The new regression checks body properties and validates each table text body. The date picker now enforces the same time boundary as the backend. Earlier synthetic tests omitted the upgrade case where V20 totals tables are empty. V22 backfills them. See HANDOFF.md for timings and remaining desktop validation.
+
+## Weekly workflow validation
+
+- The compiler failures, dashboard/export visibility mismatch and AppSec access gap were corrected. The assigned CM5 now reviews each reopen event. The owner directory is a derived view, with explicit grants remaining in user_scope.
+- A simulated delivery test caught an SQL alias collision that selected unrelated accounts. The corrected test verifies the exact three recipient IDs, excludes plan owners, removes ambiguous names and rechecks scope after reassignment. No external mail was sent.
+- The high-cardinality dashboard returned one tag per finding in a 150,123-row fixture. The summary groups singleton tags on reports above 1,000 rows, with paginated bar charts. Data and Excel retain individual values. See HANDOFF.md for the measured results and rollout checks.
+- The generated deck and snapshot require real-file SLA and exposure validation. Certificate sign-in and Graph delivery require enterprise configuration. Admin overrides are audited and require reasons. The application does not automatically email recurring reminders.
+
+## HTTP load benchmark follow-up
+
+- The eight-thread repeat stalled in the follow-up missing-findings anti-join. A live PostgreSQL sample showed active temporary-file reads. The earlier eight-thread follow-up committed with the same fixture. This query is a separate database performance issue from enrichment worker count.
+- A 50-user mixed test exhausted the 20-connection pool just after the first large snapshot published. The client received 100 transport failures, and the benchmark verification timed out obtaining a connection. The published report had committed. The separate thread and HTTP runs isolate this capacity limit. Every 100-user sweep had HTTP client failures. The six-thread case still showed two active connections 90 seconds after the 100-user sweep. A live sample of the isolated HTTP sweep showed PostgreSQL spending connections on scoped Data counts and dashboard aggregates. See [handoff](HANDOFF.md).
+
+## PostgreSQL write and checkpoint follow-up
+
+- Report ingestion and enrichment now use transaction-bound PostgreSQL COPY. Enrichment reuses its executor, primes only the datasets the section reads, and avoids repeatedly decoding the same CMDB record within one chunk.
+- The live benchmark showed the previous wide enrichment update running for more than three minutes during publication. V16 stores a narrow association for each source row and preserves the original lineage SELECT interface for old and new batches.
+- V15 removes unused non-unique indexes from private candidate and rollback tables. The public report tables keep their indexes. The benchmark records WAL bytes and requested checkpoints per upload.
+
+## Ingestion performance follow-up
+
+- Embedded PostgreSQL now uses the same JDBC insert batching as external PostgreSQL. Staging uses larger bounded batches and writes counters less frequently during fast imports.
+- First-report publication skips the missing-findings phase and reports baseline creation in upload progress. The ordered checkpoint query reads only the enrichment values needed to build each finding.
+- Follow-up staging could spend minutes running a duplicate scrub UPDATE against a unique file. The worker now checks duplicate identities first and updates only affected rows.
+- Publication logs the time spent writing findings and history, linking lineage, and removing candidate rows. It clears private candidate tables transactionally and falls back to row deletion for database roles without TRUNCATE access. See [handoff](HANDOFF.md) for the timings from the supplied log.
+
+## Local startup follow-up
+
+- Selecting Spring `dev` alone left the embedded library off the Maven classpath. The [launcher](start-vapt.ps1) supplies both profiles and supports external test and production databases.
+- The embedded library enabled directory cleanup by default even with an explicit path. Development now keeps its cluster across shutdowns. Test instances retain cleanup.
+
+## Scale and concurrency follow-up
+
+- A queued report could be described as already reconciled. The controller now uses the committed-date check for that message. The service serializes admission and returns HTTP 409 for contending uploads and obsolete rollback requests. A genuinely completed duplicate date still fails validation.
+- The report dashboard labelled an IST timestamp as UTC. The label now relies on the timezone displayed by the formatter.
+- Added regression checks for the Excel queue with 150,123 records, parallel requests, multipart precedence, rollback and recovery from a failed chunk. See [the validation results](HANDOFF.md).
+
+## Application review follow-up
+
+The numbers below refer to [the original 16 findings](APPLICATION_REVIEW.md). The numbered user request to display enriched data early remains deferred. Finding 8 here concerns progress tracking.
+
+| Review items | Changes in this working tree |
+| --- | --- |
+| 1–3 | Compare missing identities after combining partials. Hold ambiguous or high-impact snapshots for review, serialize review and publication, and keep candidate writes private. |
+| 4 | Apply Data filters to the server preview and confirmation. Reject a changed selection or action revision. |
+| 5–7 | Normalize public section names for export jobs, comments and resume. Support AppSec record comments and atomic remediation notes. |
+| 8–11 | Poll the accepted batch ID, support cancellation, replay abandoned staging, resume checkpoints and share cleanup and owner provisioning. CMDB records chunk progress and supports operator cancellation after interruption. |
+| 12 | Explicit development profile and embedded dependencies. Hikari settings apply to the embedded pool. |
+| 13–14 | Show partial executive totals and history failures. Page import history, finding notes and AppSec independently. |
+| 15–16 | Index reconciliation run lookups. Check HTTP 202 before deterministic dispatch and assert the persisted outcome. |
+
+Additional work includes one-generation report rollback, same-date finalization, data-only XLSX streaming, the missing-date KPI, and lifecycle chart alignment. See [the current handoff](HANDOFF.md) for verification limits. Older entries below describe earlier builds.
+
+## Production review fixes — 2026-12-23
+
+Implemented in source after the architecture review:
+
+- Login account reads now take a pessimistic row lock. Expected authentication failures commit failed-attempt counters and audit events instead of rolling them back with the returned auth exception.
+- The legacy group-comments route now filters rows using the same current-finding owner/scope predicate as other comment reads and hides soft-deleted comments.
+- XLSX export runs under repeatable-read isolation, rejects data beyond the Excel row limit, and requeues a claimed job if its report import is already active. Expiry marks jobs expired before deleting their files.
+- Anonymous protected API requests now receive a JSON 401 response; authenticated authorization failures remain 403.
+- The UI asks administrators to confirm before submitting a complete snapshot that can automatically resolve absent findings.
+
+Still open: server-side large-drop hold and approval, durable import resume, cluster-wide sessions/cache/import coordination, and the release validation listed in [PRODUCTION_READINESS_REVIEW.md](PRODUCTION_READINESS_REVIEW.md). No build, tests, or migrations were run for these changes per the workspace instructions.
 
 ## Go-live implementation pass — 2026-12-23
 

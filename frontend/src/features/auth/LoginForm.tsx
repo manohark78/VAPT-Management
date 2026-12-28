@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { request, ApiResponse } from '../../api/httpClient';
+import { cibilLogo } from '../../styles/brand';
+import { ThemeToggle } from '../../styles/Theme';
 
 export interface UserScope {
   id: number;
@@ -21,11 +23,23 @@ interface LoginFormProps {
 }
 
 export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess }) => {
-  const [logoAvailable, setLogoAvailable] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const [sso,setSso]=useState(false);
+  React.useEffect(()=>{void request<ApiResponse<boolean>>('/api/auth/sso')
+    .then(result=>setSso(result.data===true)).catch(()=>setSso(false));},[]);
+  const signInWithCertificate=async()=>{
+    setLoading(true);setError(null);
+    try{
+      const response=await request<ApiResponse<AuthUser>>('/api/auth/sso',{method:'POST'});
+      if(!response.data) throw new Error();
+      onLoginSuccess(response.data);
+    }catch{setError('Enterprise sign-in requires your company certificate and an active account.');}
+    finally{setLoading(false);}
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,29 +73,13 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess }) => {
     <main className="account-page">
       <div className="login-card">
         <div className="login-banner">
-          {logoAvailable && (
-            <img
-              src="/assets/transunion-cibil-logo.svg"
-              alt="TransUnion CIBIL"
-              onError={() => setLogoAvailable(false)}
-              style={{
-                display: 'block',
-                width: 'min(195px, 70%)',
-                height: 'auto',
-                maxHeight: '56px',
-                objectFit: 'contain',
-                margin: '0 auto 1rem',
-              }}
-            />
-          )}
-          <div className="brand-badge" style={{ marginBottom: '0.6rem' }}>
-            VAPT
-          </div>
+          <img className="login-logo" src={cibilLogo} alt="TransUnion CIBIL" width="168" height="45" />
           <h2>VAPT Management Platform</h2>
           <p>TransUnion CIBIL Information Security</p>
         </div>
 
         <form onSubmit={handleSubmit} className="login-form">
+          {sso && <button type="button" className="secondary-button" disabled={loading} onClick={()=>void signInWithCertificate()}>Sign in with company certificate</button>}
           {error && (
             <div className="inline-error" role="alert">
               {error}
@@ -120,6 +118,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess }) => {
 
           <div className="login-footer">
             Authorized Personnel Only · Local Application Authentication
+            <ThemeToggle />
           </div>
         </form>
       </div>
