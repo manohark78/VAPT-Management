@@ -71,7 +71,13 @@ public class ReportPublication {
     private String assignments(String live, String sourceAlias) {
         return jdbc.queryForList("select quote_ident(attname) from pg_attribute where attrelid=cast(? as regclass) "
                 + "and attnum>0 and not attisdropped and attname<>'id' order by attnum", String.class, live)
-                .stream().map(column -> column + "=" + sourceAlias + "." + column).collect(Collectors.joining(","));
+                .stream().map(column -> {
+                    String value = sourceAlias + "." + column;
+                    // Reuse unchanged large live values instead of copying candidate TOAST data.
+                    if (column.equals("source_values") || column.equals("results") || column.equals("detailed_finding_description"))
+                        value = "case when dest." + column + "=" + value + " then dest." + column + " else " + value + " end";
+                    return column + "=" + value;
+                }).collect(Collectors.joining(","));
     }
 
     public void publish(ImportBatch b) {
@@ -84,6 +90,13 @@ public class ReportPublication {
         String live = s + "_finding";
         String candidate = "candidate_" + live;
         String backup = "previous_" + live;
+        ReportType t = ReportType.valueOf(s);
+        // Private candidate tables are truncated between runs. Plan with this upload's cardinality.
+        jdbc.execute("analyze " + candidate + " (id, first_seen_batch_id, last_seen_batch_id, closed_batch_id, "
+                + t.getIdentityColumn() + ")");
+        // Reduce spill during large joins without changing the pool or WAL.
+        String priorMemory = jdbc.queryForObject("show work_mem", String.class);
+        jdbc.queryForObject("select set_config('work_mem', greatest(pg_size_bytes(current_setting('work_mem'))/1024,32768)::text || 'kB',true)", String.class);
         clearPrivateTables(List.of(backup));
         int previous = jdbc.update("insert into " + backup + " select * from " + live + " where lifecycle_state<>'WITHDRAWN'");
         long backupWritten = System.nanoTime();
@@ -91,22 +104,26 @@ public class ReportPublication {
             jdbc.update("insert into " + live + " select * from " + candidate);
         } else {
             // The worker stamps findings it observed and findings it closed with this batch ID.
-            jdbc.update("update " + live + " dest set " + assignments(live, "source")
+            jdbc.update("update " + live + " dest set " + assignments(live,"source")
                     + " from " + candidate + " source where dest.id=source.id and "
-                    + "(source.last_seen_batch_id=? or source.closed_batch_id=?)", b.getId(), b.getId());
+                    + "source.first_seen_batch_id is distinct from ? and (source.last_seen_batch_id=? or source.closed_batch_id=?)", b.getId(), b.getId(), b.getId());
             jdbc.update("insert into " + live + " select * from " + candidate + " where first_seen_batch_id=?", b.getId());
         }
         jdbc.update("insert into " + s + "_finding_totals select * from " + s + "_grouped");
         if(sendNotices) jdbc.update("insert into report_notice (batch_id,section_id,recipient_id,kind) values (?,?,0,'PUBLISHED') on conflict do nothing",b.getId(),s);
         long findingsWritten = System.nanoTime();
-        for (String suffix : HISTORY)
-            jdbc.update("insert into "+s+suffix+" select * from candidate_"+s+suffix+" where batch_id=?", b.getId());
+        for (String suffix : HISTORY) {
+            long start = System.nanoTime();
+            int rows = jdbc.update("insert into "+s+suffix+" select * from candidate_"+s+suffix+" where batch_id=?", b.getId());
+            log.info("operation=report.publication.history batchId={} table={} rows={} durationMs={}",
+                    b.getId(),s+suffix,rows,millis(System.nanoTime()-start));
+        }
         long historyWritten = System.nanoTime();
-        ReportType t = ReportType.valueOf(s);
         jdbc.update("insert into " + s + "_enrichment_links (batch_id,source_row_number,finding_id)"
                 + " select r.batch_id,r.source_row_number,f.id from " + s + "_stage r join "
                 + candidate + " f on f." + t.getIdentityColumn() + "=r." + t.getStageIdentityColumn()
-                + " where r.batch_id=? and f.last_seen_batch_id=r.batch_id", b.getId());
+                + " where r.batch_id=? and f.last_seen_batch_id=r.batch_id order by r.source_row_number", b.getId());
+        jdbc.queryForObject("select set_config('work_mem',?,true)",String.class,priorMemory);
         long lineageLinked = System.nanoTime();
         clear(s);
         log.info("operation=report.publication event=rows_written batchId={} reportType={} predecessorRows={} backupMs={} findingsMs={} historyMs={} lineageMs={} candidateCleanupMs={}",

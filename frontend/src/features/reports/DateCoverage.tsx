@@ -119,7 +119,7 @@ export function DateCoverage({ section, query, canDrill = false }: { section: st
     {status ? <p role="status">{status}</p> : <>
       <div className="coverage-stats">
         <span><strong>{pending.toLocaleString()}</strong> pending dates out of {applicable.toLocaleString()} eligible
-          {applicable > 0 && ' (' + (100 * pending / applicable).toFixed(1) + '%)'}</span>
+          {applicable > 0 && ' (' + (pending < applicable && pending / applicable >= 0.9995 ? '>99.9' : pending > 0 && pending / applicable < 0.0005 ? '<0.1' : (100 * pending / applicable).toFixed(1)) + '%)'}</span>
         <span>{missingOwner.toLocaleString()} pending without a SPOC email</span>
         <span>{total(rows, 'stale').toLocaleString()} without an update in 7 days</span>
         <span>{total(rows, 'overdue').toLocaleString()} past their date</span>

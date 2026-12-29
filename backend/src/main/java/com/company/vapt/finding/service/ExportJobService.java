@@ -130,7 +130,7 @@ public class ExportJobService {
 
     public InputStream download(UUID id, Authentication auth) throws java.io.IOException {
         Job job = find(id, auth).orElseThrow(() -> new ResourceNotFoundException("ExportJob", id.toString()));
-        if (!"COMPLETED".equals(job.status())) throw new ConflictException("EXPORT_NOT_READY", "Export is not ready for download.");
+        if (!"COMPLETED".equals(job.status()) || (job.expiresAt()!=null && !job.expiresAt().isAfter(Instant.now()))) throw new ConflictException("EXPORT_NOT_READY", "Export is not ready for download.");
         String value = jdbc.queryForObject("select file_path from report_export_job where id=?", String.class, id);
         if (value == null) throw new ResourceNotFoundException("ExportFile", id.toString());
         Path file = Path.of(value).toAbsolutePath().normalize();

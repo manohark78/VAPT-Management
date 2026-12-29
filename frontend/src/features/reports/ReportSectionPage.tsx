@@ -252,7 +252,10 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     const canViewComments = canViewData;
     const initialRoute = parseReportRoute(initialParams, section.id, canViewComments);
     const [tab, setTab] = useState<ReportTab>(canViewData ? initialRoute.tab : 'Dashboard');
-    const [rows, setRows] = useState<Page<Finding> | null>(null);
+    const [result, setResult] = useState<{key:string; rows:Page<Finding> | null}>();
+    const rowsRequest = useRef(0);
+    const noteRequest = useRef(0);
+    const [noteError,setNoteError]=useState('');
     const [groups, setGroups] = useState<Page<Group> | null>(null);
     const [commentIps, setCommentIps] = useState<Page<IpGroup> | null>(null);
     const [commentIpSummary, setCommentIpSummary] = useState<CommentIpSummary | null>(null);
@@ -310,6 +313,13 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     const transfer = useRef<AbortController|null>(null);
     const [historyPage,setHistoryPage]=useState(0);
     const [notePage,setNotePage]=useState(0);
+    const [exporting,setExporting]=useState(false);
+    const [mappingRevision,setMappingRevision]=useState(0);
+    useEffect(()=>{
+        const reload=()=>{setMappingRevision(n=>n+1);};
+        window.addEventListener('vapt:mappings-updated',reload);
+        return ()=>window.removeEventListener('vapt:mappings-updated',reload);
+    },[]);
     const [exportRevision,setExportRevision]=useState(0);
     const [remediationNote,setRemediationNote]=useState('');
     const [appSecPage,setAppSecPage]=useState(0);
@@ -340,7 +350,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         ? ['Record Id', 'Primary Owner', 'Email', 'CM5', 'CM6', 'Title', 'IP or URL', 'Severity', 'Pen Test Number', 'Detailed Finding', 'Description']
         : ['IP Address', 'Tu_AppName', ...configuredDataColumns.filter(column =>
             column !== 'IP Address' && column !== 'Tu_AppName')];
-    useEffect(() => setExpandedCells(new Set()), [rows]);
+
     const renderDataCell = (finding: Finding, rowIndex: number, column: string) => {
         const value = outputValue(finding, column);
         const columnClass = column === 'IP Address' ? 'data-col-ip-address'
@@ -397,16 +407,20 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         writeUrl(tab, next, mode);
     };
 
+    // Never render the previous query during the debounce interval, even before effects run.
+    const rowUrl = reportApiPath(section.id, 'data') + '?' + qs({
+        ...filters, page: appSec && tab === 'Comments' ? appSecPage : page, size: 25, ...sorting
+    });
+    const rowKey = JSON.stringify([rowUrl,tab,mappingRevision,completionRevision]);
+    const rows = result?.key === rowKey ? result.rows : null;
     const loadRows = useCallback(async (signal?:AbortSignal) => {
         if (!supportsData) return;
-        const response = await request<ApiResponse<Page<Finding>>>(`${reportApiPath(section.id, 'data')}?${qs({
-            ...filters,
-            page: appSec && tab==="Comments"?appSecPage:page,
-            size: 25, ...sorting
-        })}`,{signal});
-        if(signal?.aborted)return;
-        setRows(response.data || null);
-    }, [filters,page,section.id,sorting,supportsData,appSec,tab,appSecPage]);
+        const requestId=++rowsRequest.current;
+        const response = await request<ApiResponse<Page<Finding>>>(rowUrl,{signal});
+        if(signal?.aborted || requestId !== rowsRequest.current)return;
+        setResult({key:rowKey,rows:response.data || null});
+    }, [rowKey,rowUrl,supportsData]);
+    useEffect(() => setExpandedCells(new Set()), [rows]);
     const loadCommentIps = useCallback(async (signal?:AbortSignal) => {
         const [response, summary] = await Promise.all([
             request<ApiResponse<Page<IpGroup>>>(`${reportApiPath(section.id, 'comments/ips')}?${qs({page: commentPage, size: 50})}`,{signal}),
@@ -470,8 +484,8 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         }
     }, [modal, pollRevision, loadImports, batchDetail?.id, section.id]);
     useEffect(() => {
-        if (completionRevision) setDashboardRevision(n=>n+1);
-    },[completionRevision]);
+        if (completionRevision || mappingRevision) setDashboardRevision(n=>n+1);
+    },[completionRevision,mappingRevision]);
     const batchAction=async (id:string,action:'finalize'|'cancel'|'rollback')=>{
         const reason=action==='finalize' ? 'Finalize all staged files' : window.prompt(action==='rollback'
             ? 'Restore the previous report and withdraw the current one? Enter the reason.'
@@ -524,7 +538,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                 .finally(()=>{if(!signal.aborted)setLoading(false);});
         },tab==='Data' && (filters.query || filters.ip || filters.appTag) ? 220 : 0);
         return ()=>{window.clearTimeout(timer);controller.abort();};
-    }, [completionRevision, tab, loadRows, loadCommentIps, loadCommentApplications, loadGroups, loadCommentFindings, commentIp, commentApplication, commentAppTag]);
+    }, [mappingRevision, completionRevision, tab, loadRows, loadCommentIps, loadCommentApplications, loadGroups, loadCommentFindings, commentIp, commentApplication, commentAppTag]);
     useEffect(() => {
         if (tab !== 'Data' || !supportsData) return;
         let cancelled = false;
@@ -540,7 +554,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
             cancelled = true;
             controller.abort();
         };
-    }, [section.id, supportsData, tab, completionRevision]);
+    }, [section.id, supportsData, tab, completionRevision,mappingRevision]);
     useEffect(() => {
         const onPopState = () => {
             const params = new URLSearchParams(window.location.search);
@@ -565,7 +579,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
             return;
         }
         if (isCompleteReport && !window.confirm(
-            'This upload is marked as a complete report. Findings missing from it will be automatically resolved. Confirm that this file contains the full report for the selected date and all expected report filters.'
+            'This upload is marked as a complete report. Findings missing from it will be automatically closed. Confirm that this file contains the full report for the selected date and all expected report filters.'
         )) return;
         setError(null);
         setNotice(null);
@@ -620,18 +634,18 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         setCommentRevisions([]);
         setRevisionCommentId(null);
         setError(null);
-        try {
-            const response = await request<ApiResponse<Page<Comment>>>(`/api/findings/${finding.findingId}/comments?page=0&size=50`);
-            setComments(response.data || null);
-        } catch (e: unknown) {
-            setError(message(e));
-        }
+        await getNotes(finding.findingId,0);
     };
     const getNotes=async (id:string,pageNumber:number)=>{
+        const requestId=++noteRequest.current;
+        setComments(null);
+        setNoteError('');
         try{
             const res=await request<ApiResponse<Page<Comment>>>('/api/findings/'+id+'/comments?page='+pageNumber+'&size=50');
-            setComments(res.data||null); setNotePage(pageNumber);
-        }catch(e){setError(message(e));}
+            if(requestId!==noteRequest.current)return;
+            if(!res.data)throw new Error('Comments unavailable.');
+            setComments(res.data); setNotePage(pageNumber);
+        }catch(e){if(requestId===noteRequest.current)setNoteError(message(e));}
     };
     const saveCommentEdit = async () => {
         if (savingComment || !editingCommentId || !commentText.trim()) return;
@@ -710,6 +724,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
             });
             setNotice('Remediation action saved. The authenticated user is recorded as the audit actor.');
             setSelectedRemediationFinding(null);
+            setDashboardRevision(n=>n+1);
             await loadRows();
             if (tab === 'Comments' && !appSec) await loadCommentFindings();
         } catch (e: unknown) {
@@ -755,7 +770,9 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
             setError(message(e));
         }
     };
-    const exportFile = async (kind: 'xlsx' | 'pptx', all = false) => {
+    const exportFile = async (all = false) => {
+        if(exporting)return;
+        setExporting(true);
         const params = all ? '' : qs({
             application: filters.application,
             appTag: filters.appTag,
@@ -768,14 +785,14 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
             sort: sorting.sort,
             direction: sorting.direction
         });
-        if (kind === 'pptx') { window.location.assign(`${reportApiPath(section.id, 'exports/pptx')}?${params}`); return; }
         try {
             const created = await request<ApiResponse<{id:string}>>(`${reportApiPath(section.id, 'exports/xlsx/jobs')}?${params}`, {method:'POST'});
             const jobId=created.data?.id;
             if(!jobId)throw new Error('Export job could not be created.');
-            setNotice('Excel export queued. You can continue working while it is prepared.');
+            setNotice('');
             setExportRevision(n=>n+1);
         } catch(e) { setError(message(e)); }
+        finally { setExporting(false); }
     };
     const drillDown = (group: Group, severity: string) => {
         if (!group.findingCount) return;
@@ -833,9 +850,9 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                 <h2>{section.name}</h2><p>Scoped findings, lifecycle, remediation and reporting for this independent
                 source.</p></div>
             <div className="report-actions">{supportsData && <>
-                    <button className="secondary-button" onClick={() => exportFile('xlsx', true)}>{admin ? "Export all data" : "Export my data"} (Excel)</button>
-                    {Object.values(filters).some(Boolean) && <button className="secondary-button" onClick={() => exportFile('xlsx')}>Export filtered data</button>}
-            </>}{(admin || executive) && <button className="secondary-button" onClick={() => exportFile('pptx')}>Export PowerPoint</button>}{admin && <>
+                    <button disabled={exporting} className="secondary-button" onClick={() => exportFile(true)}>{exporting && "Preparing Excel… "}{admin ? "Export all data" : "Export my data"} (Excel)</button>
+                    {Object.values(filters).some(Boolean) && <button disabled={exporting} className="secondary-button" onClick={() => exportFile()}>Export filtered data</button>}
+            </>}{admin && <>
                 <button className="secondary-button" onClick={() => {setHistoryPage(0);setModal('history')}}>History</button>
                 <button className="primary-button"
                         disabled={uploading || importProgress?.processing === true || ['RECONCILING','REVIEW_REQUIRED'].includes(importProgress?.status||'')}
@@ -849,7 +866,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
             </>}</div>
         </div>
         {!executive && <RcaQueue section={section.id}/>}
-        {!executive && <Downloads section={section.id} revision={exportRevision}/>}
+        {!executive && <Downloads key={mappingRevision} section={section.id} revision={exportRevision}/>}
         {issue && <p role="status">{issue}</p>}
         <UploadProgressSection progress={importProgress}/>
         {admin && importProgress?.status==='REVIEW_REQUIRED' && <button className="primary-button" onClick={()=>{setHistoryPage(0);setModal("history")}}>Review impact</button>}
@@ -871,7 +888,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                                                                                    onChange={e => applyFilters({
                                                                                        ...filters,
                                                                                        ip: e.target.value
-                                                                                   })} placeholder="All IP addresses"/></label><label>Application<select
+                                                                                   })} placeholder="Exact IP or target"/></label><label>Application<select
             value={filters.application} onChange={e => applyFilters({...filters, application: e.target.value})}>
             <option value="">All</option>
             {dataFilterOptions.applications.map(value => <option key={value}>{value}</option>)}
@@ -897,7 +914,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                                                                                                     ...filters,
                                                                                                     query: e.target.value
                                                                                                 })}
-                                                                                                placeholder="Finding text or UID"/></label>
+                                                                                                placeholder="IP, target, application, finding text or UID"/></label>
             <button className="text-button" onClick={() => applyFilters({
                 ip: '',
                 application: '',
@@ -917,7 +934,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
         {tab === 'Comments' && supportsComments && appSec && <div className="report-card comment-workspace">
             <div className="section-heading"><div><h3>AppSec Comments</h3><p className="muted">Click a Record Id to view full finding details in the Data tab. A comment is required whenever remediation is updated.</p></div></div>
             <div className="history-table-wrap"><table className="history-table"><thead><tr><th>Record Id</th><th>IP or URL</th><th>Severity</th><th>Comment</th><th>Remediation</th></tr></thead><tbody>
-                {(!rows?.content || rows.content.length === 0) && <tr><td colSpan={5} className="muted">No AppSec findings available.</td></tr>}
+                {rows?.content.length === 0 && <tr><td colSpan={5} className="muted">No AppSec findings available.</td></tr>}
                 {(rows?.content || []).map((f, i) => <tr key={f.findingId || f.sourceUid || i}>
                     <td><button type="button" className="text-button" onClick={() => { const next = { ...filters, appTag: f.sourceUid || f.appTag || '' }; setFilters(next); setPage(0); setTab('Data'); writeUrl('Data', next, 'push'); }}>{f.sourceUid || f.appTag || '—'}</button></td>
                     <td>{f.sourceValues?.['IP or URL'] || f.sourceValues?.['IP or Url'] || f.ipAddress || '—'}</td>
@@ -1128,8 +1145,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                 <Pager page={commentFindings} current={commentPage} setPage={setCommentPageAndUrl}/></>}
         </div>}
         {tab === 'Data' && supportsData && <div className="report-card"><h3>Final mapped finding data</h3>
-            <p>{rows?.totalElements.toLocaleString() ?? 0} matching findings · displaying one server-paginated page at a
-                time.</p>
+            {rows && <p>{rows.totalElements.toLocaleString()} matching {rows.totalElements === 1 ? 'finding' : 'findings'} · displaying one page at a time.</p>}
             {!appSec && supportsComments && filters.ip && filters.application && filters.appTag && filters.riskRating
                 && (rows?.totalElements || 0) > 1 && <div className="data-bulk-actions">
                     <span>Bulk actions for this {filters.riskRating} risk group</span>
@@ -1459,7 +1475,8 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                     <span>{notePage+1} / {comments.totalPages}</span>
                     <button disabled={comments.last} onClick={()=>void getNotes(selectedCommentFinding.findingId!,notePage+1)}>Next</button>
                 </div>}
-                {(!comments || comments.content.every(c => c.findingId !== selectedCommentFinding.findingId)) &&
+                {!comments && (noteError ? <p role="alert">{noteError}</p> : <p role="status">Loading comments…</p>)}
+                {comments && (comments.content.every(c => c.findingId !== selectedCommentFinding.findingId)) &&
                     <p className="muted">No comment yet for this finding.</p>}
                 {editingCommentId && <textarea rows={4} maxLength={10000} value={commentText}
                     onChange={e => setCommentText(e.target.value)} placeholder="Edit this comment"/>}

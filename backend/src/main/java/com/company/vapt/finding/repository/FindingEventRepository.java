@@ -47,8 +47,12 @@ public class FindingEventRepository {
                     FindingEventType.fromStorage(event.getEventType()).name(), Timestamp.from(event.getOccurredAt()),
                     event.getActorUserId(), event.getDetails(), null, null});
         }
-        byTable.forEach((table, rows) -> jdbc.batchUpdate("insert into " + table
-                + " (id,finding_id,batch_id,event_type,occurred_at,actor_user_id,details,old_state,new_state) values (?,?,?,?,?,?,?,?,?)", rows));
+        String columns=" (id,finding_id,batch_id,event_type,occurred_at,actor_user_id,details,old_state,new_state)";
+        byTable.forEach((table,rows)->{
+            if(candidate && rows.size()>=100)
+                com.company.vapt.common.database.PostgresBulkCopy.write(jdbc,table+columns,rows,java.util.function.Function.identity());
+            else jdbc.batchUpdate("insert into "+table+columns+" values (?,?,?,?,?,?,?,?,?)",rows);
+        });
         return List.copyOf(events);
     }
 

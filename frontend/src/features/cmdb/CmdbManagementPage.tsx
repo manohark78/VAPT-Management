@@ -3,6 +3,29 @@ import React, {useEffect, useState, useRef} from 'react';
 import {ApiResponse, request, upload} from '../../api/httpClient';
 import {CMDB_DATASET_ORDER} from './cmdbDatasetOrder';
 
+function decodeDetails(value:unknown):unknown {
+    if (typeof value !== 'string') return value;
+    try { return JSON.parse(value); } catch { return value; }
+}
+
+function InventoryDetails({title,value}:{title:string;value:unknown}) {
+    const parsed=decodeDetails(value);
+    if (parsed == null || parsed === '') return null;
+    const entries:[string,unknown][]=typeof parsed==='object' ? Object.entries(parsed) : [['Details',parsed]];
+    if(!entries.length)return null;
+    return <div className="history-table-wrap"><table className="history-table">
+        <caption>{title}</caption>
+        <tbody>{entries.map(([key,raw])=>{
+            const item=decodeDetails(raw);
+            return <tr key={key}><th scope="row">{key}</th><td style={{whiteSpace:'normal',overflowWrap:'anywhere'}}>
+                {item && typeof item==='object' ? Object.entries(item).map(([field,v])=>
+                    <div key={field}>{field.replace(/([a-z])([A-Z])/g,'$1 $2')} · {typeof v==='object'? JSON.stringify(v):String(v)}</div>
+                ) : String(item ?? '—')}
+            </td></tr>;
+        })}</tbody>
+    </table></div>;
+}
+
 type Dataset = { id: string; name: string; fields: string[]; requiredFields: string[]; activeVersion: Version | null };
 type Version = {
     id: string;
@@ -101,6 +124,9 @@ export const CmdbManagementPage: React.FC<CmdbManagementPageProps> = ({focusData
     };
     useEffect(() => {
         void load();
+        const reload=()=>{setNotice(null);void load();};
+        window.addEventListener('vapt:mappings-updated',reload);
+        return ()=>window.removeEventListener('vapt:mappings-updated',reload);
     }, []);
     useEffect(() => {
         if (!focusDatasetId || datasets.length === 0) return;
@@ -237,6 +263,7 @@ export const CmdbManagementPage: React.FC<CmdbManagementPageProps> = ({focusData
             setDrafts(old=>Object.fromEntries(Object.entries(old).filter(([k])=>k!==dataset.id)));
             if(r.data?.status==='CANCELLED'){setNotice('CMDB upload cancelled.');await load();return;}
             if (r.data?.status === 'READY') {
+                window.dispatchEvent(new Event("vapt:cmdb-activated"));
                 setNotice(`${dataset.name} version imported and activated (${r.data.recordCount} records).`);
                 setDrafts(x => ({...x, [dataset.id]: undefined as unknown as UploadDraft}));
                 setPreviews(x => ({...x, [dataset.id]: null}));
@@ -254,9 +281,10 @@ export const CmdbManagementPage: React.FC<CmdbManagementPageProps> = ({focusData
     const activate = async (dataset: Dataset, version: Version) => {
         setBusy(x => ({...x, [dataset.id]: true}));
         try {
-            if(!window.confirm('Activate '+version.fileName+' for future imports? Reports already published keep their original mapping.'))return;
+            if(!window.confirm('Activate '+version.fileName+' and refresh affected open findings?'))return;
             await request(`/api/admin/cmdb/datasets/${dataset.id}/versions/${version.id}/activate`, {method: 'PUT'});
-            setNotice(`${version.fileName} is now active for ${dataset.name}.`);
+            window.dispatchEvent(new Event("vapt:cmdb-activated"));
+            setNotice(`${version.fileName} is now active for ${dataset.name} (effective ${version.effectiveDate || '—'}).`);
             await load();
         } catch (e) {
             setError(readError(e));
@@ -369,7 +397,7 @@ export const CmdbManagementPage: React.FC<CmdbManagementPageProps> = ({focusData
                             </summary>
                             <pre className="cmdb-pre">{JSON.stringify({
                                 sampleRows: preview.sampleRows,
-                                profile: preview.profile
+                                profile: decodeDetails(preview.profile)
                             }, null, 2)}</pre>
                         </details>
                     </div>}
@@ -415,11 +443,9 @@ export const CmdbManagementPage: React.FC<CmdbManagementPageProps> = ({focusData
                                 color: 'var(--color-primary)'
                             }}>Profile, mapping and diagnostics
                             </summary>
-                            <pre className="cmdb-pre">{JSON.stringify({
-                                profile: v.profile,
-                                mapping: v.mapping,
-                                diagnostics: v.diagnostics
-                            }, null, 2)}</pre>
+                            <InventoryDetails title="Column profile" value={v.profile}/>
+                            <InventoryDetails title="Field mapping" value={v.mapping}/>
+                            <InventoryDetails title="Diagnostics" value={v.diagnostics}/>
                         </details>
                     </li>)}</ul>
                     <div className="pagination-row">

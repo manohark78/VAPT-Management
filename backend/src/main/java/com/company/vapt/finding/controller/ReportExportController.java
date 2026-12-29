@@ -69,18 +69,6 @@ public class ReportExportController {
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                 .header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\""+sectionId+"-report.xlsx\"").body(body);
     }
-    @GetMapping("/pptx")
-    @PreAuthorize("hasAnyRole('ADMIN','EXECUTIVE')")
-    public ResponseEntity<byte[]> powerpoint(@PathVariable("reportType") String sectionId,
-            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate fromDate,
-            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate toDate,
-            Authentication auth, @ModelAttribute ReportExportService.Filters filters) throws IOException {
-        jobs.assertNoImportInProgress(sectionId);
-        ByteArrayOutputStream body=new ByteArrayOutputStream();
-        pptx.write(sectionId,auth,filters,fromDate,toDate,body);
-        return deck(sectionId+"-summary.pptx",body);
-    }
-
     @GetMapping("/snapshot")
     @PreAuthorize("hasAnyRole('ADMIN','EXECUTIVE')")
     public ApiResponse<Overview> snapshot(

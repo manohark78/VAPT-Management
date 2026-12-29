@@ -25,6 +25,27 @@ export const ExecutiveDashboardPage:React.FC<Props> = ({sections,onSelect}) => {
   const [to,setTo]=useState('');
   const [params,setParams]=useState('');
   const [revision,setRevision]=useState(0);
+  const [exporting,setExporting]=useState(false);
+  const [exportMessage,setExportMessage]=useState('');
+  useEffect(()=>{
+    const reload=()=>setRevision(n=>n+1);
+    window.addEventListener('vapt:mappings-updated',reload);
+    return ()=>window.removeEventListener('vapt:mappings-updated',reload);
+  },[]);
+  async function downloadDeck(url:string) {
+    setExporting(true);setExportMessage('Preparing executive PowerPoint…');
+    try{
+      const response=await fetch(url);
+      if(!response.ok||!response.headers.get('content-type')?.includes('presentation'))throw new Error();
+      setExportMessage('Downloading PowerPoint…');
+      const file=URL.createObjectURL(await response.blob());
+      const link=document.createElement('a');link.href=file;link.download='vapt-executive-summary.pptx';
+      document.body.appendChild(link);link.click();link.remove();
+      window.setTimeout(()=>URL.revokeObjectURL(file),60000);
+      setExportMessage('PowerPoint ready. Check your browser downloads.');
+    }catch{setExportMessage('PowerPoint export failed. Refresh the snapshot and try again.');}
+    finally{setExporting(false);}
+  }
   const [data,setData]=useState<Overview>();
   const [error,setError]=useState('');
   const [trends,setTrends]=useState<Record<string,TrendPoint[]|null>>({});
@@ -62,7 +83,9 @@ export const ExecutiveDashboardPage:React.FC<Props> = ({sections,onSelect}) => {
     <div className="report-page-heading">
       <div><div className="eyebrow">OVERVIEW</div><h2>Executive Dashboard</h2>
       <p>All six VA and PT sections. Dates use publication time in India. Leave the baseline blank to compare each report with its previous scan.</p></div>
-      {available.length>0 && data && <a className="secondary-button" href={path+'executive/pptx?snapshotAt='+encodeURIComponent(data.asOf)+(params?'&'+params:'')}>Export PowerPoint</a>}
+      {available.length>0 && data && <div><button className="secondary-button" disabled={exporting} onClick={()=>void downloadDeck(path+'executive/pptx?snapshotAt='+encodeURIComponent(data.asOf)+(params?'&'+params:''))}>{exporting?'Exporting…':'Export PowerPoint'}</button>
+        {exporting&&<progress className="export-progress" aria-label="Preparing PowerPoint"/>}
+        {exportMessage&&<p role="status">{exportMessage}</p>}</div>}
     </div>
     <form className="report-actions" onSubmit={event=>{
       event.preventDefault();

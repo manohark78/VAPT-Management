@@ -58,7 +58,8 @@ public final class PostgresBulkCopy {
             buffer.append("\\N");
             return;
         }
-        String text = value.toString();
+        // Timestamp.toString() omits the offset and depends on the JVM default zone.
+        String text = value instanceof java.sql.Timestamp ts ? ts.toInstant().toString() : value.toString();
         for (int i = 0; i < text.length(); i++) {
             switch (text.charAt(i)) {
                 case '\\' -> buffer.append("\\\\");

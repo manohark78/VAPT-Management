@@ -118,6 +118,14 @@ class ExecutiveSnapshotIntegrationTest {
         assertEquals(2,groups.size());
         assertEquals("REMEDIATED (6)",groups.getFirst().remediationSummary());
         assertEquals("REMEDIATED (1)",groups.getLast().remediationSummary());
+        jdbc.update("""
+            insert into internal_va_remediation_action(id,finding_id,action_type,selected_date,actor_user_id,created_at)
+            select gen_random_uuid(),id,'REMEDIATION_DATE',current_date+5,'1',now()+interval '1 second' from internal_va_finding where uid='pivot-1'
+            """);
+        var summary=workspace.dashboard("internal-va",auth,null,null,null,null,null,null,null);
+        assertEquals(1L,summary.remediation().get("REMEDIATION_DATE"));
+        assertEquals(6L,summary.remediation().get("REMEDIATED"));
+        assertEquals(7,workspace.data("internal-va",auth,0,25,"observedAt","desc",null,null,null,null,null,null,null,"10.20.0.1").totalElements());
     }
 
     private final LocalDate first=LocalDate.of(2022,2,1);
@@ -183,7 +191,7 @@ class ExecutiveSnapshotIntegrationTest {
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         ppt.writeExecutiveDeck(SecurityContextHolder.getContext().getAuthentication(),first,second,bytes);
         try(XMLSlideShow deck=new XMLSlideShow(new ByteArrayInputStream(bytes.toByteArray()))) {
-            assertEquals(13,deck.getSlides().size());
+            assertTrue(deck.getSlides().size()>=15);
             int cells=0;
             for(var slide:deck.getSlides()) {
                 for(var shape:slide.getShapes()) if(shape instanceof org.apache.poi.xslf.usermodel.XSLFTable table) {
@@ -196,9 +204,12 @@ class ExecutiveSnapshotIntegrationTest {
                 }
             }
             assertTrue(cells>0);
-            assertTrue(text(deck,10).contains("2 open at cutoff"));
-            assertTrue(text(deck,11).contains("1 open at cutoff"));
-            assertTrue(text(deck,12).contains("Unidentified mappings"));
+            var slides=java.util.stream.IntStream.range(0,deck.getSlides().size()).mapToObj(i->text(deck,i)).toList();
+            assertEquals(1,slides.stream().filter(x->x.contains("AppSec PT ·") || x.contains("AppSec Findings PT ·")).count());
+            assertTrue(slides.stream().anyMatch(x->x.contains("AppSec PT · Remediation") && x.contains("4 open at cutoff")));
+            assertTrue(slides.stream().anyMatch(x->x.contains("Findings by owner")));
+            assertTrue(slides.stream().anyMatch(x->x.contains("Open by response") && x.contains("No response")));
+            assertTrue(slides.getLast().contains("Unidentified mappings"));
             assertTrue(text(deck,0).contains("INCOMPLETE"));
         }
     }

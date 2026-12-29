@@ -218,6 +218,12 @@ function dashboardQuery(next: Filters) {
 }
 
 export const ReportDashboard: React.FC<{ section: ReportSection; canDrill?: boolean; refreshKey?: number; importProgress?: ImportProgress | null; onOpenHistory?: () => void }> = ({ section, canDrill = false, refreshKey = 0, importProgress = null, onOpenHistory }) => {
+  const [refresh, setRefresh] = useState(0);
+  useEffect(()=>{
+    const onFocus=()=>setRefresh(n=>n+1);
+    window.addEventListener('focus',onFocus);
+    return ()=>window.removeEventListener('focus',onFocus);
+  },[]);
   const [summary, setSummary] = useState<DashboardSummary | null>(null); const [error, setError] = useState('');
   const [reconciliation, setReconciliation] = useState<ReconciliationData | null>(null);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
@@ -243,7 +249,7 @@ export const ReportDashboard: React.FC<{ section: ReportSection; canDrill?: bool
     const controller = new AbortController();
     void load(filters, controller.signal);
     return () => controller.abort();
-  }, [load, filters, refreshKey]);
+  }, [load, filters, refreshKey, refresh]);
   const update = (key: keyof Filters, value: string) => setFilters(current => ({ ...current, [key]: value }));
   const latest = reconciliation?.trend[reconciliation.trend.length - 1];
   const query = dashboardQuery(filters);
@@ -254,10 +260,11 @@ export const ReportDashboard: React.FC<{ section: ReportSection; canDrill?: bool
       <progress max="100" value={importProgress.stagePercent ?? undefined} aria-label="Report import progress" />
       <div className="import-progress-meta"><span>{importProgress.originalFilename} · Report date {importProgress.reportDate || '—'}</span>
         {importProgress.rowsTotal > 0 && <span>{importProgress.rowsProcessed.toLocaleString()} / {importProgress.rowsTotal.toLocaleString()} rows</span>}
-        {importProgress.resolvedFindings > 0 && <span>{importProgress.resolvedFindings.toLocaleString()} findings resolved</span>}</div>
+        {importProgress.resolvedFindings > 0 && <span>{importProgress.resolvedFindings.toLocaleString()} findings closed</span>}</div>
     </section>}{error && <div role="alert" className="inline-error">{error}</div>}
+    <div><button className="secondary-button" onClick={()=>setRefresh(n=>n+1)}>Refresh dashboard</button></div>
     {summary && <div className="metric-grid"><div><span>Open findings</span><strong>{summary.openFindings.toLocaleString()}</strong></div><div><span>Closed findings</span><strong>{summary.closedFindings.toLocaleString()}</strong></div><div><span>New findings</span><strong>{(latest?.newFindings ?? summary.newFindings)?.toLocaleString() ?? '—'}</strong></div><div><span>Carried forward</span><strong>{(latest?.carriedForwardFindings ?? summary.carriedFindings)?.toLocaleString() ?? '—'}</strong></div><div><span>Reopened findings</span><strong>{(latest?.reopenedFindings ?? summary.reopenedFindings)?.toLocaleString() ?? '—'}</strong></div><div><span>Snapshot as of</span><strong>{formatApplicationTimestamp(summary.asOf)}</strong></div></div>}
-    <DateCoverage canDrill={canDrill} key={section.id + query + refreshKey} section={section.id} query={query} />
+    <DateCoverage canDrill={canDrill} key={section.id + query + refreshKey + ':' + refresh} section={section.id} query={query} />
     <Reconciliation sectionId={section.id} initialData={reconciliation} />
     {appSec ? <>
       <Donut title="Severity" values={summary?.severities || {}} />

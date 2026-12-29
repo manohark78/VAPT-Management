@@ -10,7 +10,7 @@ import java.util.Locale;
 public class TargetClassifier {
     private static final String[] EUC_PREFIXES = {"AUTO", "LMUM", "CPC"};
 
-    /** True when a normalized target uses one of the organization's EUC naming prefixes. */
+    /** True when an Internal VA target uses one of the organization's EUC naming prefixes. */
     public boolean isEucTarget(String original) {
         if (original == null || original.isBlank()) return false;
         String value = original.trim().toUpperCase(Locale.ROOT);

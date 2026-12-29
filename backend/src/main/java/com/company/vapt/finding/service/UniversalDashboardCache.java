@@ -31,7 +31,10 @@ public class UniversalDashboardCache {
     private boolean cacheEnabled;
     private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
 
-    public UniversalDashboardCache(FindingWorkspaceService workspaceService, ReportSectionRegistry registry) {
+    private final org.springframework.jdbc.core.JdbcTemplate db;
+    public UniversalDashboardCache(FindingWorkspaceService workspaceService, ReportSectionRegistry registry,
+                                   org.springframework.jdbc.core.JdbcTemplate db) {
+        this.db=db;
         this.workspaceService = workspaceService;
         this.registry = registry;
     }
@@ -52,7 +55,10 @@ public class UniversalDashboardCache {
             return workspaceService.dashboard(canonical, auth, application, appTag, riskRating, compliance,
                     environment, asset, publicFacing);
         }
-        String key = buildKey(canonical, user, application, appTag, riskRating, compliance, environment, asset, publicFacing);
+        // A response computed across publication can only populate the earlier revision's key.
+        String revision=db.queryForObject("select coalesce((select id::text||':'||(reversed_at is not null)::text "+
+                "from cmdb_refresh where finished_at is not null order by id desc limit 1),'0')",String.class);
+        String key = revision+"|" + buildKey(canonical, user, application, appTag, riskRating, compliance, environment, asset, publicFacing);
 
         long now = System.currentTimeMillis();
         CacheEntry existing = cache.get(key);

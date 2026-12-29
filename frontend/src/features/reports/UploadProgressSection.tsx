@@ -10,7 +10,7 @@ export function UploadProgressSection({ progress }: { progress: ImportProgress |
     <p>{progress.message}</p>{progress.processing && <progress max={100} value={percent ?? undefined} aria-label={progress.currentStage} />}
       <div className="upload-progress-meta">{progress.currentStage !== 'STAGING' && progress.rowsTotal > 0 && <span>{progress.rowsProcessed.toLocaleString()} / {progress.rowsTotal.toLocaleString()} rows</span>}
         {progress.currentStage === 'STAGING' && <span>{progress.rowsProcessed.toLocaleString()} rows read</span>}
-        {progress.resolvedFindings > 0 && <span>{progress.resolvedFindings.toLocaleString()} findings resolved</span>}
+        {progress.resolvedFindings > 0 && <span>{progress.resolvedFindings.toLocaleString()} findings closed</span>}
         {percent !== null && <span>{percent}%</span>}
         {elapsed !== null && Number.isFinite(elapsed) && <span>Elapsed {Math.floor(elapsed / 60)}m {elapsed % 60}s</span>}</div>
   </section>;

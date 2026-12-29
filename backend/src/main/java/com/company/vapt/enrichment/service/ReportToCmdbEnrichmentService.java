@@ -298,14 +298,8 @@ public class ReportToCmdbEnrichmentService {
             work.reason = "MULTIPLE_ASSET_MATCHES";
         } else {
             work.serverMatch = CmdbLookupResolver.MatchSet.unmatched();
-            if (targetClassifier.isEucTarget(context.target)) {
-                work.asset = "EUC";
-                work.matchMethod = "EUC_PREFIX";
-                work.reason = null;
-            } else {
-                work.asset = UNIDENTIFIED;
-                work.reason = "NO_ASSET_MATCH";
-            }
+            work.asset = UNIDENTIFIED;
+            work.reason = "NO_ASSET_MATCH";
         }
         return work;
     }
@@ -330,6 +324,23 @@ public class ReportToCmdbEnrichmentService {
             work.reason = "NO_ASSET_MATCH";
         }
         return work;
+    }
+
+    /** Reuse the import resolver for distinct open targets or AppSec primary owners. */
+    public java.util.function.Function<List<String>,List<String>> mappingResolver(
+            com.company.vapt.ingestion.entity.ImportBatch batch, CmdbVersionSnapshot versions) {
+        var run = new EnrichmentRun(UUID.randomUUID(),batch,versions.serverVersionId(),versions.networkVersionId(),
+                versions.gcpVersionId(),versions.ownerEmailMappingVersionId(),versions.applicationInventoryVersionId(),
+                "SYSTEM","CMDB_REFRESH");
+        for (UUID id : UniversalCmdbCache.requiredVersions(run)) indexService.ensureIndexed(id);
+        var cache = universalCmdbCache.prime(run);
+        boolean appsec = "appsec_findings_pt".equals(run.getReportType());
+        return keys -> {
+            List<ReportImportRecord> rows = new ArrayList<>(keys.size());
+            for(String key : keys) rows.add(new ReportImportRecord(batch,rows.size()+1,key,
+                    json.writeValueAsString(Map.of(appsec?"Primary Owner":"Targets",key))));
+            return enrichChunk(run,rows,cache).entities().stream().map(ReportRecordEnrichment::getEnrichedValuesJson).toList();
+        };
     }
 
     private ChunkOutput enrichChunk(
@@ -364,7 +375,13 @@ public class ReportToCmdbEnrichmentService {
             }
         } else if ("internal_va".equals(sectionId)) {
             for (SourceContext context : contexts) {
-                work.add(resolveInternalVa(context, serverTargets, networkTargets, gcpTargets));
+                Work item = resolveInternalVa(context, serverTargets, networkTargets, gcpTargets);
+                // Classification is independent of the CMDB lookup used for ownership.
+                if (targetClassifier.isEucTarget(context.target)) {
+                    item.asset = "EUC";
+                    if ("UNMATCHED".equals(item.serverMatch.status())) item.matchMethod = "EUC_PREFIX";
+                }
+                work.add(item);
             }
             Map<UUID, CmdbRecord> invData = loadRecords(work, "server", primedCache);
             for (Work item : work) {

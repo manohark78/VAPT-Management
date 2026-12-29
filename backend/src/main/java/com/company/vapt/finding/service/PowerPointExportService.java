@@ -10,7 +10,7 @@ import com.company.vapt.report.domain.ReportSectionRegistry;
 import com.company.vapt.report.domain.ReportType;
 import org.apache.poi.sl.usermodel.ShapeType;
 import org.apache.poi.sl.usermodel.TextParagraph;
-import org.apache.poi.xddf.usermodel.chart.*;
+
 import org.apache.poi.xslf.usermodel.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,15 +70,6 @@ public class PowerPointExportService {
         return snapshots.overview(from,to);
     }
 
-    public void write(String sectionId, Authentication auth, ReportExportService.Filters filters, OutputStream output) throws IOException {
-        write(sectionId,auth,filters,null,null,output);
-    }
-
-    public void write(String sectionId, Authentication auth, ReportExportService.Filters filters,
-                      LocalDate fromDate, LocalDate toDate, OutputStream output) throws IOException {
-        render(sections.resolve(sectionId),auth,filters,fromDate,toDate,null,output);
-    }
-
     public void writeExecutiveDeck(Authentication auth, OutputStream output) throws IOException {
         writeExecutiveDeck(auth,null,null,output);
     }
@@ -89,36 +80,33 @@ public class PowerPointExportService {
 
     public void writeExecutiveDeck(Authentication auth, LocalDate fromDate, LocalDate toDate,
                                    Instant snapshotAt, OutputStream output) throws IOException {
-        render(null,auth,null,fromDate,toDate,snapshotAt,output);
+        render(auth,fromDate,toDate,snapshotAt,output);
     }
 
-    private void render(ReportType type,Authentication auth,ReportExportService.Filters filters,
+    private void render(Authentication auth,
                         LocalDate from, LocalDate to,Instant pinned,OutputStream output) throws IOException {
-        String section=type==null?"executive":type.name();
+        String section="executive";
         String role=auth.getAuthorities().stream().anyMatch(a->"ROLE_ADMIN".equals(a.getAuthority()))?"ADMIN":"EXECUTIVE";
         String actor=workspace.context(auth).actorId();
         long started=System.nanoTime();
         String result="FAILURE";
         try(XMLSlideShow deck=openTemplate()) {
             deck.setPageSize(new Dimension(960,540));
-            Snapshot snapshot=snapshots.read(from,to,type,filters,pinned);
+            Snapshot snapshot=snapshots.read(from,to,null,null,pinned);
             Map<ReportType,Report> reports=snapshot.reports();
             String cutoff=TimezoneUtils.convertUtcToIst(snapshot.overview().asOf());
-            if(type!=null) {
-                Report report=reports.get(type);
-                summary(deck,report,type.getDisplayName(),null,cutoff);
-                gaps(deck,snapshot.overview());
-            } else {
-                accountability(deck,snapshot.overview());
-                Report internal=reports.get(ReportType.internal_va);
-                internalOverview(deck,internal,cutoff);
-                for(String group:ASSETS) asset(deck,internal,group,cutoff);
-                for(ReportType t:List.of(ReportType.wiz_va,ReportType.gcp_va,ReportType.verizon_network_pt,ReportType.verizon_gcp_pt))
-                    summary(deck,reports.get(t),t.getDisplayName(),null,cutoff);
-                for(String group:List.of("Internal","External"))
-                    summary(deck,reports.get(ReportType.appsec_findings_pt),"AppSec PT · "+group,group,cutoff);
-                gaps(deck,snapshot.overview());
-            }
+            lifecycle(deck,snapshot.overview());
+            accountability(deck,snapshot.overview());
+            Report internal=reports.get(ReportType.internal_va);
+            internalOverview(deck,internal,cutoff);
+            for(String group:ASSETS) asset(deck,internal,group,cutoff);
+            if(internal.groups.containsKey(UNKNOWN)||internal.priorGroups.containsKey(UNKNOWN))asset(deck,internal,UNKNOWN,cutoff);
+            summary(deck,internal,"Internal VA",cutoff);
+            for(ReportType t:List.of(ReportType.wiz_va,ReportType.gcp_va,ReportType.verizon_network_pt,ReportType.verizon_gcp_pt))
+                summary(deck,reports.get(t),t.getDisplayName(),cutoff);
+            summary(deck,reports.get(ReportType.appsec_findings_pt),"AppSec PT",cutoff);
+            for(Report r:reports.values()) if(r.type!=ReportType.appsec_findings_pt) details(deck,r,cutoff);
+            gaps(deck,snapshot.overview());
             deck.write(output);
             output.flush();
             String batches=reports.values().stream().filter(r->r.batch!=null).map(r->r.type+"="+r.batch.id()).collect(java.util.stream.Collectors.joining(","));
@@ -134,7 +122,13 @@ public class PowerPointExportService {
         }
     }
 
-    private String rate(long part,long whole) { return whole==0?"—":String.format(java.util.Locale.ROOT,"%.1f%%",100.0*part/whole); }
+    private String rate(long part,long whole) {
+        if (whole == 0) return "—";
+        double pct = 100.0 * part / whole;
+        if (part > 0 && pct < 0.05) return "<0.1%";
+        if (part < whole && pct >= 99.95) return ">99.9%";
+        return String.format(java.util.Locale.ROOT,"%.1f%%",pct);
+    }
     private String asOf(Overview o) {
         long count=o.sections().stream().filter(s->s.batch()!=null).count();
         return TimezoneUtils.convertUtcToIst(o.asOf())+"   ·   "+count+" of "+o.sections().size()+" reports published"+
@@ -150,6 +144,43 @@ public class PowerPointExportService {
         text(slide,36,138,860,60,"No report was published by the selected cutoff. Figures are unavailable.",15,true,AMBER);
     }
 
+    private void lifecycle(XMLSlideShow deck, Overview overview) {
+        XSLFSlide slide=newStyledSlide(deck,"Executive snapshot",asOf(overview));
+        String[] columns={"Report","Scan date","Open","Closed","Answered","No reply","Past due"};
+        List<String[]> rows=new java.util.ArrayList<>();
+        long open=0,closed=0,unanswered=0,missed=0;
+        for(Section s:overview.sections()) {
+            if(s.batch()==null) {
+                rows.add(new String[]{s.name(),"—","—","—","—","—","—"});
+                continue;
+            }
+            open+=s.open(); closed+=s.closed(); unanswered+=s.unanswered(); missed+=s.missed();
+            rows.add(new String[]{s.name(),date(s.batch()),formatNum(s.open()),formatNum(s.closed()),
+                    formatNum(s.open()-s.unanswered()),formatNum(s.unanswered()),formatNum(s.missed())});
+        }
+        rows.add(new String[]{"Published totals","",formatNum(open),formatNum(closed),formatNum(open-unanswered),
+                formatNum(unanswered),formatNum(missed)});
+        drawTable(slide,30,100,900,336,columns,rows.toArray(String[][]::new));
+        text(slide,30,453,900,54,"Closed is the total closed at the cutoff. Answered and No reply split the open findings. Past due counts missed target dates. A dash indicates no published scan.",11,false,MUTED);
+    }
+
+    private void details(XMLSlideShow deck, Report report, String cutoff) {
+        if(report.batch==null)return;
+        Counts c=report.current;
+        List<String[]> rows=new java.util.ArrayList<>();
+        for(Owner o:c.allOwners()) rows.add(new String[]{o.name(),formatNum(o.open()),formatNum(o.open()-o.unanswered()),
+                formatNum(o.unanswered()),formatNum(o.missed()),formatNum(o.out())});
+        if(c.missingOwner>0) rows.add(new String[]{"Unidentified",formatNum(c.missingOwner),
+                formatNum(c.missingOwner-c.unmappedUnanswered),formatNum(c.unmappedUnanswered),formatNum(c.unmappedMissed),formatNum(c.unmappedOut)});
+        for(int offset=0;offset<rows.size();offset+=10) {
+            int end=Math.min(rows.size(),offset+10);
+            XSLFSlide slide=newStyledSlide(deck,report.type.getDisplayName()+" · Findings by owner",subtitle(report,cutoff));
+            drawTable(slide,30,95,900,35*(end-offset+1),new String[]{"Owner","Open","Answered","No reply","Past due","Out of SLA"},
+                    rows.subList(offset,end).toArray(String[][]::new));
+            text(slide,30,488,900,27,"Rows "+(offset+1)+"–"+end+" of "+rows.size()+"     ·     "+formatNum(c.open)+" open across this report",10,true,SLATE_DARK);
+        }
+    }
+
     private void accountability(XMLSlideShow deck,Overview o) {
         XSLFSlide slide=newStyledSlide(deck,"Accountability across reports",asOf(o));
         drawCard(slide,30,90,442,378);
@@ -158,7 +189,7 @@ public class PowerPointExportService {
         String[][] rows=o.sections().stream().map(s->s.batch()==null?new String[]{s.name(),"—","—","—"}:
                 new String[]{s.name(),formatNum(s.open()),formatNum(s.unanswered()),rate(s.open()-s.unanswered(),s.open())}).toArray(String[][]::new);
         drawTable(slide,42,145,418,271,new String[]{"Report","Open","No response","Response"},rows);
-        text(slide,498,104,417,22,"Owners with outstanding updates",13,true,SLATE_DARK);
+        text(slide,498,104,417,22,"Top five owners with outstanding updates",13,true,SLATE_DARK);
         String[][] gaps=o.owners().stream().map(a->new String[]{truncate(a.name(),24),formatNum(a.unanswered()),
                 formatNum(a.reportsWithoutResponse()),formatNum(a.missed())}).toArray(String[][]::new);
         if(gaps.length>0) drawTable(slide,498,145,419,240,new String[]{"Owner","No response","Reports","Missed"},gaps);
@@ -188,14 +219,14 @@ public class PowerPointExportService {
         for(int i=0;i<ASSETS.size();i++) {
             String group=ASSETS.get(i);
             Counts a=r.groups.getOrDefault(group,new Counts()),b=r.priorGroups.getOrDefault(group,new Counts());
-            int x=30+i*229;
-            drawCard(slide,x,214,211,240);
+            int x=30+i*230;
+            drawCard(slide,x,214,210,240);
             text(slide,x+10,227,190,24,group,13,true,SLATE_DARK);
             text(slide,x+10,260,190,26,formatNum(a.open)+" open",14,true,TEAL);
             text(slide,x+10,298,190,22,"Within SLA   "+pair(r,b.within,a.within),10,false,SLATE_DARK);
             text(slide,x+10,322,190,22,"Out of SLA   "+pair(r,b.out,a.out),10,false,SLATE_DARK);
             text(slide,x+10,346,190,22,"Unknown SLA   "+pair(r,b.unknownSla(),a.unknownSla()),10,false,MUTED);
-            text(slide,x+10,383,190,57,"Severity   "+a.severity.entrySet().stream().limit(4)
+            text(slide,x+10,383,190,57,"Severity   "+a.severity.entrySet().stream()
                     .map(e->e.getKey()+" "+formatNum(e.getValue())).collect(java.util.stream.Collectors.joining(" · ")),9,false,MUTED);
         }
         text(slide,30,475,900,38,"Baseline → selected scan. Unclassified assets   "+formatNum(r.groups.getOrDefault(UNKNOWN,new Counts()).open)+
@@ -234,11 +265,11 @@ public class PowerPointExportService {
                 r.baseline==null?"—":formatNum(a[2]),formatNum(b[0]),formatNum(b[1]),formatNum(b[2])};
     }
 
-    private void summary(XMLSlideShow deck,Report report,String name,String group,String cutoff) {
+    private void summary(XMLSlideShow deck,Report report,String name,String cutoff) {
         XSLFSlide slide=newStyledSlide(deck,name+" · Remediation",subtitle(report,cutoff));
         if(report.batch==null) { unavailable(slide); return; }
-        Counts c=group==null?report.current:report.groups.getOrDefault(group,new Counts());
-        boolean compare=group==null && report.baseline!=null;
+        Counts c=report.current;
+        boolean compare=report.baseline!=null;
         if(compare) {
             long baseline=report.previous.open, closed=baseline-c.remaining;
             drawKpiCard(slide,30,88,213,98,"BASELINE OPEN",formatNum(baseline),date(report.baseline),SLATE_DARK);
@@ -253,14 +284,13 @@ public class PowerPointExportService {
         for(int i=0;i<3;i++) drawCard(slide,30+304*i,200,292,240);
         text(slide,40,210,271,24,"Open by severity",11,true,SLATE_DARK);
         text(slide,344,210,271,24,"Open by response",11,true,SLATE_DARK);
-        text(slide,648,210,271,24,"Owners with most open findings",11,true,SLATE_DARK);
+        text(slide,648,210,271,24,"Top five owners by open findings",11,true,SLATE_DARK);
         addBarChart(slide,40,241,271,187,"severity",c.severity);
         addBarChart(slide,344,241,271,187,"response",c.status);
         String[][] ownerRows=c.leaders().stream().map(o->new String[]{truncate(o.name(),22),formatNum(o.open()),formatNum(o.out()),formatNum(o.unanswered())}).toArray(String[][]::new);
         if(ownerRows.length==0) text(slide,648,253,271,44,"No mapped owners.",10,false,MUTED);
         else drawTable(slide,647,243,274,175,new String[]{"Owner","Open","Out","No reply"},ownerRows);
-        String extra=group==null ? formatNum(c.missed)+" missed dates." :
-                formatNum(report.groups.getOrDefault(UNKNOWN,new Counts()).open)+" with unknown exposure excluded from both AppSec groups.";
+        String extra=formatNum(c.missed)+" missed dates.";
         text(slide,32,462,896,50,formatNum(c.open)+" open at cutoff. "+formatNum(c.missingOwner)+" have no owner email. "+extra,11,true,SLATE_DARK);
     }
 
@@ -282,7 +312,7 @@ public class PowerPointExportService {
 
     private void drawCard(XSLFSlide slide, double x, double y, double w, double h) {
         XSLFAutoShape card = slide.createAutoShape();
-        card.setShapeType(ShapeType.ROUND_RECT);
+        card.setShapeType(ShapeType.RECT);
         card.setAnchor(new Rectangle2D.Double(x, y, w, h));
         card.setFillColor(CARD_BG);
         card.setLineColor(CARD_BORDER);
@@ -298,9 +328,10 @@ public class PowerPointExportService {
     }
 
     private void drawTable(XSLFSlide slide, double x, double y, double w, double h, String[] headers, String[][] rows) {
+        if (java.util.Arrays.stream(rows).anyMatch(row->row.length!=headers.length)) throw new IllegalArgumentException("Mismatched slide columns");
         XSLFTable table = slide.createTable(rows.length + 1, headers.length);
         table.setAnchor(new Rectangle2D.Double(x, y, w, h));
-        double first = "Owner".equals(headers[0]) ? 0.42*w : 1.22*w/headers.length;
+        double first = "Owner".equals(headers[0]) ? (w<300?0.42:0.39)*w : "Report".equals(headers[0]) ? (w<500?0.39:0.265)*w : 0.23*w;
         double colW = (w-first)/(headers.length-1);
         for(int r=0;r<=rows.length;r++) table.setRowHeight(r,h/(rows.length+1));
         for (int c = 0; c < headers.length; c++) {
@@ -321,6 +352,8 @@ public class PowerPointExportService {
 
     private void setCellText(XSLFTableCell cell, String value, double size, boolean bold, Color color, TextParagraph.TextAlign align) {
         cell.clearText();
+        cell.setVerticalAlignment(org.apache.poi.sl.usermodel.VerticalAlignment.MIDDLE);
+        cell.setLeftInset(4); cell.setRightInset(4); cell.setTopInset(1); cell.setBottomInset(1);
         // POI creates an empty table-cell text body without its required first child.
         var body=((org.openxmlformats.schemas.drawingml.x2006.main.CTTableCell)cell.getXmlObject()).getTxBody();
         if(body.getBodyPr()==null) body.addNewBodyPr();
@@ -335,33 +368,41 @@ public class PowerPointExportService {
     }
 
     private void addBarChart(XSLFSlide slide, double x, double y, double width, double height, String title, Map<String, Long> values) {
-        String[] labels = values.keySet().stream().limit(8).toArray(String[]::new);
-        Double[] numbers = values.values().stream().limit(8).map(Long::doubleValue).toArray(Double[]::new);
-        if (labels.length == 0) {
-            text(slide, x, y, width, height, "No data for " + title, 10, false, MUTED);
+        // Native shapes keep counts visible even when PowerPoint drops a chart's cached series.
+        if (values.isEmpty()) {
+            text(slide,x,y,width,height,"No data for " + title,10,false,MUTED);
             return;
         }
-        XSLFChart chart = slide.getSlideShow().createChart();
-        chart.setTitleOverlay(false);
-        XDDFCategoryAxis category = chart.createCategoryAxis(AxisPosition.LEFT);
-        XDDFValueAxis value = chart.createValueAxis(AxisPosition.BOTTOM);
-        value.setCrosses(AxisCrosses.AUTO_ZERO);
-        XDDFChartData data = chart.createData(ChartTypes.BAR, category, value);
-        if (data instanceof XDDFBarChartData bar) {
-            bar.setBarDirection(BarDirection.BAR);
+        var rows = values.entrySet().stream().sorted(Map.Entry.<String,Long>comparingByValue().reversed()).toList();
+        long max = Math.max(1L,rows.getFirst().getValue());
+        double step = Math.min(43,height / Math.min(7,rows.size()));
+        for (int i=0; i<Math.min(7,rows.size()); i++) {
+            boolean rest = i==6 && rows.size()>7;
+            String name = rest ? "Other ("+(rows.size()-6)+" categories)" : rows.get(i).getKey();
+            long count = rest ? rows.stream().skip(6).mapToLong(Map.Entry::getValue).sum() : rows.get(i).getValue();
+            if (i==0 && rows.size()>7) max=Math.max(max,rows.stream().skip(6).mapToLong(Map.Entry::getValue).sum());
+            double top = y+i*step;
+            text(slide,x,top,width-75,16,name.length()>32?name.substring(0,31)+"…":name,10,false,SLATE_DARK);
+            text(slide,x+width-72,top,72,16,formatNum(count),10,true,SLATE_DARK);
+            bar(slide,x,top+18,width,ROW_ALT);
+            if(count>0) bar(slide,x,top+18,Math.max(1,width*count/max),TEAL);
         }
-        XDDFChartData.Series series = data.addSeries(
-                XDDFDataSourcesFactory.fromArray(labels),
-                XDDFDataSourcesFactory.fromArray(numbers));
-        series.setTitle("Count", null);
-        chart.plot(data);
-        slide.addChart(chart, new Rectangle2D.Double(x, y, width, height));
+    }
+
+    private void bar(XSLFSlide slide,double x,double y,double width,Color color) {
+        var shape=slide.createAutoShape();
+        shape.setShapeType(ShapeType.RECT);
+        shape.setAnchor(new Rectangle2D.Double(x,y,width,5));
+        shape.setFillColor(color);
+        shape.setLineColor(null);
     }
 
     private void text(XSLFSlide slide, double x, double y, double width, double height,
             String value, double fontSize, boolean bold, Color color) {
         XSLFTextBox box = slide.createTextBox();
         box.setAnchor(new Rectangle2D.Double(x, y, width, height));
+        box.setLeftInset(0); box.setRightInset(0); box.setTopInset(0); box.setBottomInset(0);
+        box.setVerticalAlignment(org.apache.poi.sl.usermodel.VerticalAlignment.MIDDLE);
         box.setText(value);
         for (XSLFTextParagraph p : box.getTextParagraphs()) {
             for (XSLFTextRun r : p.getTextRuns()) {
@@ -374,7 +415,7 @@ public class PowerPointExportService {
     }
 
     private String formatNum(long n) {
-        return String.format("%,d", n);
+        return String.format(java.util.Locale.US,"%,d", n);
     }
 
     private String correlationId() {

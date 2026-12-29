@@ -1,3 +1,4 @@
+import {MappingRefresh} from '../../features/cmdb/MappingRefresh';
 import React, { useEffect, useState } from 'react';
 import { request, ApiResponse } from '../../api/httpClient';
 import { LoginForm, AuthUser } from '../../features/auth/LoginForm';
@@ -41,6 +42,7 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
       setCompact(query.matches);
       setMobileOpen(false);
     };
+    sync();
     query.addEventListener('change', sync);
     return () => query.removeEventListener('change', sync);
   }, []);
@@ -60,6 +62,7 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
   useEffect(() => {
     const onPopState = () => {
       const section = new URLSearchParams(window.location.search).get('section');
+      setMobileOpen(false);
       setActiveSection(section || 'REPORT_SECTIONS');
     };
     window.addEventListener('popstate', onPopState);
@@ -151,6 +154,12 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
     const params = new URLSearchParams({ section: sectionId });
     if (reportSections.some((section) => section.id === sectionId)) params.set('tab', 'Dashboard');
     window.history.pushState({ section: sectionId }, '', `${window.location.pathname}?${params.toString()}`);
+    // If CSS switched to drawer mode before the media-query listener ran, close both states.
+    if (window.matchMedia('(max-width: 900px)').matches) {
+      if (!compact) setDesktopOpen(false);
+      setCompact(true);
+      document.getElementById('navigation-toggle')?.focus();
+    }
     setActiveSection(sectionId);
     setMobileOpen(false);
   };
@@ -270,6 +279,7 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
 
         {/* Content Area */}
         <main className="app-main">
+          <MappingRefresh key={currentUser.email} admin={currentUser.role==='ADMIN'} cmdb={activeSection.startsWith('CMDB')}/>
           {selectedReportSection ? (
             <ReportSectionPage key={selectedReportSection.id} section={selectedReportSection} role={currentUser.role} email={currentUser.email} />
           ) : activeSection === 'ADMIN_USERS' && currentUser.role === 'ADMIN' ? (

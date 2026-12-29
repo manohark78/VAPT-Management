@@ -22,8 +22,25 @@ import org.springframework.format.annotation.DateTimeFormat;
 public class CmdbController {
     private final CmdbManagementService service;
 
-    public CmdbController(CmdbManagementService service) {
+    private final com.company.vapt.cmdb.service.CmdbRefreshQueue refresh;
+    public CmdbController(CmdbManagementService service,com.company.vapt.cmdb.service.CmdbRefreshQueue refresh) {
+        this.refresh=refresh;
         this.service = service;
+    }
+
+    @GetMapping("/refresh")
+    public ResponseEntity<ApiResponse<Map<String,Object>>> refresh() { return ok(refresh.latest()); }
+
+    @PostMapping("/refresh/{id}/rollback")
+    public ResponseEntity<ApiResponse<Map<String,Object>>> rollback(@PathVariable long id,Authentication auth) {
+        refresh.request(id,auth.getName(),true);
+        return ok(refresh.latest());
+    }
+
+    @PostMapping("/refresh/{id}/retry")
+    public ResponseEntity<ApiResponse<Map<String,Object>>> retry(@PathVariable long id,Authentication auth) {
+        refresh.request(id,auth.getName(),false);
+        return ok(refresh.latest());
     }
 
     @GetMapping("/datasets")

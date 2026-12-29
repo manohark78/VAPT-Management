@@ -99,14 +99,14 @@ public class FindingReadRepository {
         String identityExpr = type == ReportType.appsec_findings_pt ? "f.record_id" : "f.uid";
         String tagExpr = type == ReportType.appsec_findings_pt ? "f.record_id" : "f.app_tag";
         return "where f.lifecycle_state='OPEN' "
-                + "and (cast(:ip as varchar) is null or lower(f.ip_address)=lower(cast(:ip as varchar))) "
+                + "and (cast(:ip as varchar) is null or lower(f.ip_address)=lower(cast(:ip as varchar)) or lower(f.targets)=lower(cast(:ip as varchar))) "
                 + "and (cast(:application as varchar) is null or lower(f.application_name)=lower(cast(:application as varchar))) "
                 + "and (cast(:appTag as varchar) is null or lower(" + tagExpr + ")=lower(cast(:appTag as varchar))) "
                 + "and (cast(:riskRating as varchar) is null or lower(f.risk_rating)=lower(cast(:riskRating as varchar))) "
                 + "and (cast(:severity as varchar) is null or lower(f.severity)=lower(cast(:severity as varchar))) "
                 + "and (cast(:compliance as varchar) is null or lower(f.compliance_status)=lower(cast(:compliance as varchar))) "
                 + "and (cast(:environment as varchar) is null or lower(f.environment)=lower(cast(:environment as varchar))) "
-                + "and (cast(:query as varchar) is null or lower(coalesce(f.display_name,'')) like concat('%',lower(cast(:query as varchar)),'%') "
+                + "and (cast(:query as varchar) is null or strpos(lower(f.ip_address),lower(cast(:query as varchar)))>0 or strpos(lower(f.targets),lower(cast(:query as varchar)))>0 or strpos(lower(f.application_name),lower(cast(:query as varchar)))>0 or lower(coalesce(f.display_name,'')) like concat('%',lower(cast(:query as varchar)),'%') "
                 + "or lower(coalesce(f.source_values,'')) like concat('%',lower(cast(:query as varchar)),'%') "
                 + "or lower(coalesce(" + identityExpr + ",'')) like concat('%',lower(cast(:query as varchar)),'%')) "
                 + "and (:admin=true or " + FindingScope.predicate("f",":userId",":userId") + ") ";
@@ -271,27 +271,22 @@ public class FindingReadRepository {
             String asset, String publicFacing) {
         ReportType type = ReportType.valueOf(sectionId);
         String actionTable = type.name() + "_remediation_action";
-        String sql = "select a.action_type, count(a.id) from " + actionTable + " a "
-                + "join " + type.name() + "_finding f on f.id=a.finding_id "
-                + "where a.action_type<>'REMEDIATION_DATE' and f.lifecycle_state='OPEN' "
-                + "and not exists (select 1 from " + actionTable + " newer "
-                + "where newer.finding_id=a.finding_id and newer.action_type<>'REMEDIATION_DATE' "
-                + "and (newer.created_at>a.created_at or (newer.created_at=a.created_at and newer.id>a.id))) "
-                + dashboardFilterPredicate(true) + " group by a.action_type";
+        // The chart counts one response per currently open finding, including promised dates.
+        String sql = """
+                with latest as (
+                    select distinct on (finding_id) finding_id, action_type, created_at
+                    from %1$s order by finding_id, created_at desc, id desc
+                )
+                select case when a.action_type='ALREADY_REMEDIATED' then 'REMEDIATED' else a.action_type end, count(*)
+                from latest a join %2$s_finding f on f.id=a.finding_id
+                where f.lifecycle_state='OPEN' and not exists (
+                    select 1 from %2$s_reconciliation_all e
+                    join import_%2$s_batch b on b.id=e.batch_id and b.status='COMMITTED'
+                    where e.finding_id=f.id and e.event_type='REOPENED' and e.occurred_at>a.created_at
+                )
+                """.formatted(actionTable,type.name()) + dashboardFilterPredicate(true) + " group by 1";
         return jdbc.query(sql, dashboardParams(admin, userId, application, appTag, riskRating, compliance, environment, asset, publicFacing),
                 (rs, n) -> new Object[]{rs.getString(1), rs.getLong(2)});
-    }
-
-    public long countCurrentWithoutRemediation(String sectionId, boolean admin, Long userId,
-            String application, String appTag, String riskRating, String compliance, String environment,
-            String asset, String publicFacing) {
-        ReportType type = ReportType.valueOf(sectionId);
-        String actionTable = type.name() + "_remediation_action";
-        String sql = "select count(f.id) from " + type.name() + "_finding f "
-                + "where f.lifecycle_state='OPEN' " + dashboardFilterPredicate(true)
-                + "and not exists (select 1 from " + actionTable + " a where a.finding_id=f.id and a.action_type<>'REMEDIATION_DATE')";
-        Long count = jdbc.queryForObject(sql, dashboardParams(admin, userId, application, appTag, riskRating, compliance, environment, asset, publicFacing), Long.class);
-        return count == null ? 0 : count;
     }
 
     public Page<FindingRowDto> findLatestAsOf(String sectionId, Instant asOf, boolean admin, Long userId, Pageable pageable) {
@@ -330,10 +325,11 @@ public class FindingReadRepository {
         if (!content.isEmpty()) {
             List<UUID> findingIds = content.stream().map(FindingRowDto::findingId).toList();
             Map<UUID, Map<String, String>> earlierValues = new HashMap<>();
-            String changeSql = "select c.finding_id, c.field_name, c.old_value from " + changeTable + " c "
+            String changeSql = "select c.finding_id, c.field_name, c.old_value,coalesce(cb.completed_at,cb.created_at) changed_at from " + changeTable + " c "
                     + "join " + batchTable + " cb on cb.id=c.batch_id "
                     + "where cb.status='COMMITTED' and c.finding_id in (:ids) and coalesce(cb.completed_at, cb.created_at) > :asOf "
-                    + "order by coalesce(cb.completed_at, cb.created_at) asc, cb.id asc";
+                    + "union all select finding_id,field_name,old_value,changed_at from cmdb_mapping_change "
+                    + "where section='"+type.name()+"' and finding_id in (:ids) and changed_at>:asOf order by changed_at";
             jdbc.query(changeSql, new MapSqlParameterSource().addValue("ids", findingIds).addValue("asOf", Timestamp.from(asOf)), rs -> {
                 UUID fid = rs.getObject("finding_id", UUID.class);
                 String field = rs.getString("field_name");
@@ -594,10 +590,8 @@ public class FindingReadRepository {
                 where e.event_type='REOPENED' group by e.finding_id
             ), actions as (
                 select a.finding_id,
-                       (array_agg(a.action_type order by a.created_at desc,a.id desc)
-                           filter(where a.action_type<>'REMEDIATION_DATE'))[1] as action_type,
-                       (array_agg(a.selected_date order by a.created_at desc,a.id desc)
-                           filter(where a.action_type='REMEDIATION_DATE'))[1] as promised,
+                       nullif((array_agg(a.action_type order by a.created_at desc,a.id desc))[1],'REMEDIATION_DATE') as action_type,
+                       (array_agg(a.selected_date order by a.created_at desc,a.id desc))[1] as promised,
                        max(a.created_at) filter(where a.action_type in
                            ('REMEDIATION_DATE','FALSE_POSITIVE_RAISED','ALREADY_REMEDIATED')) as responded
                 from %1$s_remediation_action a left join reopens r on r.finding_id=a.finding_id

@@ -39,7 +39,9 @@ class ObservationMigrationSafetyTest {
             "V22__backfill_report_totals.sql",
             "V23__dashboard_read_models.sql",
             "V24__scoped_dashboard_reads.sql",
-            "V25__source_retention.sql");
+            "V25__source_retention.sql",
+            "V26__reduce_publication_index_writes.sql",
+            "V27__cmdb_mapping_refresh.sql");
 
     @Test
     void onlyPostgresqlMigrationsRemainAndAllVersionsArePresent() throws Exception {

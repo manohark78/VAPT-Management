@@ -1,5 +1,7 @@
 # VAPT Management — As-Built Architecture
 
+See the [code walkthrough and index register](ARCHITECT-WALKTHROUGH.md) for the current publication and reporting design.
+
 **Status:** Current source-oriented architecture reference
 **Application shape:** Modular monolith with a React single-page application
 **Database:** PostgreSQL; Spring defaults to `dev` and embedded PostgreSQL requires the Maven `dev` profile
@@ -64,10 +66,10 @@ Authentication uses application-managed accounts, BCrypt password hashes, sessio
 | Role | Authorization behavior |
 | --- | --- |
 | `ADMIN` | Global access to report and dashboard data; import, CMDB, account/scope, export, and administrative workflows. |
-| `USER` | Report workspace access restricted by the user's explicit IP/application scopes or finding owner email. |
-| `EXECUTIVE` | Global read-only dashboard access. Backend method authorization blocks Data, Comments, exports, uploads, and finding mutations. |
+| `USER` | Report workspace access restricted by the user's explicit IP/application scopes or mapped owner, CM5 or CM6 email. |
+| `EXECUTIVE` | Executive Summary, read-only dashboards and executive PowerPoint. Backend authorization blocks Data, Comments, Excel, uploads and finding mutations. |
 
-For a regular user, a finding is in scope when an assigned IP matches, an assigned application matches, **or** the finding's `owner_email` matches the user's login email. The displayed `OwnedBy` value is a name. Enrichment resolves the associate email through the versioned CMDB Owner Email Mapping dataset and stores that email separately for ownership scope.
+For a regular user, a finding is in scope when an assigned IP matches, an assigned application matches, **or** the finding's mapped owner, CM5 or CM6 email matches the user's login email. The displayed `OwnedBy` value is a name. Enrichment resolves the associate email through the versioned CMDB Owner Email Mapping dataset and stores that email separately for ownership scope.
 
 The scope predicate is applied in dashboard, reconciliation, data, comment, and workflow queries. The UI hides unavailable Executive tabs, while method-level authorization remains the enforcement boundary for API requests.
 
@@ -116,7 +118,7 @@ V14 adds private candidate tables and one previous finding generation per sectio
 - The XLSX job uses a repeatable-read PostgreSQL cursor and bounded-memory workbook writer. The Data selection applies the user's current scope and optional filters. Large results span multiple Data sheets. Progress and cancellation use separate transactions. Completed files expire after 24 hours.
 - Bulk confirmation passes the same filters as the preview and checks the selected IDs, last-seen batches and latest action IDs again while locking the findings. AppSec uses a finding ID for comments and requires a note in the remediation transaction.
 - Date coverage groups eligible open findings by normalized owner email and application. Missing dates, overdue dates and pending false-positive reviews are separate counts. A reopened finding requires a fresh date. Executive summaries report which sections loaded and distinguish unavailable and empty history.
-- PowerPoint export remains a per-report streaming dashboard export. The combined executive deck, template validation, stored historical summary statistics, SLA calculations, and exposure split are not implemented.
+- Admins and executives export one combined PowerPoint deck from Executive Summary.
 - Important writes are audited. Logs include correlation IDs and operation/stage timings without intending to log report row payloads.
 
 Login attempts lock the account row while checking/updating the failed-attempt counter. Expected authentication failures commit their counter and audit updates before the 401/423 response. The legacy group-comments route uses the same current-finding authorization predicate as the scoped comments route and excludes deleted comments.
@@ -131,7 +133,8 @@ All business API routes are under `/api` and require an authenticated session un
 | Report dashboard and data | `/api/reports/{type}/dashboard/summary`, `/dashboard/full`, `/dashboard/reconciliation`, `/data` | ADMIN/USER/EXECUTIVE for dashboard; ADMIN/USER for data |
 | Comments and remediation | `/api/reports/{type}/comments/**`, `/api/findings/{id}/remediation` | ADMIN/USER |
 | Imports | `/api/reports/{type}/imports/**` | ADMIN |
-| Exports | `/api/reports/{type}/exports/xlsx`, `/xlsx/jobs/**`, `/pptx` | ADMIN/USER; EXECUTIVE is not enabled |
+| Excel | `/api/reports/{type}/exports/xlsx`, `/xlsx/jobs/**` | ADMIN and scoped USER |
+| PowerPoint | Executive Summary | ADMIN and EXECUTIVE |
 | User and scope management | `/api/admin/users/**` | ADMIN |
 | CMDB | `/api/admin/cmdb/**` | ADMIN |
 | Audit and archival | `/api/admin/audit/events`, `/api/admin/archives/**` | ADMIN |
@@ -160,7 +163,7 @@ Vite builds the SPA, type-checks TypeScript, splits chart code into lazy-loaded 
 
 Spring defaults to `dev`. The [Windows launcher](start-vapt.ps1) selects the Maven and runtime profiles together. See [database setup](POSTGRESQL-SETUP.md) for per-machine settings. The `dev` Maven profile supplies the embedded PostgreSQL runtime dependency, and the Spring `dev` profile starts it at `backend/data/embedded-postgres-data`. Automated tests use a separate embedded database location under `backend/target`. The `postgresql` profile connects to an externally managed PostgreSQL database using `VAPT_DB_URL`, `VAPT_DB_USERNAME`, and `VAPT_DB_PASSWORD`. The `prod` profile imports the PostgreSQL settings and enables secure, HTTP-only, same-site session cookies and forwarded-header support.
 
-Flyway's active migration location is `classpath:db/migration/postgresql`; the current source chain is V1–V16. V12 adds comment versions/idempotency keys and export heartbeat/expiry fields. This is a fresh-schema baseline and not a conversion from the former V1–V23 database design. Existing legacy data needs a separately planned conversion. V13 adds shared sessions and V14 adds report publication support. V15 removes unused indexes from private publication tables. V16 stores finding associations separately from wide enrichment evidence and retains the previous lineage SELECT interface.
+Flyway's active migration location is `classpath:db/migration/postgresql`; the current source chain is V1–V27. V12 adds comment versions/idempotency keys and export heartbeat/expiry fields. This is a fresh-schema baseline and not a conversion from the former V1–V23 database design. Existing legacy data needs a separately planned conversion. V13 adds shared sessions and V14 adds report publication support. V15 removes unused indexes from private publication tables. V16 stores finding associations separately from wide enrichment evidence and retains the previous lineage SELECT interface.
 
 For internal production deployment:
 
@@ -186,7 +189,7 @@ No external cloud service, hosted identity provider, telemetry service, or CDN i
 | `VAPT_MAX_UPLOAD_SIZE` | `1073741824B` (1 GiB). |
 | `VAPT_STORAGE_ROOT` | `./data/storage/uploads`. |
 | `VAPT_EXPORT_STORAGE_ROOT` | `./data/storage/exports`; completed XLSX files are retained for 24 hours. |
-| `VAPT_PPTX_TEMPLATE` | Optional template path; the combined executive deck is not implemented. |
+| `VAPT_PPTX_TEMPLATE` | Optional executive template path. |
 | `VAPT_SCHEDULER_THREADS` | `4`; scheduled worker thread pool. |
 | `VAPT_ENRICHMENT_CHUNK_SIZE` | `2000` rows per enrichment chunk. |
 | `VAPT_RECONCILIATION_BATCH_SIZE` | `250` rows by default; the dev profile uses `1000`. |

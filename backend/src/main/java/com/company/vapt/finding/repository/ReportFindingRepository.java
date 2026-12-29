@@ -16,6 +16,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.*;
 import tools.jackson.databind.json.JsonMapper;
+import com.company.vapt.common.database.PostgresBulkCopy;
 
 /** Current-state findings and their batch history, isolated by canonical ReportType. */
 @Repository
@@ -81,6 +82,21 @@ public class ReportFindingRepository {
                         descriptor, descriptor, findingTable(type), type.getIdentityColumn());
         return jdbc.queryForObject(sql, (rs,n) -> new Impact(rs.getLong(1), rs.getLong(2), rs.getLong(3),
                 rs.getLong(4), rs.getLong(5), rs.getLong(6), rs.getObject(7, Integer.class)), prepend(batch, partialIds));
+    }
+
+    public List<com.company.vapt.finding.dto.response.FindingHistoryItemDto> mappingHistory(String section,UUID finding) {
+        return jdbc.query("""
+            select j.id,e.event,e.changed_at,e.actor,e.previous->>'owner_email',e.current_map->>'owner_email'
+            from cmdb_mapping_delta d join cmdb_refresh j on j.id=d.job_id
+            cross join lateral (values
+              ('CMDB_UPDATED',j.finished_at,j.actor,d.before_values,d.after_values),
+              ('CMDB_RESTORED',j.reversed_at,j.undo_actor,d.after_values,d.before_values)
+            ) e(event,changed_at,actor,previous,current_map)
+            where d.section=? and d.finding_id=? and e.changed_at is not null
+            """,(rs,n)->new com.company.vapt.finding.dto.response.FindingHistoryItemDto(
+                    "MAPPING",rs.getString(2),rs.getString(4),"CMDB update #"+rs.getLong(1)
+                    +(java.util.Objects.equals(rs.getString(5),rs.getString(6))?"":" · owner "+rs.getString(5)+" → "+rs.getString(6)),
+                    null,rs.getTimestamp(3).toInstant(),null),section,finding);
     }
 
     public long countCurrentOpen(ReportType type) {
@@ -238,9 +254,10 @@ public class ReportFindingRepository {
             inserts.add(args.toArray());
             presence.add(new Object[]{finding.getId(), batchId, write.classification()});
         }
-        jdbc.batchUpdate("insert into " + table + " (" + String.join(",", columns) + ") values ("
-                + String.join(",", Collections.nCopies(columns.size(), "?")) + ")", inserts);
-        jdbc.batchUpdate("insert into candidate_" + type.name() + "_batch_presence (finding_id,batch_id,classification) values (?,?,?)", presence);
+        // The candidate and its presence rows share the checkpoint transaction.
+        PostgresBulkCopy.write(jdbc,table+" ("+String.join(",",columns)+")",inserts,java.util.function.Function.identity());
+        PostgresBulkCopy.write(jdbc,"candidate_"+type.name()+"_batch_presence (finding_id,batch_id,classification)",
+                presence,java.util.function.Function.identity());
     }
 
     private static String updateSql(String table) {

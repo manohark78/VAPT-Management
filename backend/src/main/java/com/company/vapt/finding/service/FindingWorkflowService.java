@@ -335,6 +335,7 @@ public class FindingWorkflowService {
             if (r.getReviewedAt() != null)
                 items.add(new FindingHistoryItemDto("RCA", r.getStatus(), r.getReviewedByUserId(), event + (blank(r.getReviewNote()) ? "" : " · " + r.getReviewNote()), r.getId(), r.getReviewedAt(), r.getStatus()));
         }
+        items.addAll(reportFindings.mappingHistory(finding.getReportSection().getId(),findingId));
         items.sort(Comparator.comparing(FindingHistoryItemDto::at));
         Map<String, String> actorNames = actorDisplayNames(items.stream().map(FindingHistoryItemDto::actorUserId).filter(Objects::nonNull).toList());
         return items.stream().map(item -> new FindingHistoryItemDto(item.kind(), item.action(), item.actorUserId(), item.detail(), item.referenceId(), item.at(), item.status(), actorNames.get(item.actorUserId()))).toList();
@@ -446,6 +447,9 @@ public class FindingWorkflowService {
 
     private Finding authorizedFinding(UUID id, FindingWorkspaceService.UserContext actor) {
         Finding finding = findings.findById(id).orElseThrow(() -> new ResourceNotFoundException("Finding", id.toString()));
+        // Take the section lock before checking scope. A pending mapping publish may revoke access.
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly())
+            locks.lockShared(finding.getReportSection().getId());
         if ("WITHDRAWN".equals(finding.getLifecycleState())) throw new ResourceNotFoundException("Finding",id.toString());
         if (!actor.admin() && !scopes.hasFindingAccess(actor.userId(), finding.getReportSection().getId(), id))
             throw new ResourceNotFoundException("Finding", id.toString());

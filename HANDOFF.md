@@ -1,5 +1,75 @@
 # Implementation Handoff Document
 
+## Admin and assigned-user browser review
+
+Tested the built app with disposable PostgreSQL, normal cookie security and synthetic data. The fixture dispatches CMDB refresh every eight seconds. No existing business records changed. No downloads.
+
+| Section | Admin Data rows | Assigned user Data rows | Dashboard, Comments and Data opened for both |
+| --- | ---: | ---: | --- |
+| Internal VA | 4 | 1 | Yes |
+| GCP VA | 2 | 1 | Yes |
+| Wiz VA | 2 | 1 | Yes |
+| AppSec PT | 2 | 1 | Yes |
+| Verizon Network PT | 2 | 1 | Yes |
+| Verizon GCP PT | 2 | 1 | Yes |
+
+- Admin opened Upload and History for all six, checked Internal VA stage details and the complete-report checkbox, source history, IP search, sorting, severity drill-down, executive dates and trends, user directory, inventory diagnostics, owner inventory activation and rollback. Six findings updated and six restored.
+- The assigned user saw scoped Excel and no admin or executive controls. Searching another owner's IP returned zero results. Remediation required a comment. After saving Remediated, the pivot showed one finding with two comments. Admin saw the same note, three not started and one remediated. Executive no-reply count stayed at five of six for this owner because the finding already had a date.
+- Light and dark charts were readable at 1366×768. No page-wide horizontal overflow measured on the report views. Wide data tables scroll internally.
+
+### Reproducible issues to address
+
+1. Queue and cancel Excel. The job reads CANCELLED while the page still says queued. Derive the notice from the current job.
+2. Activate a previous owner inventory then roll back. The restoration succeeds but the earlier activation notice remains. Include the effective date and replace the notice on rollback.
+3. Open a finding with comments. The dialog briefly says no comment yet before loading existing notes. Severity drill-down also briefly retains the previous unfiltered rows. Show loading states until the current request finishes.
+4. At 759 px width, selecting a report left the navigation drawer covering the content until manually closed. Collapse it after selection on narrow screens.
+5. CMDB diagnostics display escaped JSON. The account list says No access scopes for mapped owners with no explicit grants. Label these as No explicit grants to avoid implying no access.
+
+Coverage limits include new file selection and submission through the browser, multi-file comparison, bulk operations, multi-page navigation, populated RCA and CM5 decisions, destructive actions, credential and account changes, actual downloads, and production-scale latency. This was a browser review, not a full release sign-off.
+
+## Automatic CMDB mapping refresh and export feedback
+
+- EUC uses Targets only for Internal VA. Trim whitespace and match AUTO, CPC or LMUM without regard to case. A matching CMDB record still supplies ownership. A Display Name prefix alone does not set EUC.
+- Apply Flyway V27 with the backend and deploy the matching frontend. CmdbVersionTransactionService queues replacement inventory versions transactionally. CmdbRefreshWorker uses the report import lease and resumes pending work. Keep vapt.cmdb.refresh-enabled enabled (default). Initial inventory setup needs no refresh.
+- Admins can minimize the progress popup and return to CMDB for report totals, retry and rollback. Affected sections resolve distinct open targets or AppSec primary owners in chunks through the import resolver. All six sections are checked. Incremental writes only change differing mappings, though discovery still reads distinct inputs across affected sections. Identified and owner change counts can overlap.
+- MappingDeltaStore prepares changes before publication. Ordered section locks, report IDs and old mapping checks protect a single transaction across reports. Workflow edits recheck access under lock. Comments, dates, lifecycle, closed findings and explicit grants are preserved. History retains prior mappings. Dashboard totals and cached views refresh, stale scoped exports are invalidated and new owners enter provisioning.
+- On refresh failure, the new inventory remains active but previous mappings remain visible. Retry from CMDB. Rollback of the latest eligible job restores inventory and mappings together. If report versions changed, reactivate the earlier inventory for a fresh calculation instead. Previously provisioned accounts remain.
+- Excel shows queue, processing and download status. Executive PowerPoint reports preparation, transfer and errors. A browser save request cannot confirm the file was saved.
+- Offline validation on isolated PostgreSQL — 65 targeted backend tests and 12 frontend tests passed, production build passed. AllSectionLoginTest covers six actual report sections, reassignment, unidentified ownership, concurrent edits, obsolete access, historical reads, rollback, late failure and retry. No large-volume refresh benchmark yet.
+- Browser QA on disposable PostgreSQL confirmed one CM5 change per report (six total), the admin rollback progress bar and six restored findings. Excel showed queued status, row progress and cancellation. Executive PowerPoint control verified. No file downloads attempted. The preview dispatched jobs on a timer and used the normal application cookie CSRF repository after MockMvc replaced it with its test repository.
+
+## December 29, 2026 — Publication, Internal VA EUC and AppSec
+
+- Flyway V26 removes five redundant indexes per section (30 total), including the extra identity hash index. Secondary identity indexes exclude nulls. Retained B-trees serve the same search keys. Presence classification now needs a heap read for a primary-key lookup. Schedule migration outside active uploads because dropping indexes can wait on readers/writers. No manual schema edits or WAL changes. See [index register](backend/docs/postgresql-indexes.md).
+- Publication refreshes private candidate statistics, raises work_mem to at least 32 MB per operation locally during publication and restores it, skips new rows in the update join, reuses identical large text fields, and orders lineage by source row. Per-table history timing logs include counts. Backup, lifecycle history, lineage constraints and pointer switch remain transactional.
+- Internal VA only uses case-insensitive, trimmed Targets prefixes AUTO, CPC and LMUM for EUC. The target still supplies ownership via CMDB. Otherwise a unique inventory match gives Server, Network or GCP/Cloud. Missing or conflicting matches stay unidentified. Existing snapshots are unchanged. New imports apply this rule.
+- Offline verification on disposable embedded PostgreSQL passed 65 tests, covering all six sections, EUC with and without inventory matches, prefix matching, scoped access, rollback, partials, snapshot and deck output, and large import/export. The AppSec fixture combines two private, one public and one unclassified finding.
+- Matched 50,123-row Internal VA CSV (501 new, 501 missing, 49,622 carried) on the laptop. Times below in seconds include publication setup, backup and cleanup. No change to WAL settings. These figures do not establish 400k production latency.
+
+| Run | Findings | History | Lineage | Publication | Entire upload |
+|---|---:|---:|---:|---:|---:|
+| V25 first | 8.09 | 5.03 | 3.85 | 17.02 | 44.26 |
+| V26 first (suite) | 6.47 | 4.09 | 3.14 | 14.15 | 38.01 |
+| V26 first (isolated) | 6.61 | 4.15 | 3.28 | 14.59 | 41.40 |
+| V25 follow-up | 11.52 | 12.08 | 4.09 | 30.69 | 66.72 |
+| V26 follow-up (suite) | 9.40 | 10.59 | 4.38 | 26.71 | 66.72 |
+| V26 follow-up (isolated) | 10.17 | 10.57 | 3.84 | 27.08 | 61.05 |
+
+Both V26 runs improved total publication. Follow-up lineage varied between runs. The isolated run wrote 961 MB of WAL versus 1,010 MB before, with two requested checkpoints in both.
+
+- The executive deck contains one AppSec remediation slide combining all exposure values. Owner detail slides remain for other reports. AppSec shows the top five mapped owners on its single slide. Source exposure data is retained.
+
+
+## Executive export, response tracking and scale validation
+
+- See [architect walkthrough](ARCHITECT-WALKTHROUGH.md) and [index register](backend/docs/postgresql-indexes.md). Closed is the lifecycle state. RESOLVED remains a compatibility event for the same closure.
+- Removed per-section PowerPoint routes and controls. Executive export includes response totals, paged owner detail, unknown classifications and aligned table cells. It is an aggregate presentation. Use Excel for individual rows.
+- Latest remediation actions since reopening drive dashboard counts, including dates. Refresh on focus or use Refresh dashboard. Corrected near-100% rounding. Data search includes mapped IP and target. On a disposable database copy, the owner found 213 matches via both searches for 10.20.0.158, then submitted a date and comment. Admin saw 15,105 open and 15,104 unanswered for that owner, 184,993 unanswered overall. Original credentials and findings unchanged. Preview shortcuts are test-only.
+- Browser admin export completed on the server but the browser download confirmation timed out. PowerPoint rendered the captured response with two blank plots. Replaced them with labelled native shapes and corrected near-zero percentages. Re-exported through the authenticated admin API on a fresh copy. PowerPoint opened and rendered all 18 slides. All 10 owners plus the unidentified group, asset breakdowns and severity tables reconciled to 185,000 open, including 6 answered and 184,994 unanswered. Only Internal VA had published data. All five executive tests passed again. Frontend build and 12 tests passed.
+- Offline tests passed (59 targeted backend including six section login tests, plus 400,123-row import/export test). PostgreSQL COPY now handles baseline candidate findings, presence and large event batches.
+- Synthetic Internal VA benchmark on embedded PostgreSQL with concurrent QA work and unchanged WAL settings (1 GB max WAL, fsync and synchronous_commit off). First 561.2 s, follow-up 745.0 s. Enrichment 115.0/73.5 s, reconciliation including publication 402.0/609.8 s. Within publication, findings 135.6/133.6 s, history 80.7/147.2 s, lineage 48.4/68.7 s and backup 0.06/21.1 s. WAL 5.70/11.04 GB with 10/20 requested checkpoints. Excel 83.0 s. No matched pre-change control. Prioritize reducing publication writes and measuring WAL on the target server.
+
+
 ## December 28, 2026 — Preview with existing data and six-section sign-in
 
 - Stop the local embedded app before running the following command from the repository root in PowerShell. It requires the existing offline Maven cache and enough temporary disk space for a PostgreSQL copy (about 3.5 GB on this laptop).

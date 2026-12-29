@@ -52,13 +52,21 @@ public class ExecutiveSnapshotService {
         final Map<String,long[]> byEnvironment = new TreeMap<>(), bySeverity = new TreeMap<>();
         final Map<String,OwnerStats> owners = new HashMap<>();
         long unknownSla() { return open - out - within; }
+        long unmappedUnanswered,unmappedMissed,unmappedOut;
+        List<Owner> allOwners() { return owners.entrySet().stream().map(e->e.getValue().owner(e.getKey()))
+                .sorted(Comparator.comparingLong(Owner::open).reversed().thenComparing(Owner::name)).toList(); }
         List<Owner> leaders() { return top(owners,false); }
         private void record(Row row, long count,long retained) {
             open+=count;
             remaining+=retained;
             if(row.noResponse) unanswered+=count;
             if(row.missed) missed+=count;
-            if(row.owner.equals(UNKNOWN)) missingOwner+=count;
+            if(row.owner.equals(UNKNOWN)) {
+                missingOwner+=count;
+                if(row.noResponse) unmappedUnanswered+=count;
+                if(row.missed) unmappedMissed+=count;
+                if(row.sla==1) unmappedOut+=count;
+            }
             if(row.cm5Missing) missingCm5+=count;
             if(row.cm6Missing) missingCm6+=count;
             if(row.appMissing) missingApplication+=count;
@@ -136,6 +144,9 @@ public class ExecutiveSnapshotService {
             cutoff=pinned;
         }
         final Instant selectedCutoff=cutoff;
+        boolean mappingsChanged = (pinned!=null || to!=null) && Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists(select 1 from cmdb_refresh where finished_at>:at or reversed_at>:at)",
+                Map.of("at",Timestamp.from(cutoff)),Boolean.class));
         Map<ReportType,Report> reports = new EnumMap<>(ReportType.class);
         Map<String,OwnerStats> totals = new HashMap<>();
         for(ReportType type:ReportType.values()) {
@@ -152,7 +163,7 @@ public class ExecutiveSnapshotService {
             reports.put(type,report);
             if(latest==null) continue;
             Set<UUID> cohort = new HashSet<>();
-            boolean historical=published.size()!=history.size();
+            boolean historical=mappingsChanged || published.size()!=history.size();
             Instant base=baseline==null?null:(from==null?baseline.publishedAt():end(from));
             // Only the unfiltered latest overview needs baseline membership without prior dimensions.
             boolean fast=summaryOnly && !historical;
@@ -191,8 +202,7 @@ public class ExecutiveSnapshotService {
         };
     }
 
-    private static Row row(ResultSet r,ReportType type,LocalDate date,Instant at) throws SQLException {
-        boolean appsec = type==ReportType.appsec_findings_pt;
+    private static Row row(ResultSet r,LocalDate date,Instant at) throws SQLException {
         String owner = clean(r.getString("owner_email"));
         if(!owner.contains("@")) owner=UNKNOWN;
         else owner=owner.toLowerCase(Locale.ROOT);
@@ -201,11 +211,6 @@ public class ExecutiveSnapshotService {
         String asset=clean(r.getString("asset")).toUpperCase(Locale.ROOT);
         if(asset.equals("GCP/CLOUD")) asset="GCP";
         String group=ASSETS.contains(asset)?asset:UNKNOWN;
-        if(appsec) group=switch(clean(r.getString("public_facing_application")).toLowerCase(Locale.ROOT)) {
-            case "yes","true","external","public" -> "External";
-            case "no","false","internal","private" -> "Internal";
-            default -> UNKNOWN;
-        };
         String action=r.getString("action_type");
         LocalDate promised=r.getObject("selected_date",LocalDate.class);
         boolean missed=promised!=null && promised.isBefore(date);
@@ -226,7 +231,7 @@ public class ExecutiveSnapshotService {
     }
 
     private static final List<String> DIMENSIONS=List.of("owner_email","cm5","cm6","application_name","environment",
-            "asset","public_facing_application","sla_due_at","compliance_status","severity","risk_rating");
+            "asset","sla_due_at","compliance_status","severity","risk_rating");
 
     private void scan(Report report,Instant at,boolean prior,boolean historical,Set<UUID> cohort,ReportExportService.Filters filters,Instant base) {
         String s=report.type.name();
@@ -261,9 +266,15 @@ public class ExecutiveSnapshotService {
             left join (
               select finding_id,jsonb_object_agg(field_name,old_value) fields from (
                 select distinct on(c.finding_id,c.field_name) c.finding_id,c.field_name,c.old_value
-                from %1$s_finding_change_all c join import_%1$s_batch b on b.id=c.batch_id
-                where b.status='COMMITTED' and b.completed_at>:at and c.field_name in ('%2$s')
-                order by c.finding_id,c.field_name,b.completed_at,b.id
+                from (
+                  select f.finding_id,f.field_name,f.old_value,b.completed_at changed_at
+                  from %1$s_finding_change_all f join import_%1$s_batch b on b.id=f.batch_id
+                  where b.status='COMMITTED' and b.completed_at>:at and f.field_name in ('%2$s')
+                  union all
+                  select finding_id,field_name,old_value,changed_at from cmdb_mapping_change
+                  where section='%1$s' and changed_at>:at and field_name in ('%2$s')
+                ) c
+                order by c.finding_id,c.field_name,c.changed_at
               ) first_change group by finding_id
             ) h on h.finding_id=f.id
             """.formatted(s,String.join("','",fields)):"";
@@ -321,9 +332,9 @@ public class ExecutiveSnapshotService {
                 total.remaining+=retained;
                 return;
             }
-            Row row=row(rs,report.type,day,at);
+            Row row=row(rs,day,at);
             total.record(row,count,retained);
-            if(report.type==ReportType.internal_va || report.type==ReportType.appsec_findings_pt)
+            if(report.type==ReportType.internal_va)
                 (prior?report.priorGroups:report.groups).computeIfAbsent(row.group,k->new Counts()).record(row,count,retained);
         });
     }
@@ -353,14 +364,14 @@ public class ExecutiveSnapshotService {
         MapSqlParameterSource params=new MapSqlParameterSource("at",Timestamp.from(at));
         Counts totals=report.current;
         String sql="""
-            select *,null::text as environment,null::text as asset,null::text as public_facing_application,
+            select *,null::text as environment,null::text as asset,
                    null::text as action_type,null::date as selected_date
             from %s_overview_totals where published
             """.formatted(s);
         jdbc.query(sql,params,(RowCallbackHandler) r->{
             long weight=r.getLong("weight"), baseline=r.getLong("prior_open");
             report.previous.open+=baseline;
-            if("OPEN".equals(r.getString("lifecycle_state"))) totals.record(row(r,report.type,day,at),weight,baseline);
+            if("OPEN".equals(r.getString("lifecycle_state"))) totals.record(row(r,day,at),weight,baseline);
             else totals.closed+=weight;
         });
         if(totals.open+totals.closed==0) return false;
