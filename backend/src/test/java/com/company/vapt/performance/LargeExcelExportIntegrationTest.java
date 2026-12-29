@@ -102,7 +102,14 @@ class LargeExcelExportIntegrationTest {
 
         @Override public void startElement(String uri, String local, String name, Attributes attrs) {
             if (name.equals("row")) { ++row; col=0; }
-            if (name.equals("c")) { ++col; text.setLength(0); }
+            if (name.equals("c")) {
+                // Blank cells can be omitted entirely in a streamed worksheet.
+                String ref = attrs.getValue("r");
+                col = 0;
+                for (int i=0; i<ref.length() && Character.isLetter(ref.charAt(i)); i++)
+                    col = col * 26 + ref.charAt(i) - 'A' + 1;
+                text.setLength(0);
+            }
             if (name.equals("t")) capture = row==1 || col==uidColumn;
             if (name.equals("autoFilter")) filter=attrs.getValue("ref").endsWith(String.valueOf(1+ROWS/stride));
         }

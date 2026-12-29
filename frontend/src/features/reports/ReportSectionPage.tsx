@@ -486,8 +486,22 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     useEffect(() => {
         if (completionRevision || mappingRevision) setDashboardRevision(n=>n+1);
     },[completionRevision,mappingRevision]);
+    const reasonDialog=useRef<HTMLDialogElement>(null);
+    const [reasonText,setReasonText]=useState('');
+    const [reasonPrompt,setReasonPrompt]=useState('');
+    const resolveReason=useRef<((reason:string|null)=>void)|null>(null);
+    const askReason=(prompt:string)=>new Promise<string|null>(resolve=>{
+        const dialog=reasonDialog.current;
+        if(!dialog || resolveReason.current){resolve(null);return;}
+        setReasonText('');
+        setReasonPrompt(prompt);
+        resolveReason.current=resolve;
+        dialog.returnValue='';
+        dialog.showModal();
+        dialog.querySelector('textarea')?.focus();
+    });
     const batchAction=async (id:string,action:'finalize'|'cancel'|'rollback')=>{
-        const reason=action==='finalize' ? 'Finalize all staged files' : window.prompt(action==='rollback'
+        const reason=action==='finalize' ? 'Finalize all staged files' : await askReason(action==='rollback'
             ? 'Restore the previous report and withdraw the current one? Enter the reason.'
             : 'Cancel this import and discard its staged data? Enter the reason.');
         if(!reason?.trim() || (action==='finalize' && !window.confirm('Finalize all staged files for this report date? Missing findings may be closed.')))return;
@@ -844,6 +858,20 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
     };
 
     return <section className="report-page">
+        {admin && <dialog ref={reasonDialog} aria-labelledby="import-reason-title" className="report-card import-reason"
+            onClose={()=>{
+                const done=resolveReason.current;
+                resolveReason.current=null;
+                done?.(reasonDialog.current?.returnValue==='confirm'?reasonText.trim():null);
+            }}>
+            <form method="dialog">
+                <h3 id="import-reason-title">{reasonPrompt}</h3>
+                <label>Reason<textarea required rows={3} maxLength={500} value={reasonText}
+                    onChange={event=>setReasonText(event.target.value)}/></label>
+                <button className="primary-button" value="confirm" disabled={!reasonText.trim()}>Confirm</button>
+                <button type="button" className="text-button" onClick={()=>reasonDialog.current?.close()}>Cancel</button>
+            </form>
+        </dialog>}
         <div className="report-page-heading">
             <div>
                 <div className="eyebrow">REPORT SECTION</div>
@@ -1310,7 +1338,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                                             {!!b.snapshotReview.identityConflicts && <strong role="alert">{b.snapshotReview.identityConflicts} identity conflicts. Verify source row {b.snapshotReview.firstConflictRow} before approval.</strong>}
                                         </div>}
                                         <button type="button" className="primary-button" onClick={async () => {
-                                            const reason = window.prompt('Enter approval reason for this snapshot:', 'Approved after review');
+                                            const reason = await askReason('Approve this snapshot and apply the reviewed changes?');
                                             if (!reason?.trim()) return;
                                             try {
                                                 await request(reportApiPath(section.id, `imports/${b.id}/snapshot-review/approve`), { method: 'POST', body: JSON.stringify({ reason: reason.trim() }) });
@@ -1319,7 +1347,7 @@ export const ReportSectionPage: React.FC<Props> = ({section, role}) => {
                                             } catch (err: unknown) { setError(message(err)); }
                                         }}>Approve Snapshot</button>
                                         <button type="button" className="secondary-button" onClick={async () => {
-                                            const reason = window.prompt('Enter rejection reason for this snapshot:', 'Rejected due to unexpected drop');
+                                            const reason = await askReason('Reject this snapshot and discard the staged rows?');
                                             if (!reason?.trim()) return;
                                             try {
                                                 await request(reportApiPath(section.id, `imports/${b.id}/snapshot-review/reject`), { method: 'POST', body: JSON.stringify({ reason: reason.trim() }) });

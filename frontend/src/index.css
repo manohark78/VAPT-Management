@@ -2217,3 +2217,9 @@ pre,
   .report-comparison .dashboard-card-header { min-width: 0; }
   .coverage-stats, .download-row { display: grid; gap: .5rem; }
 }
+
+dialog.import-reason { margin: auto; width: min(440px, 92vw); color: var(--color-text); }
+dialog.import-reason:not([open]) { display: none; }
+dialog.import-reason::backdrop { background: rgba(10,34,64,.5); }
+.import-reason textarea { display: block; width: 100%; margin: 8px 0 16px; }
+.import-reason button + button { margin-left: 12px; }

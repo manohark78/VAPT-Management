@@ -111,10 +111,16 @@ public class ReportExportService {
         return id==null?"SYSTEM":id;
     }
 
+    private static final List<String> WORKFLOW_COLUMNS = List.of(
+            "Remediation Status", "Remediation Date", "Comment", "Comment By", "Comment At");
+
     private List<String> dataColumns(String section) {
-        if("appsec_findings_pt".equals(section))
-            return new ArrayList<>(List.of("Record Id","Primary Owner","Primary Owner Email","CM5","CM6","IP or URL","Severity",
-                    "Pen Test Number","Detailed Finding","Description","Remediation Status","Remediation Date"));
+        if("appsec_findings_pt".equals(section)) {
+            var columns = new ArrayList<>(List.of("Record Id","Primary Owner","Primary Owner Email","CM5","CM6","IP or URL","Severity",
+                    "Pen Test Number","Detailed Finding","Description"));
+            columns.addAll(WORKFLOW_COLUMNS);
+            return columns;
+        }
         List<String> source= new ArrayList<>("internal_va".equals(section)
                 ? List.of("Display name","Type","Risk Score","Risk Rating","Compliance Status","Date Created (UTC)",
                     "Targets","IP Address","Results","UID","Asset","Environment","Tu_AppName","AppTags/Findings",
@@ -126,7 +132,7 @@ public class ReportExportService {
                     "Public Facing Application","Application ID","Plan Application Owner 1","Plan Application Owner 2"));
         List<String> ordered=new ArrayList<>(List.of("IP Address","Tu_AppName"));
         source.stream().filter(column->!column.equals("IP Address")&&!column.equals("Tu_AppName")).forEach(ordered::add);
-        ordered.addAll(List.of("Remediation Status","Remediation Date","Comment","Comment By","Comment At"));
+        ordered.addAll(WORKFLOW_COLUMNS);
         return ordered;
     }
     private void writeFindingRow(Sheet sheet,int rowIndex,List<String> columns,int fixedColumns,FindingRowDto finding,CellStyle style) {

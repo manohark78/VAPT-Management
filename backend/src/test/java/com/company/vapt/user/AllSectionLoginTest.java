@@ -218,4 +218,51 @@ class AllSectionLoginTest {
             mvc.perform(get(base+"/imports").session(user)).andExpect(status().isForbidden());
         }
     }
+
+    @Autowired com.company.vapt.finding.service.ReportExportService excel;
+
+    @ParameterizedTest @EnumSource(ReportType.class) @org.junit.jupiter.api.Order(3)
+    void exportsCurrentWorkflowForAdminAndMappedOwner(ReportType type) throws Exception {
+        var admin=login(ADMIN,"test-admin-secret-pass","ADMIN");
+        String owner="alice@example.test";
+        var user=login(owner,activateIfPending(owner,admin),"USER");
+        var id=db.queryForObject("select id from "+type+"_finding where "+type.getIdentityColumn()+"='REC-A'",UUID.class);
+        var date=java.time.LocalDate.now().plusDays(15);
+        var json = new tools.jackson.databind.ObjectMapper();
+        String path="/api/findings/"+id+"/remediation";
+        for(String action:List.of("REMEDIATION_DATE","REMEDIATED")) {
+            var version=mvc.perform(get(path+"/version").session(user)).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsByteArray();
+            var body=new HashMap<String,Object>();
+            body.put("expectedActionId",json.readTree(version).path("data").asString(null));
+            body.put("action",action);
+            body.put("comment",type+" "+action);
+            body.put("commentKey",UUID.randomUUID());
+            if(action.equals("REMEDIATION_DATE")) body.put("selectedDate",date.toString());
+            mvc.perform(post(path).session(user).with(csrf())
+                    .contentType("application/json").content(json.writeValueAsString(body)))
+                    .andExpect(status().isOk());
+        }
+        var filters=new com.company.vapt.finding.service.ReportExportService.Filters(null,null,null,null,null,null,null,null,null,null);
+        for(boolean all:List.of(true,false)) {
+            var auth=new org.springframework.security.authentication.TestingAuthenticationToken(
+                    all?ADMIN:owner, "", all?"ROLE_ADMIN":"ROLE_USER");
+            var buffer=new java.io.ByteArrayOutputStream();
+            excel.writeExcel(type.name(),auth,filters,buffer);
+            try(var workbook=new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(buffer.toByteArray()))) {
+                var sheet=workbook.getSheet("Data");
+                var columns=new HashMap<String,Integer>();
+                sheet.getRow(0).forEach(cell->columns.put(cell.getStringCellValue(),cell.getColumnIndex()));
+                assertEquals(all?(type==ReportType.internal_va?4:2):1,sheet.getLastRowNum());
+                int uid=columns.get(type==ReportType.appsec_findings_pt?"Record Id":"UID");
+                var row=java.util.stream.StreamSupport.stream(sheet.spliterator(),false)
+                        .filter(r->"REC-A".equals(r.getCell(uid).getStringCellValue())).findFirst().orElseThrow();
+                assertEquals("REMEDIATED",row.getCell(columns.get("Remediation Status")).getStringCellValue());
+                assertEquals(date.toString(),row.getCell(columns.get("Remediation Date")).getStringCellValue());
+                assertEquals(type+" REMEDIATED",row.getCell(columns.get("Comment")).getStringCellValue());
+                assertEquals(owner,row.getCell(columns.get("Comment By")).getStringCellValue());
+                assertNotNull(java.time.Instant.parse(row.getCell(columns.get("Comment At")).getStringCellValue()));
+            }
+        }
+    }
 }

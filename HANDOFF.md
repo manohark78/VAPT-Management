@@ -1,6 +1,18 @@
 # Implementation Handoff Document
 
-## Admin and assigned-user browser review
+## December 29 — Final browser retest and Excel verification
+
+The seven earlier UI findings are resolved. The original review below is historical. Data results now follow the current query and disappear during debounce. Comment loading has its own status. Excel cancellation clears the queue message. CMDB restoration clears the earlier activation notice. Narrow navigation closes after selection. CMDB diagnostics render as tables. Account scope labels distinguish explicit grants from mapped access.
+
+- Rechecked Dashboard, Comments and Data in all six sections as ADMIN and assigned USER on isolated PostgreSQL. A 759 px menu check left zero drawer width. Admin created a pending test account and added and revoked an IP grant. CMDB activation and rollback changed and restored 36 mappings.
+- Verified two GCP pages, 31 scoped rows versus 32 admin rows, 31 bulk remediation updates with comments visible to admin, owner RCA submission and approval as the mapped CM5. The queue cleared after approval. Verified cancellation of scoped Excel generation.
+- Replaced unsupported browser prompts with a required reason dialog for rollback, import cancellation and snapshot decisions. Duplicate complete and partial submissions against a complete date were rejected. Cancel and confirm were exercised for Wiz VA rollback. A same-day replacement committed all three rows.
+- All six Excel sections now use the same workflow columns. AppSec previously omitted Comment, Comment By and Comment At. Each row includes remediation status, the recorded remediation date and the latest non-deleted comment with author and creation time (UTC). Earlier comments and revisions stay in the application. A date is independent of status.
+- AllSectionLoginTest opens twelve workbooks in memory and checks the values after two updates for each report and both roles. The streaming validation reader now respects actual Excel cell addresses when blank cells are omitted. Verified 150,123 unique admin IDs and 4,842 assigned-user IDs. Generation and local copy took 16.408 s and 0.699 s respectively.
+- 98 targeted backend tests passed across runs. The initial six new workbook cases correctly hit HTTP 409 until the test fetched the current action ID like the UI. All 13 tests in that class then passed. All 12 frontend tests and production build passed. Additional isolated Internal VA benchmark passed with 400,123 rows per report. Baseline 192.132 s, follow-up 411.801 s, Excel generation 31.815 s. Requested checkpoints were 10 and 25 respectively. These are local synthetic timings with embedded PostgreSQL, 1 GB max WAL, fsync and synchronous commit off. They are not production estimates.
+- Browser downloads and native PowerPoint were excluded. Excel files were generated and read locally by tests. PowerPoint generation, comparison and concurrency were covered by backend tests. No real user records changed.
+
+## Earlier admin and assigned-user browser review
 
 Tested the built app with disposable PostgreSQL, normal cookie security and synthetic data. The fixture dispatches CMDB refresh every eight seconds. No existing business records changed. No downloads.
 
@@ -17,7 +29,7 @@ Tested the built app with disposable PostgreSQL, normal cookie security and synt
 - The assigned user saw scoped Excel and no admin or executive controls. Searching another owner's IP returned zero results. Remediation required a comment. After saving Remediated, the pivot showed one finding with two comments. Admin saw the same note, three not started and one remediated. Executive no-reply count stayed at five of six for this owner because the finding already had a date.
 - Light and dark charts were readable at 1366×768. No page-wide horizontal overflow measured on the report views. Wide data tables scroll internally.
 
-### Reproducible issues to address
+### Original issues resolved in the retest
 
 1. Queue and cancel Excel. The job reads CANCELLED while the page still says queued. Derive the notice from the current job.
 2. Activate a previous owner inventory then roll back. The restoration succeeds but the earlier activation notice remains. Include the effective date and replace the notice on rollback.
@@ -25,7 +37,7 @@ Tested the built app with disposable PostgreSQL, normal cookie security and synt
 4. At 759 px width, selecting a report left the navigation drawer covering the content until manually closed. Collapse it after selection on narrow screens.
 5. CMDB diagnostics display escaped JSON. The account list says No access scopes for mapped owners with no explicit grants. Label these as No explicit grants to avoid implying no access.
 
-Coverage limits include new file selection and submission through the browser, multi-file comparison, bulk operations, multi-page navigation, populated RCA and CM5 decisions, destructive actions, credential and account changes, actual downloads, and production-scale latency. This was a browser review, not a full release sign-off.
+The initial pass excluded new file selection and submission through the browser, multi-file comparison, bulk operations, multi-page navigation, populated RCA and CM5 decisions, destructive actions, credential and account changes, actual downloads, and production-scale latency. This was a browser review, not a full release sign-off.
 
 ## Automatic CMDB mapping refresh and export feedback
 
