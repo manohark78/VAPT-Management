@@ -477,10 +477,10 @@ docs/
   perf-baseline.md
   perf-results/
   runbook.md
-backend/
+vapt-management-web-service/
   src/
   scripts/perf/
-frontend/
+vapt-management-web-app/
   src/
   tests/
 ```

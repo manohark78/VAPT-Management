@@ -131,11 +131,11 @@ This phase delivers 80% of the performance improvement and is the foundation for
 **Objective:** Auto-detect database type and apply appropriate optimizations.
 
 **Files to Create:**
-- `backend/src/main/java/com/company/vapt/common/database/DatabaseCapabilities.java`
+- `vapt-management-web-service/src/main/java/com/company/vapt/common/database/DatabaseCapabilities.java`
 
 **Files to Modify:**
-- `backend/src/main/resources/application-h2.yml`
-- `backend/src/main/resources/application-postgresql.yml`
+- `vapt-management-web-service/src/main/resources/application-h2.yml`
+- `vapt-management-web-service/src/main/resources/application-postgresql.yml`
 
 **Implementation:** See detailed code in PHASE 1 section below.
 
@@ -155,7 +155,7 @@ This phase delivers 80% of the performance improvement and is the foundation for
 **Objective:** Load ALL CMDB data once at enrichment start, eliminate all database lookups during processing.
 
 **Files to Create:**
-- `backend/src/main/java/com/company/vapt/enrichment/cache/UniversalCmdbCache.java`
+- `vapt-management-web-service/src/main/java/com/company/vapt/enrichment/cache/UniversalCmdbCache.java`
 
 **Implementation:** See detailed code in PHASE 1 section below.
 
@@ -180,7 +180,7 @@ This phase delivers 80% of the performance improvement and is the foundation for
 **Objective:** Process enrichment in parallel using database-adaptive thread counts.
 
 **Files to Create:**
-- `backend/src/main/java/com/company/vapt/enrichment/engine/ParallelEnrichmentEngine.java`
+- `vapt-management-web-service/src/main/java/com/company/vapt/enrichment/engine/ParallelEnrichmentEngine.java`
 
 **Implementation:** See detailed code in PHASE 1 section below.
 
@@ -205,7 +205,7 @@ This phase delivers 80% of the performance improvement and is the foundation for
 **Objective:** Write all enrichment results in single bulk operation.
 
 **Files to Create:**
-- `backend/src/main/java/com/company/vapt/enrichment/persistence/BulkEnrichmentWriter.java`
+- `vapt-management-web-service/src/main/java/com/company/vapt/enrichment/persistence/BulkEnrichmentWriter.java`
 
 **Implementation:** See detailed code in PHASE 1 section below.
 
@@ -230,7 +230,7 @@ This phase delivers 80% of the performance improvement and is the foundation for
 **Objective:** Wire all optimizations into the main enrichment service.
 
 **Files to Modify:**
-- `backend/src/main/java/com/company/vapt/enrichment/service/ReportToCmdbEnrichmentService.java`
+- `vapt-management-web-service/src/main/java/com/company/vapt/enrichment/service/ReportToCmdbEnrichmentService.java`
 
 **Implementation:** See detailed code in PHASE 1 section below.
 
@@ -262,7 +262,7 @@ This phase delivers 80% of the performance improvement and is the foundation for
 **Objective:** Add caching layer for dashboard queries.
 
 **Files to Create:**
-- `backend/src/main/java/com/company/vapt/finding/service/UniversalDashboardCache.java`
+- `vapt-management-web-service/src/main/java/com/company/vapt/finding/service/UniversalDashboardCache.java`
 
 **Implementation:**
 
@@ -352,7 +352,7 @@ spring:
 **Objective:** Push pagination to database level using native SQL.
 
 **Files to Create:**
-- `backend/src/main/java/com/company/vapt/finding/repository/UniversalDataRepository.java`
+- `vapt-management-web-service/src/main/java/com/company/vapt/finding/repository/UniversalDataRepository.java`
 
 **Implementation:**
 
@@ -458,8 +458,8 @@ public class UniversalDataRepository {
 **Objective:** Add composite indexes for all common query patterns on both H2 and PostgreSQL.
 
 **Files to Create:**
-- `backend/src/main/resources/db/migration/h2/V5__performance_indexes_h2.sql`
-- `backend/src/main/resources/db/migration/postgresql/V5__performance_indexes_postgresql.sql`
+- `vapt-management-web-service/src/main/resources/db/migration/h2/V5__performance_indexes_h2.sql`
+- `vapt-management-web-service/src/main/resources/db/migration/postgresql/V5__performance_indexes_postgresql.sql`
 
 **H2 Implementation:**
 
@@ -631,7 +631,7 @@ CREATE INDEX CONCURRENTLY idx_appsec_findings_pt_finding_record_id_hash
 **Objective:** Generate realistic synthetic datasets for performance testing.
 
 **Files to Create:**
-- `backend/src/test/java/com/company/vapt/performance/UniversalTestDataGenerator.java`
+- `vapt-management-web-service/src/test/java/com/company/vapt/performance/UniversalTestDataGenerator.java`
 
 **Implementation:**
 
@@ -793,7 +793,7 @@ public class UniversalTestDataGenerator {
 **Objective:** Automated tests to verify performance targets for all report types.
 
 **Files to Create:**
-- `backend/src/test/java/com/company/vapt/performance/UniversalPerformanceTest.java`
+- `vapt-management-web-service/src/test/java/com/company/vapt/performance/UniversalPerformanceTest.java`
 
 **Implementation:**
 

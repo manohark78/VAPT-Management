@@ -486,28 +486,28 @@ psql -d vapt_test -c "EXPLAIN ANALYZE SELECT * FROM internal_va_finding WHERE li
 ## Files Reference
 
 ### Phase 1 Implementation:
-- `backend/src/main/java/com/company/vapt/common/database/DatabaseCapabilities.java`
-- `backend/src/main/java/com/company/vapt/enrichment/cache/UniversalCmdbCache.java`
-- `backend/src/main/java/com/company/vapt/enrichment/engine/ParallelEnrichmentEngine.java`
-- `backend/src/main/java/com/company/vapt/enrichment/persistence/BulkEnrichmentWriter.java`
-- `backend/src/main/java/com/company/vapt/enrichment/service/ReportToCmdbEnrichmentService.java` (modified)
-- `backend/src/main/resources/application-dev.yml` (modified)
-- `backend/src/main/resources/application-postgresql.yml` (modified)
+- `vapt-management-web-service/src/main/java/com/company/vapt/common/database/DatabaseCapabilities.java`
+- `vapt-management-web-service/src/main/java/com/company/vapt/enrichment/cache/UniversalCmdbCache.java`
+- `vapt-management-web-service/src/main/java/com/company/vapt/enrichment/engine/ParallelEnrichmentEngine.java`
+- `vapt-management-web-service/src/main/java/com/company/vapt/enrichment/persistence/BulkEnrichmentWriter.java`
+- `vapt-management-web-service/src/main/java/com/company/vapt/enrichment/service/ReportToCmdbEnrichmentService.java` (modified)
+- `vapt-management-web-service/src/main/resources/application-dev.yml` (modified)
+- `vapt-management-web-service/src/main/resources/application-postgresql.yml` (modified)
 
 ### Phase 2 Implementation:
-- `backend/src/main/java/com/company/vapt/finding/service/UniversalDashboardCache.java`
-- `backend/src/main/java/com/company/vapt/finding/repository/UniversalDataRepository.java`
-- `backend/src/main/java/com/company/vapt/finding/controller/FindingWorkspaceController.java` (modified)
-- `backend/src/main/java/com/company/vapt/finding/service/UnifiedDashboardService.java` (modified)
-- `backend/src/main/java/com/company/vapt/finding/service/FindingReconciliationService.java` (modified)
+- `vapt-management-web-service/src/main/java/com/company/vapt/finding/service/UniversalDashboardCache.java`
+- `vapt-management-web-service/src/main/java/com/company/vapt/finding/repository/UniversalDataRepository.java`
+- `vapt-management-web-service/src/main/java/com/company/vapt/finding/controller/FindingWorkspaceController.java` (modified)
+- `vapt-management-web-service/src/main/java/com/company/vapt/finding/service/UnifiedDashboardService.java` (modified)
+- `vapt-management-web-service/src/main/java/com/company/vapt/finding/service/FindingReconciliationService.java` (modified)
 
 ### Phase 3 Implementation:
-- `backend/src/main/resources/db/migration/h2/V5__performance_indexes_h2.sql`
-- `backend/src/main/resources/db/migration/postgresql/V5__performance_indexes_postgresql.sql`
+- `vapt-management-web-service/src/main/resources/db/migration/h2/V5__performance_indexes_h2.sql`
+- `vapt-management-web-service/src/main/resources/db/migration/postgresql/V5__performance_indexes_postgresql.sql`
 
 ### Phase 4 Implementation:
-- `backend/src/test/java/com/company/vapt/performance/UniversalTestDataGenerator.java`
-- `backend/src/test/java/com/company/vapt/performance/UniversalPerformanceTest.java`
+- `vapt-management-web-service/src/test/java/com/company/vapt/performance/UniversalTestDataGenerator.java`
+- `vapt-management-web-service/src/test/java/com/company/vapt/performance/UniversalPerformanceTest.java`
 
 ### Documentation:
 - `PERFORMANCE-OPTIMIZATION-PLAN.md` (original plan)

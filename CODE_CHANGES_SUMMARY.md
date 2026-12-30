@@ -5,7 +5,7 @@ Only **2 files** were modified to implement all 5 fixes. All other fixes were al
 
 ---
 
-## File 1: frontend/src/features/reports/ReportDashboard.tsx
+## File 1: vapt-management-web-app/src/features/reports/ReportDashboard.tsx
 
 ### Change 1: Added compliance filter to Filters interface
 ```typescript
@@ -215,7 +215,7 @@ const chartBase = {
 
 ---
 
-## File 2: frontend/src/index.css
+## File 2: vapt-management-web-app/src/index.css
 
 ### Change: Updated dashboard card max-height and overflow
 ```css
@@ -246,8 +246,8 @@ const chartBase = {
 ## Summary of Changes
 
 ### Files Modified: 2
-1. `frontend/src/features/reports/ReportDashboard.tsx` - ~20 lines
-2. `frontend/src/index.css` - 3 lines
+1. `vapt-management-web-app/src/features/reports/ReportDashboard.tsx` - ~20 lines
+2. `vapt-management-web-app/src/index.css` - 3 lines
 
 ### Total Lines Changed: ~23
 
@@ -300,7 +300,7 @@ const chartBase = {
 
 ## Diff Summary
 
-### frontend/src/features/reports/ReportDashboard.tsx
+### vapt-management-web-app/src/features/reports/ReportDashboard.tsx
 
 ```diff
  interface DashboardSummary { /* ... */ }
@@ -364,7 +364,7 @@ const chartBase = {
        <CountsBar title="Risk Rating" values={summary?.riskRating || {}} filter={filters.risk} filterLabel="risk rating" onFilter={value => update('risk', value)} />
 ```
 
-### frontend/src/index.css
+### vapt-management-web-app/src/index.css
 
 ```diff
  .dashboard-card {
@@ -413,7 +413,7 @@ const chartBase = {
 Before deploying, run:
 
 ```bash
-cd frontend
+cd vapt-management-web-app
 npm run build
 ```
 
@@ -433,7 +433,7 @@ dist/assets/index-def456.css      85 kB │ ...
 
 1. **Build frontend:**
    ```bash
-   cd frontend
+   cd vapt-management-web-app
    npm run build
    ```
 
@@ -456,8 +456,8 @@ dist/assets/index-def456.css      85 kB │ ...
 If needed, revert these 2 files:
 
 ```bash
-git checkout HEAD~1 frontend/src/features/reports/ReportDashboard.tsx
-git checkout HEAD~1 frontend/src/index.css
+git checkout HEAD~1 vapt-management-web-app/src/features/reports/ReportDashboard.tsx
+git checkout HEAD~1 vapt-management-web-app/src/index.css
 npm run build
 # Redeploy
 ```

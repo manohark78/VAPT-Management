@@ -45,7 +45,7 @@ All 5 fixes have been successfully implemented and are ready for testing and dep
 ### Fix 1: Compliance Status Chart Click Filter ✅
 **Status:** ✅ IMPLEMENTED - New feature added  
 **Type:** Frontend (User Experience)  
-**Files Modified:** `frontend/src/features/reports/ReportDashboard.tsx`
+**Files Modified:** `vapt-management-web-app/src/features/reports/ReportDashboard.tsx`
 
 **Changes made:**
 1. Added `compliance` field to Filters interface
@@ -62,8 +62,8 @@ All 5 fixes have been successfully implemented and are ready for testing and dep
 **Status:** ✅ IMPLEMENTED - Improvements applied  
 **Type:** Frontend (UI Polish)  
 **Files Modified:** 
-- `frontend/src/index.css`
-- `frontend/src/features/reports/ReportDashboard.tsx`
+- `vapt-management-web-app/src/index.css`
+- `vapt-management-web-app/src/features/reports/ReportDashboard.tsx`
 
 **Changes made:**
 1. Dashboard cards: max-height 520px → 420px, overflow-y: auto
@@ -93,13 +93,13 @@ All 5 fixes have been successfully implemented and are ready for testing and dep
 
 ### Modified Files (2)
 
-1. **frontend/src/features/reports/ReportDashboard.tsx**
+1. **vapt-management-web-app/src/features/reports/ReportDashboard.tsx**
    - Lines changed: ~15
    - Added compliance filter support
    - Enhanced Donut component with click handlers
    - Updated chartBase configuration
 
-2. **frontend/src/index.css**
+2. **vapt-management-web-app/src/index.css**
    - Lines changed: 3
    - Updated .dashboard-card max-height and overflow
 
@@ -118,8 +118,8 @@ All 5 fixes have been successfully implemented and are ready for testing and dep
 
 **Recommendation:** Run these before deployment:
 ```bash
-cd backend && mvn test
-cd frontend && npm test && npm run build
+cd vapt-management-web-service && mvn test
+cd vapt-management-web-app && npm test && npm run build
 ```
 
 ### Manual Tests Required
@@ -140,7 +140,7 @@ See TEST_RESULTS.md for complete checklist.
 
 ```bash
 # 1. Run backend tests
-cd backend
+cd vapt-management-web-service
 mvn test
 
 # 2. Build frontend
@@ -156,7 +156,7 @@ ls -la dist/
 
 ```bash
 # Frontend
-# Copy frontend/dist/* to web server
+# Copy vapt-management-web-app/dist/* to web server
 
 # Backend
 # No backend changes, restart not required
@@ -179,7 +179,7 @@ If issues arise:
 
 ### Immediate Rollback (Frontend Only)
 ```bash
-cd frontend
+cd vapt-management-web-app
 git checkout HEAD~1 src/features/reports/ReportDashboard.tsx
 git checkout HEAD~1 src/index.css
 npm run build

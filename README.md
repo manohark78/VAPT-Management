@@ -32,14 +32,14 @@ The backend enforces user scope. Owner Email Mapping resolves CMDB OwnedBy (AppS
 - **Frontend:** React 18, TypeScript, Vite, and Apache ECharts.
 - **Database:** PostgreSQL. The Spring `dev`/`test` profiles start embedded PostgreSQL when the Maven `dev` profile is enabled; Spring defaults to `dev`. Set the deployment profile explicitly.
 - **File storage:** Local application-managed storage outside the web root. Report uploads are limited to 1 GiB by default.
-- **Authentication:** Application-managed accounts, BCrypt password hashes, session cookies, and CSRF protection. Optional certificate-based sign-in is described in [Enterprise integrations](backend/docs/enterprise-integrations.md).
+- **Authentication:** Application-managed accounts, BCrypt password hashes, session cookies, and CSRF protection. Optional certificate-based sign-in is described in [Enterprise integrations](vapt-management-web-service/docs/enterprise-integrations.md).
 
 ## Repository layout
 
 ```text
-backend/             Spring Boot application, migrations, scripts, and operational docs
-frontend/            React/TypeScript application and Vite configuration
-backend/data/         Local embedded database and stored uploads; do not commit
+vapt-management-web-service/             Spring Boot application, migrations, scripts, and operational docs
+vapt-management-web-app/            React/TypeScript application and Vite configuration
+vapt-management-web-service/data/         Local embedded database and stored uploads; do not commit
 logs/                Local application logs; do not commit
 ARCHITECTURE.md      Current as-built architecture
 POSTGRESQL-SETUP.md  Database profiles, migration notes, and setup
@@ -72,17 +72,21 @@ Git does not transfer your database, uploaded files, passwords, local settings o
 
 ### 2. Run dev with embedded PostgreSQL
 
+**Upgrading an older checkout** — Git leaves ignored local data behind. If the old `backend/data` directory still contains your database, stop the app and back up the directory. Move the entire data directory to `vapt-management-web-service/data` before starting. If both have data, keep them separate until you verify which copy to use. Update any absolute paths in the IDE or environment. A fresh clone needs no move.
+
+External PostgreSQL uses the port in your JDBC URL. The examples assume 5434. Changing the application does not reconfigure an installed PostgreSQL server.
+
 ```powershell
-# Use a different port if installed PostgreSQL already uses 5432.
-$env:VAPT_EMBEDDED_POSTGRES_PORT = '55432'
+# Optional only if port 5434 is already occupied.
+# $env:VAPT_EMBEDDED_POSTGRES_PORT = '55432'
 .\start-vapt.ps1 dev -ShowConfig
 .\start-vapt.ps1 dev
 ```
 
 - The launcher enables the Maven `dev` profile for the embedded binaries and the Spring `dev` profile for runtime configuration. No separate PostgreSQL installation or VAPT_DB variables are needed.
-- The default DB port is 5432. With the override above, a local database viewer uses `jdbc:postgresql://localhost:55432/postgres`, user `postgres`, local trust authentication. The browser still uses port 8080. Set `$env:SERVER_PORT = '8081'` if that web port is busy.
+- The default DB port is 5434. A local database viewer uses `jdbc:postgresql://localhost:5434/postgres`, user `postgres`, local trust authentication. The browser still uses port 8080. Set `$env:SERVER_PORT = '8081'` if that web port is busy.
 - Choose the initial application admin password when prompted. Sign in at [localhost:8080](http://localhost:8080) with `manohar.kaloni@transunion.com`. If setup stopped before account creation, retry with `.\start-vapt.ps1 dev -FirstRun`. This never resets an existing admin.
-- Stop with Ctrl+C. The embedded process stops but its data persists in `backend/data/embedded-postgres-data`. Keep the same directory across runs or set `VAPT_EMBEDDED_POSTGRES_DATA_DIRECTORY` to a persistent path before first use. Use synthetic data for local testing.
+- Stop with Ctrl+C. The embedded process stops but its data persists in `vapt-management-web-service/data/embedded-postgres-data`. Keep the same directory across runs or set `VAPT_EMBEDDED_POSTGRES_DATA_DIRECTORY` to a persistent path before first use. Use synthetic data for local testing.
 
 ### 3. Prepare your own PostgreSQL
 
@@ -103,7 +107,7 @@ Use the approved host, port, database name and TLS settings. When PostgreSQL and
 For an interactive first start, configure a trusted reverse proxy to terminate HTTPS and forward requests to the application. The example assumes a proxy on the same host. Restrict direct access to the backend and have the proxy set trusted forwarded headers, including `X-Forwarded-Proto: https`. The prod profile sets secure session cookies. For PC testing without HTTPS, use the separate `postgresql` profile and a test database.
 
 ```powershell
-$env:VAPT_DB_URL = 'jdbc:postgresql://127.0.0.1:5432/vapt'
+$env:VAPT_DB_URL = 'jdbc:postgresql://127.0.0.1:5434/vapt'
 $env:VAPT_DB_USERNAME = 'vapt_app'
 $env:SERVER_ADDRESS = '127.0.0.1'
 $env:VAPT_STORAGE_ROOT = 'D:\VAPT\uploads'
@@ -116,29 +120,29 @@ $env:VAPT_EXPORT_STORAGE_ROOT = 'D:\VAPT\exports'
 2. `-ShowConfig` only prints the selected configuration. On launch, enter the **database password** when prompted. `-FirstRun` also prompts for the **initial application admin password**. The bootstrap email is fixed in `BootstrapAdminRunner`. Verify that account is appropriate before go-live.
 3. Check startup logs for successful Flyway migrations, Hibernate validation and application startup. Open the published HTTPS address, sign in and verify the six sections. For a new site, load the CMDB inventories, application inventory and owner email mapping before importing findings.
 4. For later interactive starts use `.\start-vapt.ps1 prod` with the same settings. The prod launcher reads DB settings from environment variables or prompts. It ignores the database URL and username in `vapt.local.json`.
-5. For a managed service, run `mvn -DskipTests package` in `backend` without `-Pdev`, then run the built application JAR with Java 21. Set `SPRING_PROFILES_ACTIVE=prod` explicitly in the service environment. Supply the settings above and inject `VAPT_DB_PASSWORD` from the enterprise secret store. Supply `VAPT_ADMIN_INITIAL_PASSWORD` only until the first administrator exists. Never commit secrets. See [PostgreSQL setup](POSTGRESQL-SETUP.md) for more options.
+5. For a managed service, run `mvn -DskipTests package` in `vapt-management-web-service` without `-Pdev`, then run the built application JAR with Java 21. Set `SPRING_PROFILES_ACTIVE=prod` explicitly in the service environment. Supply the settings above and inject `VAPT_DB_PASSWORD` from the enterprise secret store. Supply `VAPT_ADMIN_INITIAL_PASSWORD` only until the first administrator exists. Never commit secrets. See [PostgreSQL setup](POSTGRESQL-SETUP.md) for more options.
 
 ### Optional local testing
 
 For a separate external test database, copy [vapt.example.json](vapt.example.json) to the Git-ignored `vapt.local.json`, edit the URL and username, and run `.\start-vapt.ps1 postgresql -FirstRun`. Keep passwords out of JSON. Omit `-FirstRun` after provisioning.
 
-For frontend work, run `npm ci` and `npm run dev` inside `frontend`, then open [localhost:3000](http://localhost:3000). Vite proxies to port 8080. Run `npm run build` to refresh the UI served by Spring Boot.
+For frontend work, run `npm ci` and `npm run dev` inside `vapt-management-web-app`, then open [localhost:3000](http://localhost:3000). Vite proxies to port 8080. Run `npm run build` to refresh the UI served by Spring Boot.
 
 ## Useful commands
 
 | Task | Command | Directory |
 | --- | --- | --- |
 | Start with embedded PostgreSQL | `.\start-vapt.ps1 dev` | repository root |
-| Start frontend dev server | `npm run dev` | `frontend/` |
-| Build and sync frontend assets | `npm run build` | `frontend/` |
-| Run backend tests | `mvn -Pdev test` | `backend/` |
-| Run frontend tests | `npm test` | `frontend/` |
+| Start frontend dev server | `npm run dev` | `vapt-management-web-app/` |
+| Build and sync frontend assets | `npm run build` | `vapt-management-web-app/` |
+| Run backend tests | `mvn -Pdev test` | `vapt-management-web-service/` |
+| Run frontend tests | `npm test` | `vapt-management-web-app/` |
 
 The production frontend build is also a TypeScript check. Review [HANDOFF.md](HANDOFF.md) and [BUGS.md](BUGS.md) for the current verification status; a successful frontend build does not verify backend compilation, database behavior, or import performance.
 
 ## Schema compatibility
 
-Flyway uses the PostgreSQL migration chain at `backend/src/main/resources/db/migration/postgresql/` (currently V1–V27). V1 is a fresh-schema baseline; it is **not** an upgrade path from the former V1–V23 schema. Do not point it at a database with the older schema or use Flyway repair to bypass the mismatch. See [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md) before working with an existing database.
+Flyway uses the PostgreSQL migration chain at `vapt-management-web-service/src/main/resources/db/migration/postgresql/` (currently V1–V29). V1 is a fresh-schema baseline; it is **not** an upgrade path from the former V1–V23 schema. Do not point it at a database with the older schema or use Flyway repair to bypass the mismatch. See [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md) before working with an existing database.
 
 ## Report import behavior
 
@@ -152,7 +156,7 @@ Use **Retry mapping update** after resolving a failure. **Roll back CMDB update*
 
 Uploads return HTTP 202 with a batch ID. History shows the progress and outcome of that batch. Imports and queued exports use separate PostgreSQL advisory locks. Exports for a busy report wait while other report sections can still export. Interrupted parsing and enrichment can restart from retained files. Reconciliation writes a private candidate in chunks and can resume from a saved checkpoint. The previous version stays visible through publication.
 
-For a split report, stage all files for the same section and date. Select **Mark as Complete Report** on the final file or use **History → Finalize date** when all parts have already been uploaded. Check the proposed closures before approving a held report. Use **Cancel import** for unpublished work or **Roll back** for the latest eligible publication. See the [upload and recovery runbook](backend/docs/runbooks/multipart-report-uploads.md).
+For a split report, stage all files for the same section and date. Select **Mark as Complete Report** on the final file or use **History → Finalize date** when all parts have already been uploaded. Check the proposed closures before approving a held report. Use **Cancel import** for unpublished work or **Roll back** for the latest eligible publication. See the [upload and recovery runbook](vapt-management-web-service/docs/runbooks/multipart-report-uploads.md).
 
 ### Why the progress bar checks for missing findings
 
@@ -194,8 +198,8 @@ Important environment variables include:
 
 Run one application instance until sessions, cache invalidation, and worker coordination use shared infrastructure. Configure the reverse proxy for HTTPS and take scheduled PostgreSQL backups; prove restore on a separate database before go-live.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md), [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md), the [finding archival runbook](backend/docs/runbooks/finding-archival.md), and the [performance validation guide](backend/docs/performance-validation.md).
+See [ARCHITECTURE.md](ARCHITECTURE.md), [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md), the [finding archival runbook](vapt-management-web-service/docs/runbooks/finding-archival.md), and the [performance validation guide](vapt-management-web-service/docs/performance-validation.md).
 
 ## Data handling
 
-Treat report files, CMDB inputs, findings, comments, exports, local databases, logs, and credentials as sensitive. Do not commit them. Local data is stored under `backend/data/` and logs under `logs/`; protect and back up these directories according to the internal data-handling policy.
+Treat report files, CMDB inputs, findings, comments, exports, local databases, logs, and credentials as sensitive. Do not commit them. Local data is stored under `vapt-management-web-service/data/` and logs under `logs/`; protect and back up these directories according to the internal data-handling policy.

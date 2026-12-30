@@ -231,5 +231,5 @@ The application is currently tested with H2 database and will migrate to Postgre
 - **PRD Section 14:** Performance, logging and observability requirements
 - **ARCHITECTURE.md Section 6.1:** Database principles and query optimization guidance
 - **ARCHITECTURE.md Section 10:** Dashboard/query architecture principles
-- **EnrichmentService Implementation:** `backend/src/main/java/com/company/vapt/enrichment/service/ReportToCmdbEnrichmentService.java`
-- **Migration Files:** `backend/src/main/resources/db/migration/V1__baseline.sql`, `V2__cmdb_normalized_lookup.sql`
+- **EnrichmentService Implementation:** `vapt-management-web-service/src/main/java/com/company/vapt/enrichment/service/ReportToCmdbEnrichmentService.java`
+- **Migration Files:** `vapt-management-web-service/src/main/resources/db/migration/V1__baseline.sql`, `V2__cmdb_normalized_lookup.sql`

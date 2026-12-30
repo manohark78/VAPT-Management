@@ -14,7 +14,7 @@
 cd c:\Users\Manohar\Development\VAPT-Management\frontend
 npm run build
 
-# 2. The build automatically syncs to backend/src/main/resources/static
+# 2. The build automatically syncs to vapt-management-web-service/src/main/resources/static
 
 # 3. Restart the VAPT backend through its normal terminal or service controls if you want to verify it in the browser.
 # Stop only the VAPT backend process; leave unrelated Java processes running.
@@ -90,8 +90,8 @@ RECONCILING │ PENDING │ [Continue]  ← New!
 ## 🔧 Technical Details
 
 ### Files Modified:
-- ✅ `frontend/src/features/reports/ReportSectionPage.tsx`
-- ✅ `frontend/src/index.css`
+- ✅ `vapt-management-web-app/src/features/reports/ReportSectionPage.tsx`
+- ✅ `vapt-management-web-app/src/index.css`
 
 ### Backend Endpoint Used:
 - `POST /api/reports/{reportType}/imports/{batchId}/reconciliation/retry`
@@ -108,7 +108,7 @@ RECONCILING │ PENDING │ [Continue]  ← New!
 ### Build fails?
 ```powershell
 # Retry the frontend build first; installed dependencies are kept.
-cd frontend
+cd vapt-management-web-app
 npm run build
 ```
 
@@ -141,7 +141,7 @@ npm run build
 
 
 
-You are working on my Spring Boot 4.1.2 / Java repo "VAPT-Management" (backend/ folder). Dev DB is H2 (file), UAT/prod is PostgreSQL. 6 report types: internal_va, gcp_va, wiz_va, verizon_network_pt, verizon_gcp_pt, appsec_findings_pt. Reconciliation is O(N^2): 500 rows = 707 rows/s, 185k rows = ~10 rows/s.
+You are working on my Spring Boot 4.1.2 / Java repo "VAPT-Management" (vapt-management-web-service/ folder). Dev DB is H2 (file), UAT/prod is PostgreSQL. 6 report types: internal_va, gcp_va, wiz_va, verizon_network_pt, verizon_gcp_pt, appsec_findings_pt. Reconciliation is O(N^2): 500 rows = 707 rows/s, 185k rows = ~10 rows/s.
 
 GOAL: apply ALL changes below in ONE pass, with identical business output (same findings, classifications, lineage links). These are performance-only changes.
 

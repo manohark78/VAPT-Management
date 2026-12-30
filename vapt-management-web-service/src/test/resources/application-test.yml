@@ -1,0 +1,33 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5434/postgres
+    driver-class-name: org.postgresql.Driver
+    username: postgres
+    password: postgres
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    locations: classpath:db/migration/postgresql
+    target: latest
+    clean-disabled: true
+
+vapt:
+  # Integration tests explicitly dispatch the worker after observing the 202 response.
+  import:
+    worker-poll-ms: 3600000
+  export:
+    worker-poll-ms: 3600000
+  embedded-postgres:
+    data-directory: ./target/test-embedded-postgres-data
+    port: 0
+  security:
+    admin-initial-password: test-admin-secret-pass
+  storage:
+    root-dir: ./target/test-storage
+
+logging:
+  level:
+    com.company.vapt: DEBUG
+    org.flywaydb: DEBUG

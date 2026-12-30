@@ -38,7 +38,7 @@ In production builds, Spring Boot serves the compiled frontend from its static r
 | Local file storage | Original report and CMDB files outside the served web root, using generated storage paths and file metadata/checksums. |
 | Actuator/Micrometer and logging | Health, metrics, operation timings, correlation IDs, and import/reconciliation diagnostics. |
 
-The backend package roots are `audit`, `cmdb`, `common`, `config`, `enrichment`, `finding`, `ingestion`, `report`, `security`, `user`, and `workbook`. The frontend is feature-oriented under `frontend/src/features`, with shared API, layout, and presentation code alongside it.
+The backend package roots are `audit`, `cmdb`, `common`, `config`, `enrichment`, `finding`, `ingestion`, `report`, `security`, `user`, and `workbook`. The frontend is feature-oriented under `vapt-management-web-app/src/features`, with shared API, layout, and presentation code alongside it.
 
 ## 3. Report and data model
 
@@ -57,7 +57,7 @@ Each section has its own import batches, current finding table, presence history
 
 Current findings are stored separately from source import rows and historical lineage. Complete report batches establish which findings were present in each snapshot. Reconciliation classifies new, carried, reopened, returned, unmatched, and missing findings; a configured complete-snapshot pass can close findings absent from the snapshot. The first complete report creates baseline findings and history without comparing against a prior committed snapshot.
 
-Historical event, field-change, and batch-presence data can be archived by the scheduled retention service. Report-specific archive tables and combined read views preserve historical reads. Current finding rows, comments, remediation actions, report files, and import metadata remain active. See the [archival runbook](backend/docs/runbooks/finding-archival.md).
+Historical event, field-change, and batch-presence data can be archived by the scheduled retention service. Report-specific archive tables and combined read views preserve historical reads. Current finding rows, comments, remediation actions, report files, and import metadata remain active. See the [archival runbook](vapt-management-web-service/docs/runbooks/finding-archival.md).
 
 ## 4. Identity, authorization, and scope
 
@@ -104,7 +104,7 @@ The implemented stages are **VALIDATING**, **STAGING**, **ENRICHING**, and **REC
 
 The API returns a RECEIVED batch with HTTP 202. Each client polls the batch ID and stops automatic polling at a decision, pause or terminal state. The import and export schedulers each use their own PostgreSQL advisory lock. The export worker skips jobs for busy sections. Owner provisioning participates in the publication transaction. On failure, the previous report stays active and the administrator can retry from the reconciliation checkpoint. Committed enrichments expose read-only history because publication releases the staged input rows. Version checks and section locks coordinate admission, review decisions and publication. Independent finding edits take shared section locks and lock the rows they modify. An abandoned parsing or enrichment job can rebuild unpublished staging from its retained file after 15 minutes.
 
-For a multi-part report date, partial files are staged without changing active findings. A complete upload combines eligible staged partials and runs enrichment/reconciliation once. The final file takes precedence for duplicate identities across files. See the [multi-part upload runbook](backend/docs/runbooks/multipart-report-uploads.md).
+For a multi-part report date, partial files are staged without changing active findings. A complete upload combines eligible staged partials and runs enrichment/reconciliation once. The final file takes precedence for duplicate identities across files. See the [multi-part upload runbook](vapt-management-web-service/docs/runbooks/multipart-report-uploads.md).
 
 V14 adds private candidate tables and one previous finding generation per section. Reconciliation commits each chunk with its checkpoint and uses a run ID index for lookup. A single publication transaction validates the predecessor, saves the previous findings, applies candidate findings and history, links lineage, consumes the staged partials and activates the batch. Rollback restores those findings and the previous active batch. New identities are withdrawn and the report history views omit the rolled-back batch. Notes, remediation actions and audit records remain stored.
 
@@ -145,7 +145,7 @@ The controller annotations are the authoritative source for endpoint access. Thi
 ## 8. Frontend structure
 
 ```text
-frontend/src/
+vapt-management-web-app/src/
   api/                  HTTP client, response handling, API path helpers
   components/layout/    authenticated shell and navigation
   features/
@@ -161,7 +161,7 @@ Vite builds the SPA, type-checks TypeScript, splits chart code into lazy-loaded 
 
 ## 9. Database and deployment
 
-Spring defaults to `dev`. The [Windows launcher](start-vapt.ps1) selects the Maven and runtime profiles together. See [database setup](POSTGRESQL-SETUP.md) for per-machine settings. The `dev` Maven profile supplies the embedded PostgreSQL runtime dependency, and the Spring `dev` profile starts it at `backend/data/embedded-postgres-data`. Automated tests use a separate embedded database location under `backend/target`. The `postgresql` profile connects to an externally managed PostgreSQL database using `VAPT_DB_URL`, `VAPT_DB_USERNAME`, and `VAPT_DB_PASSWORD`. The `prod` profile imports the PostgreSQL settings and enables secure, HTTP-only, same-site session cookies and forwarded-header support.
+Spring defaults to `dev`. The [Windows launcher](start-vapt.ps1) selects the Maven and runtime profiles together. See [database setup](POSTGRESQL-SETUP.md) for per-machine settings. The `dev` Maven profile supplies the embedded PostgreSQL runtime dependency, and the Spring `dev` profile starts it at `vapt-management-web-service/data/embedded-postgres-data`. Automated tests use a separate embedded database location under `vapt-management-web-service/target`. The `postgresql` profile connects to an externally managed PostgreSQL database using `VAPT_DB_URL`, `VAPT_DB_USERNAME`, and `VAPT_DB_PASSWORD`. The `prod` profile imports the PostgreSQL settings and enables secure, HTTP-only, same-site session cookies and forwarded-header support.
 
 Flyway's active migration location is `classpath:db/migration/postgresql`; the current source chain is V1–V27. V12 adds comment versions/idempotency keys and export heartbeat/expiry fields. This is a fresh-schema baseline and not a conversion from the former V1–V23 database design. Existing legacy data needs a separately planned conversion. V13 adds shared sessions and V14 adds report publication support. V15 removes unused indexes from private publication tables. V16 stores finding associations separately from wide enrichment evidence and retains the previous lineage SELECT interface.
 
@@ -204,7 +204,7 @@ The implementation contains bounded data projections, SQL aggregation, dashboard
 
 A reviewed 150,000-row Internal VA log run completed successfully but took about 14m49s; reconciliation dominated at about 13m30s. A first report still needs baseline finding/history creation even though it has no prior snapshot to compare. A baseline-only write path now skips previous-finding and remediation-action lookups, but its improvement has not been measured. Dashboard and API latency also require representative database and deployment measurements.
 
-Use [backend/docs/performance-validation.md](backend/docs/performance-validation.md) for the validation plan. PostgreSQL profile behavior, V12 migration application, representative throughput, proxy configuration, backup/restore, and production load remain deployment validation items.
+Use [vapt-management-web-service/docs/performance-validation.md](vapt-management-web-service/docs/performance-validation.md) for the validation plan. PostgreSQL profile behavior, V12 migration application, representative throughput, proxy configuration, backup/restore, and production load remain deployment validation items.
 
 ## 12. Related documents
 
@@ -212,6 +212,6 @@ Use [backend/docs/performance-validation.md](backend/docs/performance-validation
 - [POSTGRESQL-SETUP.md](POSTGRESQL-SETUP.md) — database setup and migration safety
 - [HANDOFF.md](HANDOFF.md) — current implementation status and limitations
 - [BUGS.md](BUGS.md) — current issue and validation tracker
-- [Multi-part report upload runbook](backend/docs/runbooks/multipart-report-uploads.md)
-- [Finding archival runbook](backend/docs/runbooks/finding-archival.md)
-- [Performance validation guide](backend/docs/performance-validation.md)
+- [Multi-part report upload runbook](vapt-management-web-service/docs/runbooks/multipart-report-uploads.md)
+- [Finding archival runbook](vapt-management-web-service/docs/runbooks/finding-archival.md)
+- [Performance validation guide](vapt-management-web-service/docs/performance-validation.md)

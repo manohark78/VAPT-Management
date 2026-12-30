@@ -23,9 +23,9 @@
 
 # Build output and installed dependencies.
 **/target/
-/frontend/node_modules/
-/frontend/dist/
-/backend/scripts/performance/results/
+/vapt-management-web-app/node_modules/
+/vapt-management-web-app/dist/
+/vapt-management-web-service/scripts/performance/results/
 
 # Local environment and credential files.
 /vapt.local.json
@@ -43,5 +43,12 @@ Desktop.ini
 .DS_Store
 
 # Local source archives and bundled logs
+/vapt-management-web-service/backedn.zip
+/vapt-management-web-app/frontend.zip
+
+# Older checkouts can retain ignored files after the module rename.
 /backend/backedn.zip
+/backend/scripts/performance/results/
 /frontend/frontend.zip
+/frontend/node_modules/
+/frontend/dist/

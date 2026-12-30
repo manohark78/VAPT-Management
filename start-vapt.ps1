@@ -26,12 +26,13 @@ function Read-VaptSecret([string] $Prompt) {
     } finally { $secret.Dispose() }
 }
 
-# Keep paths relative to backend, even when launched from another directory.
+# Keep paths relative to the service directory, even when launched from another directory.
 $saved = @{}
 foreach ($name in 'VAPT_DB_URL','VAPT_DB_USERNAME','VAPT_DB_PASSWORD','VAPT_ADMIN_INITIAL_PASSWORD','SERVER_ADDRESS') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
 }
-Push-Location (Join-Path $PSScriptRoot 'backend')
+$serviceDir = Join-Path $PSScriptRoot 'vapt-management-web-service'
+Push-Location -LiteralPath $serviceDir
 try {
     $maven = (Get-Command mvn.cmd -ErrorAction SilentlyContinue).Source
     if (!$maven) {
@@ -41,6 +42,7 @@ try {
     if (!$maven) { throw 'Install Maven and add its bin directory to PATH. Java 21 is required.' }
     $mavenArgs = @("spring-boot:run", "-Dspring-boot.run.profiles=$ProfileName")
     Write-Host "Spring profile = $ProfileName"
+    Write-Host "Service directory = $serviceDir"
     if ($ProfileName -eq 'prod') {
         Write-Host 'Open the HTTPS URL configured on your reverse proxy.'
     } else {
@@ -50,18 +52,25 @@ try {
     }
     if ($ProfileName -eq 'dev') {
         $mavenArgs = @('-Pdev') + $mavenArgs
-        $port = if ($env:VAPT_EMBEDDED_POSTGRES_PORT) { $env:VAPT_EMBEDDED_POSTGRES_PORT } else { '5432' }
+        $port = if ($env:VAPT_EMBEDDED_POSTGRES_PORT) { $env:VAPT_EMBEDDED_POSTGRES_PORT } else { '5434' }
         $data = if ($env:VAPT_EMBEDDED_POSTGRES_DATA_DIRECTORY) { $env:VAPT_EMBEDDED_POSTGRES_DATA_DIRECTORY } else { './data/embedded-postgres-data' }
         Write-Host "Embedded PostgreSQL = jdbc:postgresql://localhost:$port/postgres"
         Write-Host "Data directory = $($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($data))"
-        if (!(Test-Path -LiteralPath (Join-Path $data 'PG_VERSION'))) { $FirstRun = $true }
+        if (!(Test-Path -LiteralPath (Join-Path $data 'PG_VERSION'))) {
+            # Pulling a Git rename leaves ignored database and upload files in the old directory.
+            if (!$env:VAPT_EMBEDDED_POSTGRES_DATA_DIRECTORY -and
+                (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'backend/data/embedded-postgres-data/PG_VERSION'))) {
+                Write-Warning 'The previous database is still under backend/data. This launch would create a fresh database. See the README upgrade instructions to retain existing data.'
+            }
+            $FirstRun = $true
+        }
     } else {
         if ($ProfileName -eq 'postgresql') {
             if (!$env:VAPT_DB_URL) { $env:VAPT_DB_URL = $settings.databaseUrl }
             if (!$env:VAPT_DB_USERNAME) { $env:VAPT_DB_USERNAME = $settings.databaseUsername }
         }
         if (!$ShowConfig) {
-            if (!$env:VAPT_DB_URL) { $env:VAPT_DB_URL = Read-Host 'PostgreSQL JDBC URL (jdbc:postgresql://host:5432/database)' }
+            if (!$env:VAPT_DB_URL) { $env:VAPT_DB_URL = Read-Host 'PostgreSQL JDBC URL (jdbc:postgresql://host:5434/database)' }
             if (!$env:VAPT_DB_USERNAME) { $env:VAPT_DB_USERNAME = Read-Host 'PostgreSQL username' }
             if (!$env:VAPT_DB_USERNAME -or $env:VAPT_DB_URL -notmatch '^jdbc:postgresql://[^/@? ]+/[^/? ]+') {
                 throw 'Provide a database username and a JDBC URL including the database name.'
@@ -70,7 +79,7 @@ try {
         }
         if ($env:VAPT_DB_URL -match '^jdbc:postgresql://[^/@? ]+/[^/? ]+') {
             Write-Host "External PostgreSQL = $(($env:VAPT_DB_URL -split '\?')[0] -replace '//[^/]*@','//')"
-        } else { Write-Host 'External PostgreSQL URL is missing or invalid. Use jdbc:postgresql://host:5432/database.' }
+        } else { Write-Host 'External PostgreSQL URL is missing or invalid. Use jdbc:postgresql://host:5434/database.' }
     }
     if ($ShowConfig) {
         Write-Host "Maven = $maven $mavenArgs"

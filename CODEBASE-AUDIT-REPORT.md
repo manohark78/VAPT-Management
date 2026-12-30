@@ -20,4 +20,4 @@ This replaces the earlier audit snapshot, whose claims about missing cache integ
 - 50k enrichment timing, dashboard/data/comments latency, 500k scale, archive execution, and PostgreSQL runtime/query plans are not measured in this pass.
 - The prior backend full-suite run had 15 failures, 4 errors, and 3 skipped; see `HANDOFF.md` for the reported failure groups.
 
-See [BUGS.md](BUGS.md), [HANDOFF.md](HANDOFF.md), and [the validation guide](backend/docs/performance-validation.md) for current tracking. This audit is a source review, not proof of production-scale performance.
+See [BUGS.md](BUGS.md), [HANDOFF.md](HANDOFF.md), and [the validation guide](vapt-management-web-service/docs/performance-validation.md) for current tracking. This audit is a source review, not proof of production-scale performance.

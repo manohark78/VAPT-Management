@@ -49,7 +49,7 @@ After a successful upload and reconciliation, the dashboard's Open findings coun
 
 The `latestReportAutomaticallyClosesMissingFindingsAndSupportsAsOfAndRca` integration case verifies automatic closure, reopen behavior, historical state, and that dashboard distributions sum to `openFindings`. The `firstUploadIsBaselineAndLatestUploadClosesFindingsThatAreMissing` case checks the baseline and missing-identity lifecycle.
 
-### File: `frontend/src/features/reports/ReportSectionPage.tsx`
+### File: `vapt-management-web-app/src/features/reports/ReportSectionPage.tsx`
 
 #### Change 1: Added Stage Details Container with Close Button
 
@@ -115,7 +115,7 @@ The `latestReportAutomaticallyClosesMissingFindingsAndSupportsAsOfAndRca` integr
 
 ---
 
-### File: `frontend/src/index.css`
+### File: `vapt-management-web-app/src/index.css`
 
 #### Added CSS Styles for Stage Details
 
@@ -254,10 +254,10 @@ The `latestReportAutomaticallyClosesMissingFindingsAndSupportsAsOfAndRca` integr
 
 ## 📋 Related Files
 
-- `frontend/src/features/reports/ReportSectionPage.tsx` - Main component
-- `frontend/src/index.css` - Styles
-- `backend/.../ImportController.java` - Backend endpoint
-- `backend/.../ReportIngestionService.java` - Resume logic
+- `vapt-management-web-app/src/features/reports/ReportSectionPage.tsx` - Main component
+- `vapt-management-web-app/src/index.css` - Styles
+- `vapt-management-web-service/.../ImportController.java` - Backend endpoint
+- `vapt-management-web-service/.../ReportIngestionService.java` - Resume logic
 - `QUICK-FIX-RECONCILIATION.md` - Performance optimization doc
 - `RECONCILIATION-ANALYSIS.md` - Full analysis doc
 

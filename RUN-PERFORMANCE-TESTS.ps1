@@ -13,7 +13,7 @@ param(
 )
 
 $ErrorActionPreference = "Continue"
-$backendDir = "c:\Users\Manohar\Development\VAPT-Management\backend"
+$backendDir = Join-Path $PSScriptRoot 'vapt-management-web-service'
 
 Write-Host "===============================================" -ForegroundColor Cyan
 Write-Host "  VAPT Performance Optimization Test Suite" -ForegroundColor Cyan

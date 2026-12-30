@@ -217,7 +217,7 @@ No tests or benchmarks were run. See [HANDOFF.md](HANDOFF.md) for the transactio
 5. **Complexity:** O(n*m) instead of O(n+m)
 
 **Technical Details:**
-- File: `backend/src/main/java/com/company/vapt/enrichment/service/ReportToCmdbEnrichmentService.java`
+- File: `vapt-management-web-service/src/main/java/com/company/vapt/enrichment/service/ReportToCmdbEnrichmentService.java`
 - Method: `execute()` - processes chunks sequentially
 - Current chunk size: 250 records
 - Estimated queries per record: ~10-15 database round-trips
@@ -591,9 +591,9 @@ Frontend validation passed: `npm test` (10/10) and `npm run build`. Vite reports
 - `README.md` - Setup instructions
 
 **Code Locations:**
-- Enrichment: `backend/src/main/java/com/company/vapt/enrichment/service/`
-- Finding: `backend/src/main/java/com/company/vapt/finding/`
-- Migrations: `backend/src/main/resources/db/migration/`
+- Enrichment: `vapt-management-web-service/src/main/java/com/company/vapt/enrichment/service/`
+- Finding: `vapt-management-web-service/src/main/java/com/company/vapt/finding/`
+- Migrations: `vapt-management-web-service/src/main/resources/db/migration/`
 
 ---
 

@@ -58,7 +58,7 @@ The `/dashboard` endpoint (without `/full`) is defined but may be unused. Let me
 
 ```powershell
 # Search for calls to dashboard endpoint (not dashboard/full)
-Get-ChildItem -Path frontend\src -Recurse -Filter "*.ts*" | 
+Get-ChildItem -Path vapt-management-web-app\src -Recurse -Filter "*.ts*" |
     Select-String -Pattern "reports/.*?/dashboard['\"]" | 
     Where-Object { $_.Line -notmatch "dashboard/full|dashboard/reconciliation" }
 ```
@@ -126,11 +126,11 @@ public ResponseEntity<ApiResponse<DashboardDto>> dashboard(
 cd c:\Users\Manohar\Development\VAPT-Management
 
 # Search frontend
-Get-ChildItem frontend\src -Recurse -Filter "*.ts*" | 
+Get-ChildItem vapt-management-web-app\src -Recurse -Filter "*.ts*" |
     Select-String -Pattern "api/reports/.*/dashboard['\"]" -Context 0,1
 
 # Search for any manual API calls
-Get-ChildItem frontend\src -Recurse -Filter "*.ts*" | 
+Get-ChildItem vapt-management-web-app\src -Recurse -Filter "*.ts*" |
     Select-String -Pattern "fetch.*dashboard|axios.*dashboard" -Context 0,1
 ```
 
@@ -138,7 +138,7 @@ Get-ChildItem frontend\src -Recurse -Filter "*.ts*" |
 
 ```powershell
 # Check if old endpoint is tested
-Get-Content backend\src\test\**\*.java -Recurse | 
+Get-Content vapt-management-web-service\src\test\**\*.java -Recurse |
     Select-String -Pattern "/dashboard['\"]" -Context 2,2
 ```
 
@@ -159,7 +159,7 @@ Get-Content logs\vapt-application.log |
 
 ```powershell
 # 1. Search all TypeScript files
-cd c:\Users\Manohar\Development\VAPT-Management\frontend\src
+cd c:\Users\Manohar\Development\VAPT-Management\vapt-management-web-app\src
 Get-ChildItem -Recurse -Filter "*.ts*" | Select-String -Pattern "dashboard['\"]" | 
     Where-Object { $_.Line -notmatch "dashboard/full|dashboard/reconciliation" }
 
@@ -169,7 +169,7 @@ Get-Content ..\..\logs\vapt-application.log -Tail 1000 |
     Select-Object -First 10
 
 # 3. Search Java tests
-Get-ChildItem ..\backend\src\test -Recurse -Filter "*.java" | 
+Get-ChildItem ..\vapt-management-web-service\src\test -Recurse -Filter "*.java" |
     Select-String -Pattern '".*dashboard"' | 
     Where-Object { $_.Line -notmatch "dashboard/full|dashboard/reconciliation" }
 ```
@@ -238,7 +238,7 @@ Update API documentation to reflect:
 
 ```powershell
 # 1. Rebuild backend
-cd backend
+cd vapt-management-web-service
 mvn clean package -DskipTests
 
 # 2. Restart application
@@ -346,16 +346,16 @@ Before removing `/dashboard` endpoint:
 
 ### Frontend:
 ```
-frontend/src/features/reports/ReportDashboard.tsx ✅ (analyzed)
-frontend/src/**/*.ts* (search for direct API calls)
+vapt-management-web-app/src/features/reports/ReportDashboard.tsx ✅ (analyzed)
+vapt-management-web-app/src/**/*.ts* (search for direct API calls)
 ```
 
 ### Backend:
 ```
-backend/src/main/java/com/company/vapt/finding/controller/FindingWorkspaceController.java ⚠️ (has potential duplicate)
-backend/src/main/java/com/company/vapt/finding/service/UnifiedDashboardService.java ✅
-backend/src/main/java/com/company/vapt/finding/service/UniversalDashboardCache.java ✅
-backend/src/test/**/*Test.java (check for endpoint tests)
+vapt-management-web-service/src/main/java/com/company/vapt/finding/controller/FindingWorkspaceController.java ⚠️ (has potential duplicate)
+vapt-management-web-service/src/main/java/com/company/vapt/finding/service/UnifiedDashboardService.java ✅
+vapt-management-web-service/src/main/java/com/company/vapt/finding/service/UniversalDashboardCache.java ✅
+vapt-management-web-service/src/test/**/*Test.java (check for endpoint tests)
 ```
 
 ---

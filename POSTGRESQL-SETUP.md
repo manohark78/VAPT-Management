@@ -17,9 +17,9 @@ The first command previews the profile, addresses, paths and Maven command witho
 | Own PostgreSQL for testing | `.\start-vapt.ps1 postgresql -FirstRun` | Uses an existing database and serves the UI on this device over HTTP. Omit `-FirstRun` after creating the admin. |
 | Enterprise HTTPS | `.\start-vapt.ps1 prod` | Uses external PostgreSQL and secure cookies. Open the HTTPS address configured on the reverse proxy. Add `-FirstRun` for a new database. |
 
-The launcher selects an explicit argument first, then `SPRING_PROFILES_ACTIVE`, then the local JSON profile, then `dev`. Use one profile at a time. Without the launcher, Spring defaults to `dev` in `application.yml`. From `backend`, supply `VAPT_ADMIN_INITIAL_PASSWORD` on first use and run `mvn -Pdev spring-boot:run`. If using IntelliJ, enable Maven profile `dev`, reload Maven, set the working directory to `backend` and run the Spring Boot application. The Maven profile supplies the embedded libraries. Spring selects the database at runtime.
+The launcher selects an explicit argument first, then `SPRING_PROFILES_ACTIVE`, then the local JSON profile, then `dev`. Use one profile at a time. Without the launcher, Spring defaults to `dev` in `application.yml`. From `vapt-management-web-service`, supply `VAPT_ADMIN_INITIAL_PASSWORD` on first use and run `mvn -Pdev spring-boot:run`. If using IntelliJ, enable Maven profile `dev`, reload Maven, set the working directory to `vapt-management-web-service` and run the Spring Boot application. The Maven profile supplies the embedded libraries. Spring selects the database at runtime.
 
-Embedded PostgreSQL runs only while the app is running. For a local database viewer use `jdbc:postgresql://localhost:5432/postgres`, user `postgres`. The embedded library initializes a local trust database. No separate database password is needed. Keep this for local development with synthetic data. Data persists under `backend/data/embedded-postgres-data`. If another database already occupies 5432, select a free port before launch.
+Embedded PostgreSQL runs only while the app is running. For a local database viewer use `jdbc:postgresql://localhost:5434/postgres`, user `postgres`. The embedded library initializes a local trust database. No separate database password is needed. Keep this for local development with synthetic data. Data persists under `vapt-management-web-service/data/embedded-postgres-data`. If another database already occupies 5434, select a free port before launch.
 
 ```powershell
 $env:VAPT_EMBEDDED_POSTGRES_PORT = '55432'
@@ -42,7 +42,7 @@ Copy-Item .\vapt.example.json .\vapt.local.json
 ```json
 {
   "profile": "postgresql",
-  "databaseUrl": "jdbc:postgresql://db-host:5432/vapt_test",
+  "databaseUrl": "jdbc:postgresql://db-host:5434/vapt_test",
   "databaseUsername": "vapt_test"
 }
 ```
@@ -55,15 +55,15 @@ Use a normal Maven build without `-Pdev` and explicitly set `SPRING_PROFILES_ACT
 
 | Variable | Purpose |
 | --- | --- |
-| `VAPT_DB_URL` | JDBC URL such as `jdbc:postgresql://db-host:5432/vapt` with any required enterprise connection parameters. |
+| `VAPT_DB_URL` | JDBC URL such as `jdbc:postgresql://db-host:5434/vapt` with any required enterprise connection parameters. |
 | `VAPT_DB_USERNAME` and `VAPT_DB_PASSWORD` | PostgreSQL role and password. |
 | `VAPT_ADMIN_INITIAL_PASSWORD` | Initial app password for a fresh database. Remove after provisioning. |
 | `VAPT_STORAGE_ROOT` and `VAPT_EXPORT_STORAGE_ROOT` | Persistent directories for uploads and exports. Keep separate locations for each environment. |
 
-The default web port is 8080. The production profile enables forwarded headers and secure session cookies. Use the published HTTPS URL. To build a deployable JAR from `backend`, run `mvn -DskipTests package`. For the development test suite, run `mvn -Pdev test` with its isolated embedded databases.
+The default web port is 8080. The production profile enables forwarded headers and secure session cookies. Use the published HTTPS URL. To build a deployable JAR from `vapt-management-web-service`, run `mvn -DskipTests package`. For the development test suite, run `mvn -Pdev test` with its isolated embedded databases.
 
-The embedded WAL limit can be overridden with `VAPT_EMBEDDED_POSTGRES_MAX_WAL_SIZE`. For managed PostgreSQL, configure WAL settings through the database service. The [performance guide](backend/docs/performance-validation.md#server-sizing-and-checkpoint-checks) covers thread sizing and checkpoint measurement.
+The embedded WAL limit can be overridden with `VAPT_EMBEDDED_POSTGRES_MAX_WAL_SIZE`. For managed PostgreSQL, configure WAL settings through the database service. The [performance guide](vapt-management-web-service/docs/performance-validation.md#server-sizing-and-checkpoint-checks) covers thread sizing and checkpoint measurement.
 
 ## Existing databases
 
-Flyway applies V1–V27 from `backend/src/main/resources/db/migration/postgresql/`. Hibernate then validates the mappings. The earlier V1–V23 schema used a different table layout. The current V1 is a new schema baseline, not a continuation of that history. Do not point it at a database carrying the old V1–V23 Flyway history, and do not run `flyway repair` to suppress checksum errors. Converting existing findings and audit data requires a separately designed, backed-up data migration. For development testing, use a fresh disposable database.
+Flyway applies V1–V29 from `vapt-management-web-service/src/main/resources/db/migration/postgresql/`. Hibernate then validates the mappings. The earlier V1–V23 schema used a different table layout. The current V1 is a new schema baseline, not a continuation of that history. Do not point it at a database carrying the old V1–V23 Flyway history, and do not run `flyway repair` to suppress checksum errors. Converting existing findings and audit data requires a separately designed, backed-up data migration. For development testing, use a fresh disposable database.

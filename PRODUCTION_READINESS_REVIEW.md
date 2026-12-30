@@ -14,7 +14,7 @@ Source changes have addressed the failed-login rollback/race, group-comment auth
 
 ### P1 — Failed login state and audit records roll back
 
-`backend/src/main/java/com/company/vapt/user/service/AuthenticationService.java:59-60` puts `login` in a transaction. The invalid-password path updates and saves the failed-attempt count at lines 84-86, records the audit at line 92, then throws a runtime `VaptException` at lines 95-98. Spring rolls the transaction back by default for runtime exceptions. The same pattern affects missing, inactive, and locked account audit events at lines 67-81. As written, the account lockout counter and failure audit may never persist, undermining brute-force protection and incident evidence.
+`vapt-management-web-service/src/main/java/com/company/vapt/user/service/AuthenticationService.java:59-60` puts `login` in a transaction. The invalid-password path updates and saves the failed-attempt count at lines 84-86, records the audit at line 92, then throws a runtime `VaptException` at lines 95-98. Spring rolls the transaction back by default for runtime exceptions. The same pattern affects missing, inactive, and locked account audit events at lines 67-81. As written, the account lockout counter and failure audit may never persist, undermining brute-force protection and incident evidence.
 
 **Required:** Persist failed-attempt and failure-audit state in a transaction that commits before returning the authentication error; make counter increments atomic or lock the user row to prevent concurrent lost updates. Add tests for each failure reason, threshold crossing, concurrent attempts, and success reset.
 

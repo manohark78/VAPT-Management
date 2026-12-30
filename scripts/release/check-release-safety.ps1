@@ -21,8 +21,8 @@ try {
         throw "Sensitive or generated paths are tracked: $($sensitivePaths -join ', ')"
     }
 
-    $requiredIgnores = @('backend/data/vaptdb.mv.db', 'backend/data/storage/uploads/example.csv',
-        'backend/target/classes/example.class', 'frontend/node_modules/example/index.js', '.env', '.env.local')
+    $requiredIgnores = @('vapt-management-web-service/data/vaptdb.mv.db', 'vapt-management-web-service/data/storage/uploads/example.csv',
+        'vapt-management-web-service/target/classes/example.class', 'vapt-management-web-app/node_modules/example/index.js', '.env', '.env.local')
     foreach ($path in $requiredIgnores) {
         & git check-ignore --no-index -q -- $path
         if ($LASTEXITCODE -ne 0) { throw "Expected path is not ignored by Git: $path" }

@@ -9,7 +9,7 @@ Implementation tasks for fixing empty catch blocks, improving logging practices,
 ### 1. Fix CmdbFileStorageService Empty Catch Block
 _Requirements: 2.1.1_
 
-- [ ] 1.1 Open `backend/src/main/java/com/company/vapt/cmdb/storage/CmdbFileStorageService.java`
+- [ ] 1.1 Open `vapt-management-web-service/src/main/java/com/company/vapt/cmdb/storage/CmdbFileStorageService.java`
 - [ ] 1.2 Locate line 38: `try { Files.deleteIfExists(target); } catch(IOException ignored) { }`
 - [ ] 1.3 Replace with proper logging:
   ```java
@@ -28,7 +28,7 @@ _Requirements: 2.1.1_
 ### 2. Fix FindingWorkspaceService Empty Catch Block
 _Requirements: 2.1.2_
 
-- [ ] 2.1 Open `backend/src/main/java/com/company/vapt/finding/service/FindingWorkspaceService.java`
+- [ ] 2.1 Open `vapt-management-web-service/src/main/java/com/company/vapt/finding/service/FindingWorkspaceService.java`
 - [ ] 2.2 Locate line 258: `try{ids.add(Long.parseLong(id));}catch(NumberFormatException ignored){}`
 - [ ] 2.3 Replace with proper logging:
   ```java
@@ -45,7 +45,7 @@ _Requirements: 2.1.2_
 ### 3. Fix PowerPointExportService Audit Catch Block
 _Requirements: 2.1.3_
 
-- [ ] 3.1 Open `backend/src/main/java/com/company/vapt/finding/service/PowerPointExportService.java`
+- [ ] 3.1 Open `vapt-management-web-service/src/main/java/com/company/vapt/finding/service/PowerPointExportService.java`
 - [ ] 3.2 Locate line 48: `try { audit.record(...); } catch(Exception ignored) { }`
 - [ ] 3.3 Replace with proper logging:
   ```java
@@ -65,7 +65,7 @@ _Requirements: 2.1.3_
 ### 4. Fix ReportExportService Audit Catch Block
 _Requirements: 2.1.3_
 
-- [ ] 4.1 Open `backend/src/main/java/com/company/vapt/finding/service/ReportExportService.java`
+- [ ] 4.1 Open `vapt-management-web-service/src/main/java/com/company/vapt/finding/service/ReportExportService.java`
 - [ ] 4.2 Locate line 144: `try { audit.record(...); } catch(Exception ignored) { }`
 - [ ] 4.3 Replace with proper logging (same pattern as Task 3):
   ```java
@@ -85,7 +85,7 @@ _Requirements: 2.1.3_
 ### 5. Replace System.out with Logger in Test
 _Requirements: 2.2.1_
 
-- [ ] 5.1 Open `backend/src/test/java/com/company/vapt/enrichment/ReportToCmdbEnrichmentIntegrationTest.java`
+- [ ] 5.1 Open `vapt-management-web-service/src/test/java/com/company/vapt/enrichment/ReportToCmdbEnrichmentIntegrationTest.java`
 - [ ] 5.2 Add logger field at class level if not present:
   ```java
   private static final org.slf4j.Logger log = 
@@ -104,7 +104,7 @@ _Requirements: 2.2.1_
 ### 6. Document Cache Diagnostic Logging
 _Requirements: 2.3.1, 2.3.2_
 
-- [ ] 6.1 Open `backend/src/main/java/com/company/vapt/enrichment/service/EnrichmentRunCache.java`
+- [ ] 6.1 Open `vapt-management-web-service/src/main/java/com/company/vapt/enrichment/service/EnrichmentRunCache.java`
 - [ ] 6.2 Add class-level JavaDoc comment:
   ```java
   /**
@@ -129,7 +129,7 @@ _Requirements: 2.3.1, 2.3.2_
 ### 7. Add Logging Configuration to application.properties
 _Requirements: 2.3.1_
 
-- [ ] 7.1 Open `backend/src/main/resources/application.properties`
+- [ ] 7.1 Open `vapt-management-web-service/src/main/resources/application.properties`
 - [ ] 7.2 Add logging configuration section:
   ```properties
   # =============================================================================
@@ -217,7 +217,7 @@ _Requirements: 2.3.1_
   logging.level.org.hibernate.type.descriptor.sql.BasicBinder=TRACE
   ```
   
-  **Log file location:** `backend/logs/vapt-management.log`
+  **Log file location:** `vapt-management-web-service/logs/vapt-management.log`
   ```
 
 ---

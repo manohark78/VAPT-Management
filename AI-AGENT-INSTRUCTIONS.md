@@ -7,7 +7,7 @@
 
 1. Read `HANDOFF.md` for current system and migration status.
 2. Read `BUGS.md` for the current issue tracker and deferred validation.
-3. Read `backend/docs/performance-validation.md` before the eventual validation pass.
+3. Read `vapt-management-web-service/docs/performance-validation.md` before the eventual validation pass.
 4. Treat `.kiro/specs/vapt-performance-optimization/` as historical planning material. Check source code before applying any old snippet or acceptance statement.
 
 ## Current implementation facts
@@ -32,4 +32,4 @@
 
 ## Local development
 
-The backend is built with Java 21 and Maven; the current working copy has no Maven wrapper. Frontend commands and database setup are documented in `README.md` and `POSTGRESQL-SETUP.md`. Local database and upload data live under `backend/data/` and are excluded from Git.
+The backend is built with Java 21 and Maven; the current working copy has no Maven wrapper. Frontend commands and database setup are documented in `README.md` and `POSTGRESQL-SETUP.md`. Local database and upload data live under `vapt-management-web-service/data/` and are excluded from Git.

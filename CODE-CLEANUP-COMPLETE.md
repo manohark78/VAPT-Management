@@ -24,7 +24,7 @@
 
 ### 1. Frontend: Fixed Executive Dashboard
 
-**File:** `frontend/src/features/reports/ExecutiveDashboardPage.tsx`
+**File:** `vapt-management-web-app/src/features/reports/ExecutiveDashboardPage.tsx`
 
 **Before:**
 ```typescript
@@ -55,7 +55,7 @@ return [section.id, result.data?.dashboard] as const;
 
 ### 2. Backend: Removed Duplicate Endpoint
 
-**File:** `backend/src/main/java/com/company/vapt/finding/controller/FindingWorkspaceController.java`
+**File:** `vapt-management-web-service/src/main/java/com/company/vapt/finding/controller/FindingWorkspaceController.java`
 
 **Removed:**
 ```java
@@ -120,7 +120,7 @@ private final UniversalDashboardCache dashboardCache;
 ### Frontend Tests:
 
 ```bash
-cd frontend
+cd vapt-management-web-app
 npm test
 
 # Expected: All tests pass
@@ -129,16 +129,16 @@ npm test
 ### Build Frontend:
 
 ```bash
-cd frontend
+cd vapt-management-web-app
 npm run build
 
-# Expected: Build succeeds, syncs to backend/static
+# Expected: Build succeeds, syncs to vapt-management-web-service/src/main/resources/static
 ```
 
 ### Backend Compilation:
 
 ```bash
-cd backend
+cd vapt-management-web-service
 mvn clean compile -DskipTests
 
 # Expected: Compiles successfully
@@ -267,7 +267,7 @@ const data = await response.json();
 
 ### Frontend:
 ```
-✅ frontend/src/features/reports/ExecutiveDashboardPage.tsx
+✅ vapt-management-web-app/src/features/reports/ExecutiveDashboardPage.tsx
    - Changed from /dashboard to /dashboard/full
    - Added AbortController support
    - Added FullDashboard interface
@@ -275,7 +275,7 @@ const data = await response.json();
 
 ### Backend:
 ```
-✅ backend/src/main/java/com/company/vapt/finding/controller/FindingWorkspaceController.java
+✅ vapt-management-web-service/src/main/java/com/company/vapt/finding/controller/FindingWorkspaceController.java
    - Removed @GetMapping("/api/reports/{reportType}/dashboard")
    - Removed UniversalDashboardCache dependency from constructor
    - Cleaned up imports

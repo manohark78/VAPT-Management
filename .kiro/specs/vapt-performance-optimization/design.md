@@ -799,7 +799,7 @@ The system must transition from H2 to PostgreSQL for UAT/production. Performance
 # application-postgres.yml
 spring:
   datasource:
-    url: jdbc:postgresql://localhost:5432/vapt_management
+    url: jdbc:postgresql://localhost:5434/vapt_management
     hikari:
       maximum-pool-size: 20
       minimum-idle: 5

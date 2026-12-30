@@ -107,7 +107,7 @@ cd c:\Users\Manohar\Development\VAPT-Management
 ### Option 2: Manual Maven Commands
 
 ```powershell
-cd backend
+cd vapt-management-web-service
 
 # Step 1: Compile (5 min)
 mvn clean compile
@@ -221,7 +221,7 @@ mvn test -Dtest=UniversalPerformanceTest -Dvapt.run-scale-test=true
 
 ### Implementation Files (Don't Modify)
 ```
-backend/src/main/java/com/company/vapt/
+vapt-management-web-service/src/main/java/com/company/vapt/
 ├── common/database/DatabaseCapabilities.java           [NEW]
 ├── enrichment/cache/UniversalCmdbCache.java           [NEW]
 ├── enrichment/engine/ParallelEnrichmentEngine.java    [NEW]
@@ -233,14 +233,14 @@ backend/src/main/java/com/company/vapt/
 
 ### Migration Files (Auto-Applied)
 ```
-backend/src/main/resources/db/migration/
+vapt-management-web-service/src/main/resources/db/migration/
 ├── h2/V5__performance_indexes_h2.sql                  [NEW]
 └── postgresql/V5__performance_indexes_postgresql.sql  [NEW]
 ```
 
 ### Test Files
 ```
-backend/src/test/java/com/company/vapt/performance/
+vapt-management-web-service/src/test/java/com/company/vapt/performance/
 ├── UniversalTestDataGenerator.java                    [NEW]
 └── UniversalPerformanceTest.java                      [NEW]
 ```
@@ -352,7 +352,7 @@ backend/src/test/java/com/company/vapt/performance/
 
 ### Questions About Testing:
 1. Run `.\RUN-PERFORMANCE-TESTS.ps1 -?` for help
-2. Check test output logs in `backend/target/surefire-reports/`
+2. Check test output logs in `vapt-management-web-service/target/surefire-reports/`
 3. Review `UniversalPerformanceTest.java` for test logic
 
 ### Issues or Bugs:

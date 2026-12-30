@@ -1,5 +1,11 @@
 # Implementation Handoff Document
 
+## December 30 — Module paths and PostgreSQL port
+
+The service is now in `vapt-management-web-service` and the React app in `vapt-management-web-app`. The root launcher `start-vapt.ps1` uses the renamed service directory, displays its location, and defaults to embedded PostgreSQL on 5434. The web port remains 8080. External databases use the configured JDBC URL. Existing checkouts should follow the README upgrade instructions to move ignored data. No database files are committed.
+
+Verified the dev port with a stopped-database copy containing 185,000 open Internal VA findings. Three backend checks, 12 frontend tests and the production build passed. Verified launcher configuration for dev, postgresql, prod and an explicit embedded port override.
+
 ## December 30 — Browser fixes and full-view retest
 
 Supersedes the earlier browser hold below. The offline dev build used a fresh, isolated copy of the stopped saved database on loopback. Mail was disabled. The browser timer and temporary credentials existed only in the preview. The preview applied migrations through V29 and shut down cleanly. No changes to the source database or credentials.
@@ -154,7 +160,7 @@ The initial pass excluded new file selection and submission through the browser,
 
 ## December 29, 2026 — Publication, Internal VA EUC and AppSec
 
-- Flyway V26 removes five redundant indexes per section (30 total), including the extra identity hash index. Secondary identity indexes exclude nulls. Retained B-trees serve the same search keys. Presence classification now needs a heap read for a primary-key lookup. Schedule migration outside active uploads because dropping indexes can wait on readers/writers. No manual schema edits or WAL changes. See [index register](backend/docs/postgresql-indexes.md).
+- Flyway V26 removes five redundant indexes per section (30 total), including the extra identity hash index. Secondary identity indexes exclude nulls. Retained B-trees serve the same search keys. Presence classification now needs a heap read for a primary-key lookup. Schedule migration outside active uploads because dropping indexes can wait on readers/writers. No manual schema edits or WAL changes. See [index register](vapt-management-web-service/docs/postgresql-indexes.md).
 - Publication refreshes private candidate statistics, raises work_mem to at least 32 MB per operation locally during publication and restores it, skips new rows in the update join, reuses identical large text fields, and orders lineage by source row. Per-table history timing logs include counts. Backup, lifecycle history, lineage constraints and pointer switch remain transactional.
 - Internal VA only uses case-insensitive, trimmed Targets prefixes AUTO, CPC and LMUM for EUC. The target still supplies ownership via CMDB. Otherwise a unique inventory match gives Server, Network or GCP/Cloud. Missing or conflicting matches stay unidentified. Existing snapshots are unchanged. New imports apply this rule.
 - Offline verification on disposable embedded PostgreSQL passed 65 tests, covering all six sections, EUC with and without inventory matches, prefix matching, scoped access, rollback, partials, snapshot and deck output, and large import/export. The AppSec fixture combines two private, one public and one unclassified finding.
@@ -176,7 +182,7 @@ Both V26 runs improved total publication. Follow-up lineage varied between runs.
 
 ## Executive export, response tracking and scale validation
 
-- See [architect walkthrough](ARCHITECT-WALKTHROUGH.md) and [index register](backend/docs/postgresql-indexes.md). Closed is the lifecycle state. RESOLVED remains a compatibility event for the same closure.
+- See [architect walkthrough](ARCHITECT-WALKTHROUGH.md) and [index register](vapt-management-web-service/docs/postgresql-indexes.md). Closed is the lifecycle state. RESOLVED remains a compatibility event for the same closure.
 - Removed per-section PowerPoint routes and controls. Executive export includes response totals, paged owner detail, unknown classifications and aligned table cells. It is an aggregate presentation. Use Excel for individual rows.
 - Latest remediation actions since reopening drive dashboard counts, including dates. Refresh on focus or use Refresh dashboard. Corrected near-100% rounding. Data search includes mapped IP and target. On a disposable database copy, the owner found 213 matches via both searches for 10.20.0.158, then submitted a date and comment. Admin saw 15,105 open and 15,104 unanswered for that owner, 184,993 unanswered overall. Original credentials and findings unchanged. Preview shortcuts are test-only.
 - Browser admin export completed on the server but the browser download confirmation timed out. PowerPoint rendered the captured response with two blank plots. Replaced them with labelled native shapes and corrected near-zero percentages. Re-exported through the authenticated admin API on a fresh copy. PowerPoint opened and rendered all 18 slides. All 10 owners plus the unidentified group, asset breakdowns and severity tables reconciled to 185,000 open, including 6 answered and 184,994 unanswered. Only Internal VA had published data. All five executive tests passed again. Frontend build and 12 tests passed.
@@ -189,7 +195,7 @@ Both V26 runs improved total publication. Follow-up lineage varied between runs.
 - Stop the local embedded app before running the following command from the repository root in PowerShell. It requires the existing offline Maven cache and enough temporary disk space for a PostgreSQL copy (about 3.5 GB on this laptop).
 
 ```powershell
-.\backend\scripts\preview-owner-logins.ps1 -Emails samples
+.\vapt-management-web-service\scripts\preview-owner-logins.ps1 -Emails samples
 ```
 
 - Wait for OWNER_PREVIEW_READY, then visit http://127.0.0.1:5182/ for up to 15 minutes. The launcher lists mapped example.com sample users. The first three lowercase email characters plus 123 work for those accounts in the local preview. To test a subset pass comma-separated mapped addresses from one domain. Let the process finish so JUnit cleans up the temporary copy.
@@ -238,7 +244,7 @@ mvn -o -Pdev "-Dtest=OwnerLoginDemoTest" test
 
 - The executive date fields use India time. As of cannot exceed today and the baseline must precede the effective cutoff. Both UI and service tests cover date validation.
 - The supplied local export contained 332 table cell text bodies without required DrawingML body properties. The generator now supplies them and validates cell XML after writing and reopening the 13-slide deck in tests. A local corrected copy preserved the original. Desktop PowerPoint repair behavior and visual layout remain to be checked.
-- V22 backfills empty totals for pre-V20 data on startup. Allow time for this once, with other workers stopped. Older data was preserved because dev sets cleanDataDirectory to false. The launcher uses backend/data/embedded-postgres-data by default. Test profiles use isolated storage.
+- V22 backfills empty totals for pre-V20 data on startup. Allow time for this once, with other workers stopped. Older data was preserved because dev sets cleanDataDirectory to false. The launcher uses vapt-management-web-service/data/embedded-postgres-data by default. Test profiles use isolated storage.
 - Executive reads group breakdowns before materializing them in Java. Scoped comments use published counts. Data loads filter choices in one grouped query. The client cancels outdated requests, limits rendered tag suggestions, and avoids redundant summary and comparison requests. The four-report identity comparison now starts on demand. The chart uses date-aligned bars and straight lines, responsive resizing and horizontal scrolling at narrow widths.
 - Offline checks passed for 59 distinct targeted backend cases and 12 frontend tests plus production build. The 150,123-row groupedReadsPreserveWeightsAndScope test used one synthetic Internal VA batch, 200 IPs, 5,000 tags and 20 owners. Local service measurements were 410 ms executive overview, 47 ms dashboard summary, 57 ms combined comments queries including an empty scope, 54 ms first Data page, 60 ms filter options and 443 ms date coverage. These exclude client rendering, network and concurrent users. Repeat against representative history and the actual enterprise environment. Set -Dvapt.read.rows=150123 for this test.
 
@@ -251,7 +257,7 @@ mvn -o -Pdev "-Dtest=OwnerLoginDemoTest" test
 4. **Accountability.** Admin > Users now includes a searchable owner directory. IPs and applications are returned as lists grouped from open findings. Primary Owner drives AppSec. CM5 and CM6 apply beside owner mappings, while plan owners grant no automatic access. The dashboard tracks seven-day freshness, missing dates, missed promises, approval status and repeated findings. Scoped USER and ADMIN drill down to findings.
 5. **History and new columns.** Parsed source JSON retains additional fields, rejects ambiguous aliases and distinguishes reserved fields. Use History & source fields or the scoped XLSX to inspect. As-of reads restore the published classification, observation time and batch, excluding rolled-back changes. Access is evaluated against current assignments.
 6. **Executive reporting.** All six sections feed the IST publication cutoff and optional baseline. The sample is a layout reference. Slide 13 reports unidentified mappings. AppSec Yes/public maps to external and No/private to internal. Verify these conventions against real files. Unsupported SLA inputs stay unknown. The two executive integration tests passed, including the role and generated-deck checks.
-7. **Enterprise integrations.** Both are off by default. See [enterprise setup](backend/docs/enterprise-integrations.md). No real Outlook messages or enterprise sign-ins were attempted.
+7. **Enterprise integrations.** Both are off by default. See [enterprise setup](vapt-management-web-service/docs/enterprise-integrations.md). No real Outlook messages or enterprise sign-ins were attempted.
 8. **Release gate.** Apply migrations with old workers stopped and an independently restorable backup. Rehearse backup and recovery of database and files, realistic all-section mixed roles during publication and export, real SSO and a restricted test mailbox before rollout. Verify two weekly cycles against approved data. Synthetic results do not certify the shared 16-vCPU, 32-GB host.
 
 ### Offline checks after integration
@@ -307,7 +313,7 @@ At 100 users, dashboard summary failed on 34/48, 33/40 and 30/38 attempts respec
 
 The additional eight-thread first uploads published in 175.6 s and 54.4 s with the same worker and WAL settings. The range reinforces the effect of run conditions. Increasing enrichment workers did not address the read bottleneck. Improve scoped Data counts and dashboard aggregation before using the laptop results to sign off the expected concurrency. The laptop used embedded PostgreSQL's relaxed durability defaults, so repeat the workload with the enterprise server's normal durability and representative users and data. On that server, the application and PostgreSQL share the 16 vCPU and 32 GB RAM.
 
-Repeat on a disposable local database from `backend` using cached Maven dependencies. Run the cases sequentially. The optional flags `-Dvapt.validate.http-overlap=true` and `-Dvapt.upload.baseline.only=true` reproduce the overlapping diagnostic and the baseline-only HTTP fallback respectively.
+Repeat on a disposable local database from `vapt-management-web-service` using cached Maven dependencies. Run the cases sequentially. The optional flags `-Dvapt.validate.http-overlap=true` and `-Dvapt.upload.baseline.only=true` reproduce the overlapping diagnostic and the baseline-only HTTP fallback respectively.
 
 ```powershell
 $options = @(
@@ -341,7 +347,7 @@ Each run ingested a synthetic 150,123-row Internal VA baseline and a 150,123-row
 
 The new lineage insert took 10.4–16.4 s across the four uploads. Queued Excel took 30.1 s at 1 GB and 26.8 s at 4 GB. The larger WAL limit reduced checkpoint requests and WAL bytes in this sample. The 1 GB run had lower total elapsed time, so the timing sample does not show a speedup from the larger limit. The embedded library ran with fsync and synchronous commit off in both cases. These are local comparisons using synthetic data and one import at a time. Use production durability settings for the managed comparison.
 
-Both large tests and 47 targeted backend regression tests passed. The regression run covered all staging table families, COPY special characters, migration coverage, concurrency, rollback, and import routes. Repeat the local comparison with cached dependencies from `backend` and use the [server sizing and checkpoint guide](backend/docs/performance-validation.md#server-sizing-and-checkpoint-checks) for the managed environment.
+Both large tests and 47 targeted backend regression tests passed. The regression run covered all staging table families, COPY special characters, migration coverage, concurrency, rollback, and import routes. Repeat the local comparison with cached dependencies from `vapt-management-web-service` and use the [server sizing and checkpoint guide](vapt-management-web-service/docs/performance-validation.md#server-sizing-and-checkpoint-checks) for the managed environment.
 
 ```powershell
 mvn -o -Pdev "-Dtest=LargeReportUploadIntegrationTest" "-Dvapt.validate.upload=true" "-DargLine=-Xmx768m" "-Dvapt.embedded-postgres.max-wal-size=4GB" test
@@ -354,7 +360,7 @@ The backend log captured a 150,000-row Internal VA baseline. Validation took 0.2
 
 During the 150,123-row follow-up benchmark, the original staging transaction spent more than 352 s in the duplicate scrub UPDATE even though the file contained no duplicate IDs. The shared import pipeline now checks for duplicate identities with a separate indexed query and only scrubs matched identities in groups. It also uses larger staging batches and JDBC insert rewriting on both database modes. The publication worker reads the first target enrichment values directly using the existing ordered unique index. A first report creates baseline findings and skips the missing-findings pass. Publication uses a plain insert when no prior findings exist, with separate timings for findings, history, lineage and candidate cleanup. Excel streams the same Data columns and leaves null cells sparse. Existing transaction, checkpoint and rollback boundaries remain in place. Candidate cleanup uses transactional TRUNCATE when the database role permits it and row deletion otherwise.
 
-The offline PostgreSQL regression runs passed 41 initial tests and 6 targeted tests after the duplicate scrub change. The targeted run covered both duplicate payload cleanup and preservation of duplicate identity outcomes. The large fixture uses 150,123 Internal VA CSV rows per snapshot, five synthetic CMDB datasets, and the standard import and queued export entry points. It is opt-in. Run from `backend` with Java 21 and the Maven dependencies already cached.
+The offline PostgreSQL regression runs passed 41 initial tests and 6 targeted tests after the duplicate scrub change. The targeted run covered both duplicate payload cleanup and preservation of duplicate identity outcomes. The large fixture uses 150,123 Internal VA CSV rows per snapshot, five synthetic CMDB datasets, and the standard import and queued export entry points. It is opt-in. Run from `vapt-management-web-service` with Java 21 and the Maven dependencies already cached.
 
 ```powershell
 mvn -o -Pdev "-Dtest=LargeReportUploadIntegrationTest" "-Dvapt.validate.upload=true" "-DargLine=-Xmx768m" test
@@ -398,7 +404,7 @@ All runs used temporary copies, generated records and embedded PostgreSQL. The b
 
 The XLSX test used a 512 MiB JVM heap limit. It populated the database directly, ran the export worker, downloaded via the job service and parsed the worksheet XML to check every expected UID, the row count and filter range. Times include local file copying and exclude fixture generation and XML verification. They are measurements on this machine, not production service targets. No large report import, WAN download or Microsoft Excel desktop timing is implied.
 
-Repeat from `backend` using Java 21 and Maven with the dev dependencies available.
+Repeat from `vapt-management-web-service` using Java 21 and Maven with the dev dependencies available.
 
 ```powershell
 mvn -Pdev "-Dtest=LargeExcelExportIntegrationTest" "-Dvapt.validate.exports=true" "-DargLine=-Xmx512m" test
@@ -409,7 +415,7 @@ The restore used a disposable local test cluster. Production backup tooling, rea
 
 ## Current implementation and release checks
 
-The working tree implements the 16 items mapped in [BUGS.md](BUGS.md). Publication still waits for reconciliation. PowerPoint work remains deferred. Use the [runbook](backend/docs/runbooks/multipart-report-uploads.md) for staged files, approval, cancellation and one-step rollback. React assets have been rebuilt and synced to the Spring static directory.
+The working tree implements the 16 items mapped in [BUGS.md](BUGS.md). Publication still waits for reconciliation. PowerPoint work remains deferred. Use the [runbook](vapt-management-web-service/docs/runbooks/multipart-report-uploads.md) for staged files, approval, cancellation and one-step rollback. React assets have been rebuilt and synced to the Spring static directory.
 
 - Deploy the application and migrations through V16 together. Finish active imports and stop old workers first. Preserve stored files, which are needed for replay and finalization.
 - The recovery point covers the latest eligible report per section. CMDB recovery uses a previously ready version. It does not remap published reports. An administrator must cancel abandoned CMDB processing from history.
@@ -506,13 +512,13 @@ The frontend TypeScript/Vite production build passed and synced its static bundl
 ## 📁 Files Changed
 
 ### Modified Files
-1. **frontend/src/features/reports/ReportDashboard.tsx** (~20 lines)
+1. **vapt-management-web-app/src/features/reports/ReportDashboard.tsx** (~20 lines)
    - Added compliance filter interface field
    - Enhanced Donut component with click handler
    - Connected compliance filter to API
    - Improved chart label truncation
 
-2. **frontend/src/index.css** (3 lines)
+2. **vapt-management-web-app/src/index.css** (3 lines)
    - Updated dashboard card max-height: 520px → 420px
    - Changed overflow: auto → overflow-y: auto; overflow-x: hidden
 
@@ -594,7 +600,7 @@ The frontend TypeScript/Vite production build passed and synced its static bundl
 
 ### 1. Build Frontend
 ```bash
-cd frontend
+cd vapt-management-web-app
 npm run build
 ```
 
@@ -603,11 +609,11 @@ npm run build
 ### 2. Run Tests (Optional)
 ```bash
 # Backend tests
-cd backend
+cd vapt-management-web-service
 mvn test
 
 # Frontend tests
-cd frontend
+cd vapt-management-web-app
 npm test
 ```
 
@@ -623,7 +629,7 @@ Follow **QUICK_START_TESTING.md** for fast 5-minute smoke test, or **TEST_RESULT
 ### 4. Deploy (5 minutes)
 ```bash
 # Copy frontend build to web server
-cp -r frontend/dist/* /var/www/vapt/
+cp -r vapt-management-web-app/dist/* /var/www/vapt/
 
 # No backend changes needed
 # Optional: Restart backend for good measure
@@ -807,7 +813,7 @@ Good luck with deployment! 🚀✨
   - Added `case REVIEW_REQUIRED -> ImportStatus.ENRICHING;` to `ImportStateMachine.getNextHappyPathStatus`.
   - Both `mvn test-compile -q` and `npm.cmd run build` pass (exit code `0`).
 - **Snapshot-Review UI Controls:**
-  - Added `Approve Snapshot` and `Reject Snapshot` buttons for `REVIEW_REQUIRED` batches in `frontend/src/features/reports/ReportSectionPage.tsx`, calling `POST /api/reports/{reportType}/imports/{batchId}/snapshot-review/approve` and `/reject`.
+  - Added `Approve Snapshot` and `Reject Snapshot` buttons for `REVIEW_REQUIRED` batches in `vapt-management-web-app/src/features/reports/ReportSectionPage.tsx`, calling `POST /api/reports/{reportType}/imports/{batchId}/snapshot-review/approve` and `/reject`.
 - **Code Review of Multi-Instance Components:**
   - **`V13__shared_sessions.sql`:** Verified standard Spring Session JDBC PostgreSQL schema (`spring_session`, `spring_session_attributes`, `ON DELETE CASCADE`, `BYTEA`, and `ix1`/`ix2`/`ix3` indexes).
   - **`DatabaseAdvisoryLock.java`:** Verified session-scoped `pg_try_advisory_lock(hashtextextended(?, 0))` acquisition and `pg_advisory_unlock` + connection close in `Lease.close()`. On worker crash or DB disconnect, PostgreSQL releases the session lock automatically.
@@ -824,7 +830,7 @@ Good luck with deployment! 🚀✨
 Enforced **CM5** approval on reopened-finding RCA reviews using the existing `cm5` field populated from the `OWNER_EMAIL_MAPPING` CMDB dataset (no `manager_id` column or migration needed):
 
 - **Schema:** No migration needed; reverted `V17__app_user_manager_for_rca_approval.sql` and `AppUser.managerId` per user clarification.
-- **Workflow Enforcement:** Updated `FindingWorkflowService.reviewRca(...)` in [FindingWorkflowService.java](backend/src/main/java/com/company/vapt/finding/service/FindingWorkflowService.java) to:
+- **Workflow Enforcement:** Updated `FindingWorkflowService.reviewRca(...)` in [FindingWorkflowService.java](vapt-management-web-service/src/main/java/com/company/vapt/finding/service/FindingWorkflowService.java) to:
   - Read `finding.getCm5()` (ignoring blank or `"Unidentified"`).
   - Match the reviewer against `cm5` case-insensitively by email or full name (`CM5` role in audit), or allow `ADMIN`.
   - Record `adminOverride=true` and `cm5=<value>` in audit details when an admin who is not the mapped CM5 approves/rejects an RCA.
@@ -838,10 +844,10 @@ Enforced **CM5** approval on reopened-finding RCA reviews using the existing `cm
 ### Summary
 Locked down PPT downloads to `ADMIN` and `EXECUTIVE` only (users can only export their scoped Excel data) and upgraded `PowerPointExportService` to follow the approved 12-slide executive template:
 
-- **RBAC Lockdown:** Updated [ReportExportController.java](backend/src/main/java/com/company/vapt/finding/controller/ReportExportController.java):
+- **RBAC Lockdown:** Updated [ReportExportController.java](vapt-management-web-service/src/main/java/com/company/vapt/finding/controller/ReportExportController.java):
   - All `/xlsx` and `/xlsx/jobs/**` endpoints are restricted to `@PreAuthorize("hasAnyRole('ADMIN','USER')")`.
   - `/pptx` and new `/executive/pptx` endpoints are restricted to `@PreAuthorize("hasAnyRole('ADMIN','EXECUTIVE')")`. `USER` can no longer download PPT files.
-- **12-Slide Executive Deck Template:** Upgraded [PowerPointExportService.java](backend/src/main/java/com/company/vapt/finding/service/PowerPointExportService.java) with:
+- **12-Slide Executive Deck Template:** Upgraded [PowerPointExportService.java](vapt-management-web-service/src/main/java/com/company/vapt/finding/service/PowerPointExportService.java) with:
   - 16:9 widescreen layout and template color palette (slate dark `#1E293B`, teal `#1B9AAA`, soft teal banner `#E0F2F1`, green/amber/red status tones, rounded cards, alternating row tints).
   - `writeExecutiveDeck(...)` generating all 12 slides:
     1. Accountability Summary | Who Is Holding The Risk (all 6 reports)
@@ -857,8 +863,8 @@ Locked down PPT downloads to `ADMIN` and `EXECUTIVE` only (users can only export
 
 
 ### Two-Date Comparison & Dynamic Statements (2026-12-27)
-- Added optional `fromDate` and `toDate` ISO date query params to `/pptx` and `/executive/pptx` in [ReportExportController.java](backend/src/main/java/com/company/vapt/finding/controller/ReportExportController.java).
-- Wired both dates through `PowerPointExportService` ([PowerPointExportService.java](backend/src/main/java/com/company/vapt/finding/service/PowerPointExportService.java)) to compute live deltas (`+X` / `-X`), directional arrows (`↑` / `↓` / `→`), color coding (green/red/muted), dynamic headlines, and dynamic `"So what:"` statements.
+- Added optional `fromDate` and `toDate` ISO date query params to `/pptx` and `/executive/pptx` in [ReportExportController.java](vapt-management-web-service/src/main/java/com/company/vapt/finding/controller/ReportExportController.java).
+- Wired both dates through `PowerPointExportService` ([PowerPointExportService.java](vapt-management-web-service/src/main/java/com/company/vapt/finding/service/PowerPointExportService.java)) to compute live deltas (`+X` / `-X`), directional arrows (`↑` / `↓` / `→`), color coding (green/red/muted), dynamic headlines, and dynamic `"So what:"` statements.
 - Locked consistent `Calibri` font family and label truncation (`truncate(...)`) across tables and cards so alignment remains stable regardless of data values.
 
 ### Dashboard and executive performance follow-up (2026-12-27)

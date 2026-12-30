@@ -408,7 +408,7 @@ Issues found: _______________
 
 ```bash
 # Check if frontend built correctly
-ls frontend/dist/
+ls vapt-management-web-app/dist/
 
 # Check backend logs for errors
 tail -n 100 logs/vapt-application.log | grep -i error

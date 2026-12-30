@@ -11,7 +11,7 @@ I reviewed the working tree, [handoff](HANDOFF.md), [issue log](BUGS.md) and all
 
 ## Workflow assessment
 
-Source references below use the Java package [com.company.vapt](backend/src/main/java/com/company/vapt) or [frontend/src](frontend/src).
+Source references below use the Java package [com.company.vapt](vapt-management-web-service/src/main/java/com/company/vapt) or [vapt-management-web-app/src](vapt-management-web-app/src).
 
 | Requirement | What exists | What prevents sign-off |
 |---|---|---|
@@ -26,7 +26,7 @@ Source references below use the Java package [com.company.vapt](backend/src/main
 
 ## What the CTO deck must measure
 
-The [PowerPoint generator](backend/src/main/java/com/company/vapt/finding/service/PowerPointExportService.java) contains a 12-slide layout. Its proposed calculations differ from the supplied deck.
+The [PowerPoint generator](vapt-management-web-service/src/main/java/com/company/vapt/finding/service/PowerPointExportService.java) contains a 12-slide layout. Its proposed calculations differ from the supplied deck.
 
 | Slides | Required correction |
 |---|---|

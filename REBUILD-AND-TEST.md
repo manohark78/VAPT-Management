@@ -57,13 +57,13 @@ npm run build
 ✓ 2000 modules transformed.
 ✓ built in 15s
 Syncing static assets to backend...
-✓ Copied to ../backend/src/main/resources/static/
+✓ Copied to ../vapt-management-web-service/src/main/resources/static/
 ```
 
 **Verify:**
 ```powershell
 # Check bundle was created
-Get-Item ../backend/src/main/resources/static/assets/*.js
+Get-Item ../vapt-management-web-service/src/main/resources/static/assets/*.js
 
 # Should show files with today's date
 ```
@@ -241,7 +241,7 @@ operation=report.enrichment event=completed status=SUCCESS ... durationMs=450000
 **Solution:**
 ```powershell
 # 1. Verify new JAR timestamp
-Get-Item backend\target\*.jar | Select-Object LastWriteTime
+Get-Item vapt-management-web-service\target\*.jar | Select-Object LastWriteTime
 # Should be TODAY
 
 # 2. Kill ALL Java processes
@@ -252,7 +252,7 @@ Get-Process | Where-Object { $_.ProcessName -eq "java" }
 # Should be empty
 
 # 4. Start fresh
-cd backend
+cd vapt-management-web-service
 java -Xmx4g -Xms2g -jar target\vapt-backend-0.0.1-SNAPSHOT.jar
 ```
 
@@ -265,11 +265,11 @@ java -Xmx4g -Xms2g -jar target\vapt-backend-0.0.1-SNAPSHOT.jar
 **Solution:**
 ```powershell
 # 1. Rebuild frontend
-cd frontend
+cd vapt-management-web-app
 npm run build
 
 # 2. Verify files copied
-Get-ChildItem ..\backend\src\main\resources\static\assets\
+Get-ChildItem ..\vapt-management-web-service\src\main\resources\static\assets\
 
 # Should show fresh files
 
@@ -321,10 +321,10 @@ java -Xmx8g -Xms4g -jar target\vapt-backend-*.jar
 
 ```
 c:\Users\Manohar\Development\VAPT-Management\
-├── frontend\
+├── vapt-management-web-app\
 │   ├── package.json
 │   └── src\features\reports\ExecutiveDashboardPage.tsx ✅ CHANGED
-├── backend\
+├── vapt-management-web-service\
 │   ├── pom.xml
 │   ├── src\main\java\com\company\vapt\
 │   │   ├── finding\controller\FindingWorkspaceController.java ✅ CHANGED
@@ -340,13 +340,13 @@ c:\Users\Manohar\Development\VAPT-Management\
 
 ```powershell
 # Frontend build
-cd frontend && npm run build
+cd vapt-management-web-app && npm run build
 
 # Backend build
-cd backend && mvn clean package -DskipTests
+cd vapt-management-web-service && mvn clean package -DskipTests
 
 # Start application
-java -Xmx4g -Xms2g -jar backend\target\vapt-backend-*.jar
+java -Xmx4g -Xms2g -jar vapt-management-web-service\target\vapt-backend-*.jar
 
 # Check logs
 Get-Content logs\vapt-application.log -Tail 50 -Wait
@@ -363,7 +363,7 @@ Get-Process | Where-Object { $_.ProcessName -eq "java" } | Stop-Process
 ```
 [ ] Frontend builds without errors
 [ ] npm run build completes
-[ ] Static files copied to backend/static
+[ ] Static files copied to vapt-management-web-service/src/main/resources/static
 [ ] Backend compiles (158 source files)
 [ ] mvn package succeeds
 [ ] New JAR created in target/

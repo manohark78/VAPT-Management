@@ -155,7 +155,7 @@ This consolidated plan groups the 88 original tasks into **15 pragmatic implemen
     - CMDB version history preserved
   - **Test:** All 12 regression tests pass
   - _Requirements: 3.1.1, 3.1.2, 3.1.3, 3.1.4, 3.2.1, 3.2.2, 3.2.3, 3.2.4, 3.3.1, 3.3.2, 3.3.3, 3.3.4_
-  - _Files: Regression test classes in backend/src/test/_
+  - _Files: Regression test classes in vapt-management-web-service/src/test/_
 
 **Checkpoint:** Regression suite validates no functional changes
 

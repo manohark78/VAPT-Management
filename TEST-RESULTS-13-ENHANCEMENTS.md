@@ -81,7 +81,7 @@ According to HANDOFF.md:
 
 ### Task 4: IST Timezone Conversion ✅
 **Files Verified:**
-- `TimezoneUtils.java` exists at `backend/src/main/java/com/company/vapt/common/time/TimezoneUtils.java`
+- `TimezoneUtils.java` exists at `vapt-management-web-service/src/main/java/com/company/vapt/common/time/TimezoneUtils.java`
 - Contains `ZoneId IST = ZoneId.of("Asia/Kolkata")`
 - Methods: `convertUtcToIst()` and `formatApplicationTimestamp()`
 - Format: `"yyyy-MM-dd HH:mm 'IST'"`

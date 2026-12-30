@@ -96,7 +96,7 @@ int chunkSize = dbCapabilities.getOptimalChunkSize();
 Get-Process | Where-Object { $_.ProcessName -eq "java" } | Stop-Process -Force
 
 # Clean build
-cd backend
+cd vapt-management-web-service
 mvn clean package -DskipTests -U
 
 # Verify new JAR created
@@ -158,7 +158,7 @@ INFO ... ReportToCmdbEnrichmentService - operation=report.enrichment event=compl
 **Commands:**
 ```powershell
 # Build
-cd backend && mvn clean package -DskipTests
+cd vapt-management-web-service && mvn clean package -DskipTests
 
 # Run
 java -Xmx4g -Xms2g -jar target/vapt-backend-*.jar --spring.profiles.active=dev

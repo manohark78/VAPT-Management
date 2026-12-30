@@ -395,14 +395,14 @@ private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9._:-]{1,128}")
 No backend changes were needed. All fixes either existed or required frontend-only changes.
 
 #### Frontend (2 files)
-1. **frontend/src/features/reports/ReportDashboard.tsx**
+1. **vapt-management-web-app/src/features/reports/ReportDashboard.tsx**
    - Added compliance filter to Filters interface
    - Enhanced Donut component with onClick handler
    - Connected compliance filter to API
    - Updated center text logic for filtered state
    - Improved chart base configuration for label truncation
 
-2. **frontend/src/index.css**
+2. **vapt-management-web-app/src/index.css**
    - Updated .dashboard-card max-height from 520px to 420px
    - Changed overflow from `auto` to `overflow-y: auto; overflow-x: hidden`
 
@@ -466,12 +466,12 @@ No backend changes were needed. All fixes either existed or required frontend-on
 
 ```bash
 # Backend tests (requires Maven)
-cd backend
+cd vapt-management-web-service
 mvn test -Dtest=UserScopeAuthorizationTest
 mvn test -Dtest=FindingWorkspaceServiceTest
 
 # Frontend tests (requires Node.js)
-cd frontend
+cd vapt-management-web-app
 npm test
 npm run build
 ```
@@ -515,8 +515,8 @@ npm run build
 ### Rollback Plan:
 
 If issues arise, revert these two files:
-1. `frontend/src/features/reports/ReportDashboard.tsx`
-2. `frontend/src/index.css`
+1. `vapt-management-web-app/src/features/reports/ReportDashboard.tsx`
+2. `vapt-management-web-app/src/index.css`
 
 Backend requires no changes, so no rollback needed.
 

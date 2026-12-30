@@ -291,7 +291,7 @@ grep "operation=report.enrichment event=completed status=SUCCESS" logs/vapt-appl
 mvn clean package -DskipTests -U
 
 # Verify JAR timestamp
-Get-Item backend/target/*.jar | Select-Object Name, LastWriteTime
+Get-Item vapt-management-web-service/target/*.jar | Select-Object Name, LastWriteTime
 
 # Should show today's date/time
 ```

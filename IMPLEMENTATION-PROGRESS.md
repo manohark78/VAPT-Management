@@ -24,18 +24,18 @@ This file preserves the chronological implementation record below; older phase n
 ## UI Redesign Workstream (TransUnion CIBIL–inspired Enterprise Theme) — 2026-11-30
 
 ### Implemented
-- **Design Tokens & Offline Typography (`frontend/src/styles/tokens.css`, `frontend/src/index.css`):**
+- **Design Tokens & Offline Typography (`vapt-management-web-app/src/styles/tokens.css`, `vapt-management-web-app/src/index.css`):**
   - Defined reusable tokens for surface/canvas colors (`#f5f7fa`, `#ffffff`, `#f8fafc`), deep navy text/header (`#0a2240`, `#0f2537`), teal-blue primary accents (`#007aa3`, `#00a6ca`), and selective yellow highlights (`#fcd800`), plus spacing, radii, shadows, and accessible `:focus-visible` rings.
   - Standardized offline-only system sans-serif (`Segoe UI Variable` / `Segoe UI` / system stack) and monospace (`Cascadia Mono` / `Consolas` / system mono) font tokens with zero external font/CDN dependencies.
-- **Application Shell & Auth (`frontend/src/components/layout/Shell.tsx`, `frontend/src/features/auth/LoginForm.tsx`):**
+- **Application Shell & Auth (`vapt-management-web-app/src/components/layout/Shell.tsx`, `vapt-management-web-app/src/features/auth/LoginForm.tsx`):**
   - Replaced inline shell and login styles with semantic CSS classes, refined header hierarchy, and added a responsive mobile/tablet navigation drawer (`<= 900px`) with backdrop and auto-close on navigation.
   - Preserved all existing route/URL state (`section`, `tab`, `popstate`), CSRF bootstrap, `/actuator/health`, `/api/auth/me`, `/api/auth/logout`, `ChangePasswordDialog`, and `ActivateAccountPage`.
-- **Dashboards & Feature Pages (`frontend/src/features/reports/ReportDashboard.tsx`, `frontend/src/features/cmdb/CmdbManagementPage.tsx`):**
+- **Dashboards & Feature Pages (`vapt-management-web-app/src/features/reports/ReportDashboard.tsx`, `vapt-management-web-app/src/features/cmdb/CmdbManagementPage.tsx`):**
   - Applied coordinated TransUnion-inspired ECharts palette, tooltips, axis styling, and rounded bar styling to `ReportDashboard.tsx` while preserving all filters, 4-snapshot reconciliation, and charts.
   - Standardized `CmdbManagementPage.tsx` with `.report-page`, `.report-page-heading`, `.cmdb-grid`, `.cmdb-card`, and `.cmdb-mapping-grid` classes while preserving all upload, worksheet/column mapping, preview, and activation workflows.
 
 ### Validation
-- `npm.cmd run build` (`tsc && vite build && node ./scripts/sync-backend-static.mjs`): **Passed** (exit code 0, 621 modules transformed, synced to `backend/src/main/resources/static/`).
+- `npm.cmd run build` (`tsc && vite build && node ./scripts/sync-backend-static.mjs`): **Passed** (exit code 0, 621 modules transformed, synced to `vapt-management-web-service/src/main/resources/static/`).
 - `node --experimental-strip-types --test tests/*.test.ts`: **Passed** (7/7 tests passed).
 - **Remaining / Unverified:** Live browser visual and interactive UAT against a running backend server (Dashboard charts, Comments drill-down, Data table filters/scroll, CMDB mapping, Admin user scopes, and responsive breakpoints) remains pending because Maven/backend server execution is unavailable in this environment.
 
@@ -184,7 +184,7 @@ Implemented in the current working copy:
 - Left the original H2 migration history untouched to protect existing H2 schema-history checksums.
 - Updated JPA large-text column declarations to `TEXT`.
 - Added `POSTGRESQL-SETUP.md` with environment setup and migration validation steps.
-- Added `backend/scripts/verify-postgresql-migrations.py` to detect drift between H2 and PostgreSQL migration copies.
+- Added `vapt-management-web-service/scripts/verify-postgresql-migrations.py` to detect drift between H2 and PostgreSQL migration copies.
 - Updated the production H2-console test to explicitly override the datasource driver and credentials when it intentionally boots `prod` against an in-memory H2 test database.
 
 Validation performed in this environment:
@@ -247,7 +247,7 @@ Next Phase 7 task: make reconciliation chunk progress durable and restartable wi
 
 ## Phase 8 — Performance and large-data verification (implementation started)
 
-Added a dependency-free Windows PowerShell API baseline probe under `backend/scripts/performance/`. It supports warmup and bounded iteration counts, multiple GET targets, optional bearer authentication through `VAPT_PERF_BEARER_TOKEN`, per-request status/latency/body-byte samples, aggregate mean and p50/p95/p99 latency, and optional before/after JVM process memory/CPU snapshots. It does not save query strings, tokens or response bodies. Generated results are ignored by Git.
+Added a dependency-free Windows PowerShell API baseline probe under `vapt-management-web-service/scripts/performance/`. It supports warmup and bounded iteration counts, multiple GET targets, optional bearer authentication through `VAPT_PERF_BEARER_TOKEN`, per-request status/latency/body-byte samples, aggregate mean and p50/p95/p99 latency, and optional before/after JVM process memory/CPU snapshots. It does not save query strings, tokens or response bodies. Generated results are ignored by Git.
 
 Added a read-only PostgreSQL footprint and query-plan SQL script for the six observation tables. It reports table/index sizes and estimated live rows and emits a representative non-executing `EXPLAIN` plan. `EXPLAIN ANALYZE` is left commented because it executes the query.
 
@@ -293,7 +293,7 @@ This checkpoint supersedes earlier “not yet implemented” statements above wh
 ### Phase 8 — performance implementation and evidence
 
 - CSV/XLS/XLSX ingestion uses streaming/event parsing and bounded persistence chunks. Per-chunk CMDB target matching resolves distinct lookup keys in bulk; version-specific lookup indexes now have durable cursors and 250-record transactions. Reconciliation, observation persistence and dashboard aggregation use bounded/set-based operations. The Data/dashboard request path remains page/aggregate based rather than fetching all findings into the browser.
-- Added `backend/scripts/performance/generate-synthetic-report.ps1` for up to 400,000 synthetic rows, alongside the API latency probe and PostgreSQL footprint/EXPLAIN script. No generated file or benchmark result was added.
+- Added `vapt-management-web-service/scripts/performance/generate-synthetic-report.ps1` for up to 400,000 synthetic rows, alongside the API latency probe and PostgreSQL footprint/EXPLAIN script. No generated file or benchmark result was added.
 - No throughput, p95/p99, browser rendering, heap/GC, database footprint, EXPLAIN, contention or 10K/100K/300K–400K workload measurement has been run. Boundedness and SQL execution have not been demonstrated at scale; Phase 8 acceptance remains open.
 
 ### Phase 9 — release preparation

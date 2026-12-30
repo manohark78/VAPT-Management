@@ -301,7 +301,7 @@ logging.file.total-size-cap=1GB
 
 ### logback-spring.xml (Optional - for advanced configuration)
 
-**Location:** `backend/src/main/resources/logback-spring.xml`
+**Location:** `vapt-management-web-service/src/main/resources/logback-spring.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -442,7 +442,7 @@ logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.type.descriptor.sql.BasicBinder=TRACE
 ```
 
-**Log file location:** `backend/logs/vapt-management.log`
+**Log file location:** `vapt-management-web-service/logs/vapt-management.log`
 ```
 
 ---

@@ -233,7 +233,7 @@ OK Report      Metric       Actual  vs      Target    DB        Type
 ### Test Details:
 - **`UniversalPerformanceTest.java`:** Test implementation
 - **`UniversalTestDataGenerator.java`:** Test data generation
-- **Test logs:** `backend/target/surefire-reports/`
+- **Test logs:** `vapt-management-web-service/target/surefire-reports/`
 
 ---
 

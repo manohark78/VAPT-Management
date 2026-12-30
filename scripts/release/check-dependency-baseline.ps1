@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string] $Reports = "$PSScriptRoot/../../backend/target/surefire-reports")
+param([string] $Reports = "$PSScriptRoot/../../vapt-management-web-service/target/surefire-reports")
 
 # Offline regression check for the three reviewed dependency lines only.
 # Use freshly generated Maven test results from the build being assessed.
@@ -20,7 +20,7 @@ foreach ($report in $reportsFound) {
         }
     }
 }
-$versions['echarts'] = & node -p "require(process.argv[1]).packages['node_modules/echarts'].version" "$PSScriptRoot/../../frontend/package-lock.json"
+$versions['echarts'] = & node -p "require(process.argv[1]).packages['node_modules/echarts'].version" "$PSScriptRoot/../../vapt-management-web-app/package-lock.json"
 if ($LASTEXITCODE -ne 0) { throw 'Cannot read ECharts version.' }
 $minimum = @{'spring-web'='7.0.11'; 'tomcat-embed-core'='11.0.30'; 'echarts'='6.1.0'}
 $pending = @()
