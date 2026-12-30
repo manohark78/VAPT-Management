@@ -1,5 +1,107 @@
 # Implementation Handoff Document
 
+## December 30 — Browser fixes and full-view retest
+
+Supersedes the earlier browser hold below. The offline dev build used a fresh, isolated copy of the stopped saved database on loopback. Mail was disabled. The browser timer and temporary credentials existed only in the preview. The preview applied migrations through V29 and shut down cleanly. No changes to the source database or credentials.
+
+36 browser samples passed the 1,000 ms target including the first visits. Each click was timed through the required response completions and visible content settling. The observer checked text length, table rows, charts and loading labels for stability over 220 ms without adding this confirmation interval to the result. This includes Data filter options, both Comments IP calls and the dashboard summary, date coverage and reconciliation. It excludes login, opening the menu, optional drill-downs and animation completion. These local, sequential timings are not production percentiles.
+
+| View | Before ADMIN ms | After ADMIN ms | Before USER ms | After USER ms |
+| --- | --- | --- | --- | --- |
+| Dashboard | 279–1453 | 142–450 | 2854–3047 | 142–380 |
+| Data | 734–775 | 114–145 | 803–961 | 223–468 |
+| Comments | 77–125 | 68–117 | 80–95 | 66–132 |
+| Executive Summary | 80–204 | 68–151 | Restricted | Restricted |
+
+The earlier separate first-content pass also saw an admin Data outlier at 1,267 ms. The retest had seven admin and six user dashboard visits, five Data and five Comments visits for each role, and three admin Executive Summary visits. Only Internal VA was populated. Admin saw 185,000 open and 150,000 closed. The user saw 15,251 open and 12,061 closed, with 67 IPs. Signing out from Executive Summary and signing in as USER in the same tab now lands on Report sections. Executive Summary remains hidden. Logout clears the previous page, drawer and password dialog. Browser history checks route permissions.
+
+### What changed
+
+- A PostgreSQL plan on the saved copy took 2.3 ms for 25 rows and 466 ms to count from 332,085 grouped rows. Unfiltered paging and lifecycle counts now sum 12,507 coverage rows instead. Filtered counts remain exact.
+- V29 builds exact filter options per access scope, unfiltered global dashboard dimensions and grouped historical classifications for the latest eight completed reports. The scope predicate runs at read time. A finding matching multiple grants still counts once. Older selections and invalidated models fall back to live queries. Current remediation and comments stay live. USER reconciliation finished 39–56 ms after navigation, previously 2,824–3,015 ms.
+- Publication, CMDB refresh and rollback refresh the models transactionally. Archival skips empty moves and rebuilds affected models after actual moves. These changes trade extra storage and refresh work for faster reads. Schedule migration with space for the extra tables and time for the initial aggregation. Large multi-report installations may take longer.
+- Tested scope changes, overlapping grants, removal of mapping, archived classifications, and empty repeat archival. The offline dependency baseline still requires the three previously documented upgrades before production. This change does not certify production security.
+
+### Automated checks
+
+- Offline Maven all31 ran 216 tests without failures. Five opt-in cases were outside that run. Both PostgreSQL compatibility tests passed in compat32 using a dedicated local PostgreSQL process with the integration profile. Both volume31 tests passed. The interactive LocalOwnerPreviewTest was used with isolated timing and sign-in setup for the browser checks above.
+- On synthetic data, first and follow-up uploads of 150,123 rows published in 58.99 s and 103.35 s. Excel generation took 12.34 s. Separate Excel read-back verified IDs for admin and scoped owner. Other tests shared the machine, so these ingestion times are descriptive. All 12 frontend tests and the production build passed.
+- Test output and preview code are excluded from version control. No packages or browser downloads were requested.
+
+## December 30 — Browser timing on saved reports (before fixes)
+
+Ran the built React app in the in-app browser on loopback using the dev profile and isolated copies of the stopped local PostgreSQL database. Mail was off. Temporary admin and owner credentials existed only in the rehearsal copies. The original database was left alone. Only Internal VA had published data. Admin saw 185,000 open and 150,000 closed. The mapped USER saw 15,251 open and 12,061 closed. Dashboard, Comments and Data agreed on the open count for each role. Executive Summary was absent from USER navigation as intended.
+
+First pass measured click to the first stable rendered content in milliseconds. A temporary browser timer sampled visible text length, chart and table counts and loading indicators, confirming stability for 220 ms without adding that interval to the result. Excluded sign-in, menu opening and reselecting the current tab. This approximates visible readiness and can precede secondary requests.
+
+| View | ADMIN samples (ms) | USER samples (ms) |
+| --- | --- | --- |
+| Data rows | 789, 921, 1267, 769, 711 | 821, 551, 732, 864, 730 |
+| Comments IP list | 120, 86, 90, 95, 85 | 120, 100, 77, 82, 78 |
+| Dashboard first charts | 473, 274, 313, 326, 309, 285 | 152, 175, 173, 151, 153 |
+| Executive Summary | 159, 90, 91 | Restricted |
+
+The slowest admin Data click took 1,267 ms. The matching HTTP request took 1,196 ms, including 1,175 ms in data.search.total. This is a server-side delay. The earlier 150,123-row synthetic benchmark used one application grant and a single report. It cannot establish browser latency with the saved two-report history.
+
+### Full browser readiness and release decision
+
+A second fresh-copy pass waited for the browser to finish each view's required requests before measuring stable content. Dashboard included summary, remediation date coverage and reconciliation. Data included both first-page rows and filter options. Comments included IP counts and the IP list. Executive Summary included the default snapshot. Optional drill-downs and collapsed trend panels were excluded. These are small sequential samples, not percentiles.
+
+| View | ADMIN full view (ms) | USER full view (ms) |
+| --- | --- | --- |
+| Data | 775, 734, 759 | 961, 897, 803, 879 |
+| Comments | 125, 81, 77 | 95, 80, 85, 87 |
+| Dashboard | 1453, 317, 279, 302, 329 | 3047, 2934, 2909, 2854, 2918 |
+| Executive Summary | 204, 80, 109 | Restricted |
+
+The earlier run missed the one-second target. The retest above supersedes this hold.
+
+1. Scoped reconciliation completed 2,824–3,015 ms after the click. The user summary finished within 248 ms. ReconciliationTrendRepository joins historical presence to live findings and applies FindingScope for non-admins. Profile that plan with multiple reports and realistic owners. Consider grouped per-batch counts with current scope enforcement and invalidation on CMDB changes, permission edits, publication and rollback. Preserve historical classifications. First admin dashboard summary also finished late at 1,379 ms.
+2. Profile Data page and count separately using the saved history. User filter options finished 797–954 ms after the click. Test a scoped filter lookup with explicit invalidation. Keep cold and warm full-browser timings in release checks.
+3. Signing out from Executive Summary then signing in as USER in the same tab retained EXECUTIVE navigation. Shell.tsx correctly withheld the dashboard but displayed the Phase 2 identity placeholder. Reset inaccessible routes to All Report Sources on session changes and add a role-switch test.
+
+First-time login was reviewed in code. Eligible mapped owner, CM5 and CM6 emails create PENDING users in the configured domain. Existing accounts are preserved. In User & Scope Management use Issue new link and deliver the one-time link securely. Default expiry is 24 hours. Activation sets a BCrypt password hash and marks the account ACTIVE. The temporary test credentials did not exercise activation. No predictable email-based password is used in normal provisioning.
+
+Both previews shut down. Browser instrumentation was confined to ignored test copies. No downloads, source database changes, commit or push.
+
+## December 30 — Data paging, workload checks and dependency review
+
+### Release status
+
+Three dependency lines require review before deployment. The offline npm audit had no usable advisory cache and no local Java advisory scanner was available. The checks below compare resolved versions against selected public advisories. No packages were downloaded or upgraded.
+
+- Tomcat 11.0.27 falls within affected ranges on the [Tomcat 11 security page](https://tomcat.apache.org/security-11.html). Review 11.0.30 or a newer compatible release.
+- Spring Web 7.0.10 is included in [CVE-2026-59419](https://spring.io/security/cve-2026-59419/). Use a compatible framework release at least 7.0.11 on this line. Applicability depends on HTTP client observation usage.
+- ECharts 5.6.0 is below 6.1.0 in [GHSA-fgmj-fm8m-jvvx](https://github.com/advisories/GHSA-fgmj-fm8m-jvvx). The affected Lines series differs from the dashboard's Line series. Dashboard tooltips now use rich text. Rebuilt and synchronized the frontend assets. The version still needs an upgrade.
+
+Run `scripts/release/check-dependency-baseline.ps1` against fresh Maven Surefire reports and the frontend lockfile. It deliberately fails on the current versions and flags unknown release lines for review. It covers only these three baselines. Recheck the complete dependency graph with fresh advisories after approved upgrades.
+
+### Data read path
+
+- The original first page took 1,352 ms in EXPLAIN ANALYZE. PostgreSQL estimated 125 index entries and scanned 150,123. Publication and rollback now refresh the live table's paging statistics.
+- Under concurrent exports the revised page query took 1–7 ms in sampled slow calls, while counting matches took 1.4–2.5 s. The original count view could plan a parallel fallback over the live table even when grouped totals existed. Data now reads saved scoped totals directly inside a repeatable-read transaction. When totals are empty it uses live rows. Filtered reads still count exact matches. Page and count share a snapshot. Monitor `data.search.page`, `data.search.count`, `data.search.total` and Hikari acquisition metrics separately.
+- The Data and Excel projections share section-specific lookups for the latest status, date and active comment. Data limits IDs before these lookups. Flyway V28 replaces the archive batch-only index with (batch_id, finding_id) for all sections. Allow migration time on installations with large archives.
+- The optional embedded switch `vapt.embedded-postgres.durable=true` enables fsync, synchronous_commit and full_page_writes. A temporary cluster verified a clean restart and rollback of an uncommitted insert. No forced crash or enterprise restore test ran.
+
+### Validation
+
+On this laptop, mixed06 served 3038 measured HTTP requests with zero errors. All four windows drained to zero active and waiting database connections. The first synthetic Internal VA upload published 150,123 findings in 59.19 s. One application grant covered the whole report. Every tenth session was an executive. Sessions sent one request at a time with two seconds between requests. The test used embedded PostgreSQL with fsync and synchronous_commit off, a 20-connection maximum, five idle connections configured and dashboard caching disabled. The focused test suite overlapped part of this run.
+
+Times below are API milliseconds. The prior column uses mixed02 before the count fix, with the same traffic mix. Comments measures the IP list and its summary. Data measures the first 25 unfiltered rows.
+
+| Window | Sessions | Requests | Prior Data p95 | Data p95 | Data p99 | Comments p95 | IP summary p95 | Executive p95 | Dashboard p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| simultaneous-exports | 50 | 593 | 2629.5 | 18.3 | 35.6 | 13.5 | 11.3 | 19.8 | 19.6 |
+| published | 25 | 349 | 2574.2 | 16.6 | 17.2 | 14.2 | 10.0 | 14.4 | 18.5 |
+| published | 50 | 699 | 2448.2 | 14.8 | 18.3 | 13.2 | 9.9 | 11.0 | 11.9 |
+| published | 100 | 1397 | 2261.3 | 15.8 | 20.8 | 13.5 | 9.8 | 15.0 | 15.8 |
+
+Two concurrent service requests created separate admin and scoped-user Excel jobs. Both returned 150,123 rows because this synthetic user had a grant covering the entire fixture. The test checked job ownership isolation. The single Excel worker took 13.98 s and 11.47 s sequentially. Executive PowerPoint generation ran alongside the first workbook and took 2.33 s. Apache POI reopened the deck. This run did not check desktop PowerPoint or time the browser download.
+
+Reproduce with the dev Maven profile in offline mode and test class `LargeReportUploadIntegrationTest`. Set `-Dvapt.validate.upload=true -Dvapt.upload.test.rows=150123 -Dvapt.upload.baseline.only=true -Dvapt.validate.http-load=true -Dvapt.validate.mixed=true -Dvapt.load.pause-seconds=2`. The load harness checks HTTP status, missing published endpoint samples and per-endpoint p95 below 1,000 ms. It drains each wave and reports failed windows at the end. Run `DurableRestartTest` with `-Dvapt.validate.restart=true` separately.
+
+17 focused backend checks passed in gateQC including authorization, concurrent lifecycle, restart, migration inventory, load assertions, export and Data workflow history. All 12 frontend tests passed and the production build succeeded. An earlier attempt timed out during login following a 145 s gap in the local log. It did not reach measurement. The repeat used unchanged deadlines. Keep enterprise acceptance open for TLS, production storage, durable PostgreSQL throughput, multiple reports, sparse scopes, search filters, deep pages, real edits and browser rendering.
+
 ## December 29 — Final browser retest and Excel verification
 
 The seven earlier UI findings are resolved. The original review below is historical. Data results now follow the current query and disappear during debounce. Comment loading has its own status. Excel cancellation clears the queue message. CMDB restoration clears the earlier activation notice. Narrow navigation closes after selection. CMDB diagnostics render as tables. Account scope labels distinguish explicit grants from mapped access.

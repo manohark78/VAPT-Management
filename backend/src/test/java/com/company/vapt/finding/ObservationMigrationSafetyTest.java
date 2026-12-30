@@ -41,7 +41,9 @@ class ObservationMigrationSafetyTest {
             "V24__scoped_dashboard_reads.sql",
             "V25__source_retention.sql",
             "V26__reduce_publication_index_writes.sql",
-            "V27__cmdb_mapping_refresh.sql");
+            "V27__cmdb_mapping_refresh.sql",
+            "V28__archive_page_lookup.sql",
+            "V29__report_browse_models.sql");
 
     @Test
     void onlyPostgresqlMigrationsRemainAndAllVersionsArePresent() throws Exception {

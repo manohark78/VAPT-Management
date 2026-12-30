@@ -35,6 +35,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "server.address=127.0.0.1",
+        "vapt.dashboard.cache.enabled=false",
+        "spring.datasource.hikari.maximum-pool-size=20",
+        "spring.datasource.hikari.minimum-idle=5",
         "vapt.storage.root-dir=./target/large-report-uploads",
         "vapt.export.storage-dir=./target/large-report-exports",
         "logging.level.com.company.vapt=INFO",
@@ -52,6 +55,7 @@ class LargeReportUploadIntegrationTest {
     private static final LocalDate FIRST = LocalDate.now().minusDays(3);
 
     @Autowired MockMvc mvc;
+    @Autowired com.company.vapt.finding.service.PowerPointExportService decks;
     @Autowired JdbcTemplate jdbc;
     @Autowired ImportJobWorker worker;
     @Autowired CmdbManagementService cmdbManagementService;
@@ -75,7 +79,12 @@ class LargeReportUploadIntegrationTest {
             try (var load = new UploadApiLoad(serverPort)) {
                 load.loginUsers(jdbc, passwordEncoder);
                 runSnapshots(Boolean.getBoolean("vapt.validate.http-overlap") ? load : null);
-                verifyExport(temporaryDirectory);
+                if(Boolean.getBoolean("vapt.validate.mixed")) {
+                    try(var window=load.start("simultaneous-exports",50)) {
+                        verifyConcurrentExports();
+                    }
+                    awaitLoadDrain(50);
+                } else verifyExport(temporaryDirectory);
                 for (int users : new int[]{25, 50, 100}) {
                     load.sweep(users, java.time.Duration.ofSeconds(30));
                     awaitLoadDrain(users);
@@ -117,6 +126,45 @@ class LargeReportUploadIntegrationTest {
             assertEquals(ROWS, count("select count(*) from internal_va_finding where lifecycle_state='OPEN'"));
             assertEquals(CHANGED, count("select count(*) from internal_va_finding where lifecycle_state='CLOSED'"));
             assertEquals(0, count("select count(*) from internal_va_stage"));
+        }
+    }
+
+    private void verifyConcurrentExports() throws Exception {
+        var admin=new TestingAuthenticationToken(ADMIN,"","ROLE_ADMIN");
+        var user=new TestingAuthenticationToken("load-1@example.test","","ROLE_USER");
+        var filters=new ReportExportService.Filters(null,null,null,null,null,null,null,null,null,null);
+        var start=new java.util.concurrent.CountDownLatch(1);
+        try(var pool=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var a=pool.submit(()->{start.await();return exports.create("internal-va",admin,filters);});
+            var u=pool.submit(()->{start.await();return exports.create("internal-va",user,filters);});
+            start.countDown();
+            var first=a.get(30,java.util.concurrent.TimeUnit.SECONDS);
+            var second=u.get(30,java.util.concurrent.TimeUnit.SECONDS);
+            assertNotEquals(first.id(),second.id());
+            assertTrue(exports.find(first.id(),user).isEmpty());
+            assertTrue(exports.find(second.id(),admin).isEmpty());
+            // The production queue serializes Excel writes. PPT is independent of the Excel worker.
+            var ppt=pool.submit(()->{
+                long began=System.nanoTime();
+                var bytes=new java.io.ByteArrayOutputStream();
+                org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(admin);
+                try { decks.writeExecutiveDeck(admin,null,null,bytes); }
+                finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
+                System.out.printf("CONCURRENT_EXPORT pptMs=%d bytes=%d%n",elapsed(began),bytes.size());
+                try(var deck=new org.apache.poi.xslf.usermodel.XMLSlideShow(new java.io.ByteArrayInputStream(bytes.toByteArray()))) {
+                    return deck.getSlides().size();
+                }
+            });
+            for(int i=0;i<2;i++){
+                long began=System.nanoTime();
+                exports.runNext();
+                System.out.printf("CONCURRENT_EXPORT workbook=%d ms=%d%n",i+1,elapsed(began));
+            }
+            assertTrue(ppt.get(90,java.util.concurrent.TimeUnit.SECONDS)>0);
+            for(var result:List.of(exports.find(first.id(),admin).orElseThrow(),exports.find(second.id(),user).orElseThrow())) {
+                assertEquals("COMPLETED",result.status(),result.errorMessage());
+                assertEquals(ROWS,result.rowsWritten());
+            }
         }
     }
 

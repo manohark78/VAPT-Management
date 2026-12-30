@@ -68,6 +68,10 @@ public class ReportPublication {
                 " where true on conflict(id) do update set "+assignments+" where dest is distinct from excluded");
     }
 
+    private void refreshPageStatistics(String live) {
+        jdbc.execute("analyze " + live + " (lifecycle_state,updated_at,id,ip_address,application_name)");
+    }
+
     private String assignments(String live, String sourceAlias) {
         return jdbc.queryForList("select quote_ident(attname) from pg_attribute where attrelid=cast(? as regclass) "
                 + "and attnum>0 and not attisdropped and attname<>'id' order by attnum", String.class, live)
@@ -109,6 +113,8 @@ public class ReportPublication {
                     + "source.first_seen_batch_id is distinct from ? and (source.last_seen_batch_id=? or source.closed_batch_id=?)", b.getId(), b.getId(), b.getId());
             jdbc.update("insert into " + live + " select * from " + candidate + " where first_seen_batch_id=?", b.getId());
         }
+        // Refresh the live page-index estimates before the first request after publication.
+        refreshPageStatistics(live);
         jdbc.update("insert into " + s + "_finding_totals select * from " + s + "_grouped");
         if(sendNotices) jdbc.update("insert into report_notice (batch_id,section_id,recipient_id,kind) values (?,?,0,'PUBLISHED') on conflict do nothing",b.getId(),s);
         long findingsWritten = System.nanoTime();
@@ -145,6 +151,7 @@ public class ReportPublication {
         // Keep IDs and dependent notes/actions intact, release identities for a corrected upload.
         jdbc.update("update "+s+"_finding set lifecycle_state='WITHDRAWN',uid=null,record_id=null where first_seen_batch_id=?",b.getId());
         restoreFrom(s,"previous_");
+        refreshPageStatistics(s+"_finding");
         jdbc.update("update report_notice set status='SUPPRESSED' where batch_id=? and status='PENDING'",b.getId());
         if(sendNotices) jdbc.update("insert into report_notice(batch_id,section_id,recipient_id,kind) "
                 + "select batch_id,section_id,recipient_id,'CORRECTION' from report_notice where batch_id=? "

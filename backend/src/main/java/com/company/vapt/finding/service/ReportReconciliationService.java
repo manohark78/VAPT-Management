@@ -60,7 +60,7 @@ public class ReportReconciliationService {
         this.trends = trends;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Reconciliation reconcile(String sectionKey, List<UUID> selectedIds, Authentication auth, int page, int requestedSize) {
         java.time.Instant startedAt = java.time.Instant.now();
         long startedNanos = System.nanoTime();

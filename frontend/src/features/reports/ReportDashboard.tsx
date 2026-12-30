@@ -40,7 +40,7 @@ const compactCount = new Intl.NumberFormat('en-US', { notation: 'compact', maxim
 const baseChartOptions = (colors: typeof chartColors.light) => ({
   color: colors.palette,
   grid: { left: 145, right: 58, top: 18, bottom: 38, containLabel: false },
-  tooltip: { trigger: 'axis', backgroundColor: '#0a2240', borderWidth: 0, textStyle: { color: '#ffffff', fontSize: 12 } },
+  tooltip: { renderMode: 'richText', trigger: 'axis', backgroundColor: '#0a2240', borderWidth: 0, textStyle: { color: '#ffffff', fontSize: 12 } },
   xAxis: { type: 'value', minInterval: 1, splitNumber: 4, splitLine: { lineStyle: { color: colors.border } },
     axisLabel: { color: colors.muted, hideOverlap: true, formatter: (n:number) => compactCount.format(n) } },
   yAxis: { type: 'category', inverse: true, axisLine: { lineStyle: { color: colors.border } }, axisLabel: { width: 130, overflow: 'truncate', ellipsis: '...', color: colors.text } }
@@ -94,7 +94,7 @@ function Donut({ title, values, description, onClick, activeFilter }: { title: s
   
   return <article className="report-card dashboard-card"><h3>{title}</h3>{description && <p className="muted">{description}</p>}<Suspense fallback={<p className="muted">Loading chart…</p>}><ReactECharts style={{ height: 265 }} opts={{ renderer: 'canvas' }} onEvents={onEvents} option={{
     color: colors.palette,
-    tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)', backgroundColor: '#0a2240', borderWidth: 0, textStyle: { color: '#ffffff', fontSize: 12 } },
+    tooltip: { renderMode: 'richText', trigger: 'item', formatter: '{b}: {c} ({d}%)', backgroundColor: '#0a2240', borderWidth: 0, textStyle: { color: '#ffffff', fontSize: 12 } },
     legend: { bottom: 0, textStyle: { color: colors.muted, fontSize: 12 } },
     series: [{ type: 'pie', radius: ['48%', '72%'], itemStyle: { borderColor: colors.surface, borderWidth: 2 }, data: [...chartValues].map(([name, value]) => ({ name, value })) }],
     graphic: [{ type: 'text', left: 'center', top: '42%', style: { text: `${displayTotal.toLocaleString()}\n${displayLabel}`, textAlign: 'center', fill: colors.text, fontSize: 14, fontWeight: 700 } }]
@@ -176,7 +176,7 @@ function Reconciliation({ sectionId, initialData }: { sectionId: string; initial
     color: colors.palette,
     legend: { top: 6, left: 0, right: 0, itemWidth: 12, itemHeight: 10, itemGap: 10, type: 'plain', textStyle: { color: colors.muted, fontSize: 12 } },
     grid: { left: 4, right: 10, top: plotWidth<360?100:plotWidth<540?74:48, bottom: 10, containLabel: true },
-    tooltip: { trigger: 'axis', backgroundColor: '#0a2240', borderWidth: 0, textStyle: { color: '#ffffff', fontSize: 12 } },
+    tooltip: { renderMode: 'richText', trigger: 'axis', backgroundColor: '#0a2240', borderWidth: 0, textStyle: { color: '#ffffff', fontSize: 12 } },
     xAxis: { type: 'category', boundaryGap: true, data: data.trend.map(value => value.label), axisLine: { lineStyle: { color: colors.border } }, axisLabel: { interval: 0, fontSize: plotWidth<360?10:12, rotate: plotWidth<640 && data.trend.length>3?60:0, margin: 12, color: colors.muted, formatter: (v:string)=>v.slice(8)+'/'+v.slice(5,7)+'/'+v.slice(2,4) } },
     yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: colors.border } }, axisLabel: { color: colors.muted } },
     series: [

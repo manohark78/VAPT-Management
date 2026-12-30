@@ -71,6 +71,13 @@ public class EmbeddedPostgresConfiguration {
                     .invoke(builder, testProfile);
             builder = builder.getClass().getMethod("setServerConfig", String.class, String.class)
                     .invoke(builder, "listen_addresses", "localhost");
+            // Opt-in durability for restart validation. Keep working development profiles unchanged.
+            if (environment.getProperty("vapt.embedded-postgres.durable",Boolean.class,false)) {
+                for (String setting : java.util.List.of("fsync","synchronous_commit","full_page_writes")) {
+                    builder = builder.getClass().getMethod("setServerConfig",String.class,String.class)
+                            .invoke(builder,setting,"on");
+                }
+            }
             String walLimit = environment.getProperty("vapt.embedded-postgres.max-wal-size");
             if (walLimit != null && !walLimit.isBlank()) {
                 builder = builder.getClass().getMethod("setServerConfig", String.class, String.class)

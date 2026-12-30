@@ -19,17 +19,23 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Loopback HTTP load using separate, scoped USER sessions in a disposable integration test. */
 final class UploadApiLoad implements AutoCloseable {
     private static final int USER_COUNT = 100;
-    private static final Duration THINK_TIME = Duration.ofSeconds(6);
+    private static final Duration THINK_TIME = Duration.ofSeconds(Integer.getInteger("vapt.load.pause-seconds",6));
+    private static final boolean MIXED = Boolean.getBoolean("vapt.validate.mixed");
+    private static final int P95_LIMIT = Integer.getInteger("vapt.load.p95-ms",1000);
     private static final String REPORT = "/api/reports/internal-va";
     private static final List<String> PATHS = List.of(
-            "/api/auth/me", REPORT + "/data?size=25", REPORT + "/dashboard/summary");
-    private static final int[] MIX = {0, 1, 0, 2, 1, 0};
+            "/api/auth/me", REPORT + "/data?size=25", REPORT + "/dashboard/summary",
+            REPORT + "/comments/ips?size=50", REPORT + "/comments/ips/summary",
+            "/api/reports/executive/exports/snapshot");
+    private static final int[] MIX = MIXED ? new int[]{0,1,3,4,1,2} : new int[]{0,1,0,2,1,0};
     private final HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(5)).build();
+    private final List<AssertionError> failures = new ArrayList<>();
     private final URI baseUri;
     private final List<String> sessions = new ArrayList<>(USER_COUNT);
 
@@ -48,6 +54,10 @@ final class UploadApiLoad implements AutoCloseable {
                 insert into user_scope(user_id, application_name, created_at)
                 select id, 'TransUnion Portal', now() from app_user where email like 'load-%@example.test'
                 """);
+        if (MIXED) jdbc.update("""
+                update app_user set role='EXECUTIVE' where email in
+                (select 'load-'||i||'@example.test' from generate_series(10,100,10) i)
+                """);
         for (int i = 1; i <= USER_COUNT; i++) {
             String json = """
                     {"email":"load-%d@example.test","password":"%s"}
@@ -62,7 +72,7 @@ final class UploadApiLoad implements AutoCloseable {
             assertFalse(cookies.isBlank(), "Login must return a session cookie");
             sessions.add(cookies);
         }
-        for (String path : PATHS) {
+        for (String path : PATHS.subList(0,MIXED?5:3)) {
             assertEquals(200, client.send(request(path, sessions.getFirst()),
                     HttpResponse.BodyHandlers.discarding()).statusCode(), path);
         }
@@ -86,6 +96,11 @@ final class UploadApiLoad implements AutoCloseable {
     @Override
     public void close() {
         client.close();
+        if (!failures.isEmpty()) {
+            var failure = new AssertionError("Failed load windows: " + failures.size());
+            failures.forEach(failure::addSuppressed);
+            throw failure;
+        }
     }
 
     final class Window implements AutoCloseable {
@@ -111,7 +126,7 @@ final class UploadApiLoad implements AutoCloseable {
             Thread.sleep(Duration.ofMillis(user * 2_000L / users));
             int iteration = user;
             while (running.get()) {
-                int pathIndex = MIX[iteration++ % MIX.length];
+                int pathIndex = MIXED && (user+1)%10==0 ? 5 : MIX[iteration++ % MIX.length];
                 long start = System.nanoTime();
                 int status;
                 try {
@@ -138,10 +153,12 @@ final class UploadApiLoad implements AutoCloseable {
             }
             double seconds = (System.nanoTime() - started) / 1e9;
             summarize("all", samples, seconds);
-            for (int i = 0; i < PATHS.size(); i++) {
+            for (int i = 0; i < (MIXED?PATHS.size():3); i++) {
                 final int path = i;
                 summarize(PATHS.get(i), samples.stream().filter(s -> s.path == path).toList(), seconds);
             }
+            try { assertHealthy(phase,samples); }
+            catch (AssertionError failure) { failures.add(failure); }
         }
 
         private void summarize(String path, List<Sample> samples, double seconds) {
@@ -157,9 +174,23 @@ final class UploadApiLoad implements AutoCloseable {
         }
     }
 
+    static void assertHealthy(String phase, List<Sample> samples) {
+        assertFalse(samples.isEmpty(),phase+" returned no samples");
+        long failed=samples.stream().filter(s->s.status!=200).count();
+        assertEquals(0,failed,phase+" HTTP or I/O failures");
+        for(int i=0;i<(MIXED?PATHS.size():3);i++){
+            final int index=i;
+            var times=samples.stream().filter(s->s.path==index).mapToLong(Sample::nanos).sorted().toArray();
+            if(times.length==0 && !phase.equals("published"))continue;
+            assertTrue(times.length>0,phase+" no samples for "+PATHS.get(i));
+            double p95=percentile(times,0.95);
+            assertTrue(p95<P95_LIMIT,phase+" "+PATHS.get(i)+" p95 "+p95+" ms must be below "+P95_LIMIT+" ms");
+        }
+    }
+
     private static double percentile(long[] sorted, double quantile) {
         return sorted.length == 0 ? Double.NaN : sorted[(int) Math.ceil(quantile * sorted.length) - 1] / 1e6;
     }
 
-    private record Sample(int path, int status, long nanos) { }
+    record Sample(int path, int status, long nanos) { }
 }

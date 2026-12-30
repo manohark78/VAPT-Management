@@ -63,11 +63,15 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
     const onPopState = () => {
       const section = new URLSearchParams(window.location.search).get('section');
       setMobileOpen(false);
-      setActiveSection(section || 'REPORT_SECTIONS');
+      const allowed = section === 'REPORT_SECTIONS'
+        || (section === 'EXECUTIVE' && currentUser && currentUser.role !== 'USER')
+        || (currentUser?.role === 'ADMIN' && (section === 'ADMIN_USERS' || section?.startsWith('CMDB'))) || isReportType(section);
+      if (!allowed) window.history.replaceState(null, '', window.location.pathname);
+      setActiveSection(allowed && section ? section : 'REPORT_SECTIONS');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [currentUser]);
 
   useEffect(() => {
     const requireLogin = () => setCurrentUser(null);
@@ -125,6 +129,10 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
     } catch {
       // ignore
     } finally {
+      window.history.replaceState(null, '', window.location.pathname);
+      setActiveSection('REPORT_SECTIONS');
+      setMobileOpen(false);
+      setChangePasswordOpen(false);
       setCurrentUser(null);
     }
   };
@@ -293,57 +301,7 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
           ) : children ? (
             children
           ) : (
-            <div className="report-card">
-              <h3>Phase 2 — Identity &amp; Security Active</h3>
-              <p className="muted" style={{ marginBottom: '1.25rem' }}>
-                Active Navigation: <strong>{activeSection}</strong>
-              </p>
-
-              <div className="metric-grid" style={{ marginBottom: '1.25rem' }}>
-                <div>
-                  <span>Authenticated As</span>
-                  <strong style={{ fontSize: '1.05rem', wordBreak: 'break-word' }}>{currentUser.email}</strong>
-                  <small className="muted">Role: {currentUser.role} · Status: {currentUser.status}</small>
-                </div>
-
-                <div>
-                  <span>Assigned Scope</span>
-                  <strong style={{ fontSize: '1.05rem' }}>
-                    {currentUser.role === 'ADMIN' || currentUser.role === 'EXECUTIVE' ? 'All report dashboards (read-only)' : `${currentUser.scopes.length} Asset Scope(s)`}
-                  </strong>
-                  <small className="muted">Enforced by backend on every query</small>
-                </div>
-
-                <div>
-                  <span>Security Session</span>
-                  <strong style={{ fontSize: '1.05rem', color: 'var(--color-success)' }}>Active (Session Cookie)</strong>
-                  <small className="muted">CSRF Protection Enabled</small>
-                </div>
-
-                <div>
-                  <span>Audit Logging</span>
-                  <strong style={{ fontSize: '1.05rem' }}>Audit Events Tracked</strong>
-                  <small className="muted">Logins, Lockouts, Scope Updates</small>
-                </div>
-              </div>
-
-              {currentUser.role === 'USER' && (
-                <div className="report-notice">
-                  <h4>Your Permitted Asset/Application Scopes</h4>
-                  {currentUser.scopes.length === 0 ? (
-                    <p className="muted">No manual scopes. Your Owner, CM5 and CM6 mappings still apply.</p>
-                  ) : (
-                    <ul className="cmdb-version-list">
-                      {currentUser.scopes.map((s) => (
-                        <li key={s.id}>
-                          <strong>IP:</strong> {s.ipAddress || 'Any'} | <strong>Application:</strong> {s.applicationName || 'Any'}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </div>
+            <ReportSectionsPage sections={reportSections} onSelect={navigateToSection} />
           )}
         </main>
       </div>

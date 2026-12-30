@@ -2,7 +2,6 @@ package com.company.vapt.finding.service;
 
 import com.company.vapt.finding.entity.Finding;
 import com.company.vapt.finding.entity.FindingEvent;
-import com.company.vapt.finding.entity.FindingComment;
 import com.company.vapt.finding.entity.FindingRemediationAction;
 import com.company.vapt.finding.repository.FindingEventRepository;
 import com.company.vapt.finding.repository.FindingRemediationActionRepository;
@@ -41,23 +40,21 @@ public class FindingWorkspaceService {
     private static final Set<String> SORT_FIELDS = Set.of("observedAt", "sourceRowNumber", "riskRating", "severity",
             "appTag", "applicationName", "ipAddress", "environment");
     private final FindingReadRepository findingReads; private final FindingRemediationActionRepository actions; private final FindingEventRepository events;
-    private final FindingCommentRepository comments;
     private final AppUserRepository users; private final ReportSectionRegistry sections;
     private final PerformanceTimer timer; private final MeterRegistry meters; private final ObjectMapper json=JsonMapper.builder().build();
     public FindingWorkspaceService(FindingReadRepository findingReads, FindingRemediationActionRepository actions, FindingEventRepository events,
-            FindingCommentRepository comments,
             AppUserRepository users, ReportSectionRegistry sections, PerformanceTimer timer, MeterRegistry meters) {
-        this.findingReads=findingReads; this.actions=actions; this.events=events; this.comments=comments; this.users=users; this.sections=sections; this.timer=timer; this.meters=meters;
+        this.findingReads=findingReads; this.actions=actions; this.events=events; this.users=users; this.sections=sections; this.timer=timer; this.meters=meters;
     }
 
-    @Transactional(readOnly=true)
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public PageResponse<FindingRowDto> data(String sectionId, Authentication auth, int page, int size,
             String sort, String direction, String ip, String application, String appTag, String riskRating,
             String compliance, String environment, String query) {
         return data(sectionId,auth,page,size,sort,direction,ip,application,appTag,riskRating,null,compliance,environment,query);
     }
 
-    @Transactional(readOnly=true)
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public PageResponse<FindingRowDto> data(String sectionId, Authentication auth, int page, int size,
             String sort, String direction, String ip, String application, String appTag, String riskRating,
             String severity, String compliance, String environment, String query) {
@@ -74,32 +71,7 @@ public class FindingWorkspaceService {
         // controller separately caps interactive requests at 100 rows.
         Pageable pageable=PageRequest.of(Math.max(0,page),Math.max(1,Math.min(1000,size)));
         long started=System.nanoTime();
-        Page<FindingRowDto> found=findingReads.findCurrentPage(section,user.admin,user.userId,blankToNull(ip),blankToNull(application),blankToNull(appTag),blankToNull(riskRating),blankToNull(compliance),blankToNull(environment),blankToNull(query),blankToNull(severity),property,order,pageable);
-        List<UUID> ids=found.getContent().stream().map(FindingRowDto::findingId).filter(Objects::nonNull).toList();
-        Map<UUID,FindingRemediationAction> latestStatus=new HashMap<>();
-        Map<UUID,FindingRemediationAction> latestDate=new HashMap<>();
-        Map<UUID,FindingComment> latestComments=new HashMap<>();
-        if(!ids.isEmpty()) comments.findLatestActiveByFindingIds(section,ids).forEach(comment -> latestComments.put(comment.getFinding().getId(),comment));
-        Map<String,String> commentActorNames=actorDisplayNames(latestComments.values().stream().map(FindingComment::getActorUserId).toList());
-        if(!ids.isEmpty()) actions.findByFindingIdIn(ids).forEach(a->{
-            UUID id=a.getFinding().getId();
-            if("REMEDIATION_DATE".equals(a.getActionType())) latestDate.merge(id,a,FindingWorkspaceService::newer);
-            else latestStatus.merge(id,a,FindingWorkspaceService::newer);
-        });
-        Page<FindingRowDto> result=found.map(o->{
-            UUID id=o.findingId();
-            FindingRemediationAction status=id==null?null:latestStatus.get(id), date=id==null?null:latestDate.get(id);
-            String statusValue=status==null?null:"ALREADY_REMEDIATED".equals(status.getActionType())?"REMEDIATED":status.getActionType();
-            FindingComment comment=id==null?null:latestComments.get(id);
-            return new FindingRowDto(o.findingId(),o.sourceUid(),o.importBatchId(),o.sourceRowNumber(),
-                    o.classification(),o.lifecycleState(),o.observedAt(),o.type(),o.port(),o.riskScore(),
-                    o.riskRating(),o.complianceStatus(),o.severity(),o.results(),o.targets(),o.displayName(),
-                    o.appTag(),o.ipAddress(),o.applicationName(),o.environment(),o.ownedBy(),o.applicationId(),
-                    o.ownerEmail(),o.cm4(),o.cm5(),o.cm6(),o.planApplicationOwner1(),o.planApplicationOwner2(),
-                    statusValue,date==null?null:date.getSelectedDate(),
-                    comment==null?null:comment.getCommentText(),comment==null?null:commentActorNames.get(comment.getActorUserId()),
-                    comment==null?null:comment.getCreatedAt(),o.sourceValues(),o.asset(),o.publicFacingApplication());
-        });
+        Page<FindingRowDto> result=findingReads.findCurrentPage(section,user.admin,user.userId,blankToNull(ip),blankToNull(application),blankToNull(appTag),blankToNull(riskRating),blankToNull(compliance),blankToNull(environment),blankToNull(query),blankToNull(severity),property,order,pageable);
         duration("data.search.total",section,"SUCCESS",started); meters.counter("data.search.rows","section",section).increment(result.getNumberOfElements());
         return PageResponse.from(result);
     }
@@ -139,7 +111,7 @@ public class FindingWorkspaceService {
         return new DashboardDto(section,now,lifecycle.getOrDefault("OPEN",0L),lifecycle.getOrDefault("CLOSED",0L),null,null,null,risk,complianceCounts,apps,tags,env,scores,severity,remediation,assets,publicFacingCounts);
     }
 
-    @Transactional(readOnly=true)
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String,List<String>> filterOptions(String sectionId, Authentication auth) {
         String section = resolve(sectionId);
         UserContext user = context(auth);
@@ -280,9 +252,6 @@ public class FindingWorkspaceService {
         if(value instanceof OffsetDateTime dateTime) return dateTime.toInstant();
         if(value instanceof java.util.Date date) return date.toInstant();
         return Instant.parse(Objects.toString(value));
-    }
-    private static FindingRemediationAction newer(FindingRemediationAction previous,FindingRemediationAction next) {
-        return previous.getCreatedAt().isAfter(next.getCreatedAt())?previous:next;
     }
     private void requireCommentsEnabled(String section) {
         if(!Set.of("gcp_va","internal_va","wiz_va","verizon_network_pt","verizon_gcp_pt").contains(section))

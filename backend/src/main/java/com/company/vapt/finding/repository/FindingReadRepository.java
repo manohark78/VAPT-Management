@@ -67,7 +67,10 @@ public class FindingReadRepository {
                 + (type == ReportType.appsec_findings_pt ? "f.record_id" : "f.uid") + " as resolved_identity";
     }
 
-    public FindingReadRepository(NamedParameterJdbcTemplate jdbc) {
+    private final io.micrometer.core.instrument.MeterRegistry metrics;
+
+    public FindingReadRepository(NamedParameterJdbcTemplate jdbc, io.micrometer.core.instrument.MeterRegistry metrics) {
+        this.metrics = metrics;
         this.jdbc = jdbc;
     }
 
@@ -88,6 +91,14 @@ public class FindingReadRepository {
         String value=String.join(",",columns.values());
         String sql="select "+metric+" as kind,coalesce("+value+") as label from "+table+
                 " f where f.lifecycle_state='OPEN' "+scope+" group by grouping sets ("+value+") order by label";
+        String buckets=type.name()+"_filter_buckets";
+        if (available(buckets)) {
+            sql = "with visible as materialized (select * from "+buckets+" f where true "+scope+") "
+                    +"select 'applications',application_name as label from visible "
+                    +"union select 'appTags',unnest(tags) from visible "
+                    +"union select 'riskRatings',unnest(risks) from visible "
+                    +"union select 'complianceStatuses',unnest(compliances) from visible order by 2";
+        }
         jdbc.query(sql,params,(org.springframework.jdbc.core.RowCallbackHandler) rs->{
             String label=rs.getString(2);
             if(label!=null && !label.isBlank()) result.get(rs.getString(1)).add(label);
@@ -140,17 +151,22 @@ public class FindingReadRepository {
         var params=filterParams(admin,userId,trim(f.ipAddress()),trim(f.application()),trim(f.appTag()),
                 trim(f.riskRating()),trim(f.severity()),trim(f.compliance()),trim(f.environment()),trim(f.query()));
         String order=orderBy("sourceRowNumber".equals(f.sort())?"sourceRecord.sourceRowNumber":Objects.toString(f.sort(),"observedAt"),f.direction());
-        String sql="select "+findingProjection(t)+", null as batch_classification, "+
-                "case when a.action_type='ALREADY_REMEDIATED' then 'REMEDIATED' else a.action_type end as current_action,"+
-                "d.selected_date,c.comment_text,coalesce(u.full_name,u.email,c.actor_user_id) as author,c.created_at as commented "+
-                "from "+t.name()+"_finding f left join lateral (select action_type from "+t.name()+
+        String sql="select "+findingProjection(t)+", null as batch_classification, "+WORKFLOW_FIELDS
+                +"from "+t.name()+"_finding f "+workflowJoins(t)+dataWhere(t)+order;
+        return new NamedParameterJdbcTemplate(reader).queryForStream(sql,params,(rs,n)->mapFindingRow(rs,true));
+    }
+
+    private static final String WORKFLOW_FIELDS = "case when a.action_type='ALREADY_REMEDIATED' then 'REMEDIATED' else a.action_type end as current_action,"+
+                "d.selected_date,c.comment_text,coalesce(u.full_name,u.email,c.actor_user_id) as author,c.created_at as commented ";
+
+    private static String workflowJoins(ReportType t) {
+        return "left join lateral (select action_type from "+t.name()+
                 "_remediation_action where finding_id=f.id and action_type<>'REMEDIATION_DATE' order by created_at desc,id desc limit 1) a on true "+
                 "left join lateral (select selected_date from "+t.name()+
                 "_remediation_action where finding_id=f.id and action_type='REMEDIATION_DATE' order by created_at desc,id desc limit 1) d on true "+
                 "left join lateral (select actor_user_id,comment_text,created_at from "+t.name()+
                 "_comment where finding_id=f.id and not deleted order by created_at desc,id desc limit 1) c on true "+
-                "left join app_user u on u.id::text=c.actor_user_id "+dataWhere(t)+order;
-        return new NamedParameterJdbcTemplate(reader).queryForStream(sql,params,(rs,n)->mapFindingRow(rs,true));
+                "left join app_user u on u.id::text=c.actor_user_id ";
     }
 
     private static String trim(String value) { return value==null || value.isBlank()?null:value.trim(); }
@@ -161,19 +177,22 @@ public class FindingReadRepository {
         ReportType type = ReportType.valueOf(sectionId);
         String findingTable = type.name() + "_finding";
         String presenceTable = type.name() + "_batch_presence_all";
-        String where = dataWhere(type);
+        boolean unfiltered = java.util.stream.Stream.of(ip,application,appTag,riskRating,severity,compliance,environment,query)
+                .allMatch(Objects::isNull);
+        // Avoid generic plans with eight optional predicates on routine page reads.
+        String where = unfiltered ? "where f.lifecycle_state='OPEN' " +
+                (admin ? "" : "and (" + FindingScope.predicate("f",":userId",":userId") + ") ") : dataWhere(type);
         String orderBy = orderBy(sortBy,direction);
 
         // Page narrow keys first. A history join on the full working set spills on large reports.
         String dataSql = "with page as materialized (select f.id from " + findingTable + " f "
                 + where + orderBy + " limit :limit offset :offset) select " + findingProjection(type)
-                + ", p.classification as batch_classification from page join " + findingTable + " f on f.id=page.id "
-                + "left join " + presenceTable + " p on p.finding_id=f.id and p.batch_id=f.last_seen_batch_id "
-                + orderBy;
-        boolean unfiltered = java.util.stream.Stream.of(ip,application,appTag,riskRating,severity,compliance,environment,query)
-                .allMatch(Objects::isNull);
+                + ", p.classification as batch_classification, " + WORKFLOW_FIELDS + "from page join " + findingTable + " f on f.id=page.id "
+                + "left join lateral (select bp.classification from " + presenceTable
+                + " bp where bp.finding_id=f.id and bp.batch_id=f.last_seen_batch_id limit 1) p on true "
+                + workflowJoins(type) + orderBy;
         String countSql = unfiltered
-                ? "select coalesce(sum(f.n),0) from " + type.name() + "_counts f where f.lifecycle_state='OPEN' and (:admin or "
+                ? "select coalesce(sum(f.n),0) from " + lifecycleSource(type) + "where f.lifecycle_state='OPEN' and (:admin or "
                     + FindingScope.predicate("f",":userId",":userId") + ")"
                 : "select count(*) from " + findingTable + " f " + where;
 
@@ -181,9 +200,11 @@ public class FindingReadRepository {
                 .addValue("limit", pageable.getPageSize())
                 .addValue("offset", pageable.getOffset());
 
-        List<FindingRowDto> content = jdbc.query(dataSql, params, (rs, rowNum) -> mapFindingRow(rs));
+        List<FindingRowDto> content = metrics.timer("data.search.page", "section", sectionId)
+                .record(() -> jdbc.query(dataSql, params, (rs, rowNum) -> mapFindingRow(rs,true)));
         Long total = content.size()<pageable.getPageSize() && (!content.isEmpty() || pageable.getOffset()==0)
-                ? pageable.getOffset()+content.size() : jdbc.queryForObject(countSql, params, Long.class);
+                ? pageable.getOffset()+content.size() : metrics.timer("data.search.count", "section", sectionId)
+                        .record(() -> jdbc.queryForObject(countSql, params, Long.class));
         return new PageImpl<>(content, pageable, total == null ? 0 : total);
     }
 
@@ -199,8 +220,23 @@ public class FindingReadRepository {
                 (rs, n) -> new Object[]{rs.getString(1), rs.getLong(2)});
     }
 
+    // A probe and its subsequent read must see the same version during publication.
+    private boolean available(String table) {
+        Integer isolation=org.springframework.transaction.support.TransactionSynchronizationManager
+                .getCurrentTransactionIsolationLevel();
+        return isolation!=null && isolation>=java.sql.Connection.TRANSACTION_REPEATABLE_READ
+                && Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from "+table+")",Map.of(),Boolean.class));
+    }
+
+    private String lifecycleSource(ReportType type) {
+        String coverage=type.name()+"_coverage_totals";
+        return available(coverage)
+                ? "(select lifecycle_state,ip_address,application_name,owner_email,cm5,cm6,weight as n from "+coverage+") f "
+                : totals(type,null);
+    }
+
     private String totals(ReportType type,String appTag) {
-        // Dashboard reads share a repeatable snapshot. Choose one source up front:
+        // Data and dashboard reads share a repeatable snapshot. Choose one source up front:
         // planning the UNION fallback otherwise starts parallel workers even on a hit.
         if(appTag==null) {
             Integer isolation=org.springframework.transaction.support.TransactionSynchronizationManager
@@ -231,6 +267,11 @@ public class FindingReadRepository {
                 + "sum(f.n) as finding_count from " + totals(type,appTag)
                 + "where f.lifecycle_state='OPEN' and " + dashboardFilterPredicate(false)
                 + "group by grouping sets (" + groupingSets + ") ";
+        String summary=type.name()+"_summary_buckets";
+        if(admin && java.util.stream.Stream.of(application,appTag,riskRating,compliance,environment,asset,publicFacing)
+                .allMatch(Objects::isNull) && available(summary)) {
+            sql="select metric,dimension_value,finding_count from "+summary;
+        }
         long startedNanos = System.nanoTime();
         Map<String, List<Object[]>> result = new LinkedHashMap<>();
         dimensions.forEach(entry -> result.put(entry.getKey(), new ArrayList<>()));
@@ -259,6 +300,14 @@ public class FindingReadRepository {
             String application, String appTag, String riskRating, String compliance, String environment,
             String asset, String publicFacing) {
         ReportType type = ReportType.valueOf(sectionId);
+        if(java.util.stream.Stream.of(application,appTag,riskRating,compliance,environment,asset,publicFacing)
+                .allMatch(Objects::isNull)) {
+            String counts="select f.lifecycle_state,sum(f.n) from "+lifecycleSource(type)
+                    +"where f.lifecycle_state<>'WITHDRAWN' and (:admin or "
+                    +FindingScope.predicate("f",":userId",":userId")+") group by f.lifecycle_state";
+            return jdbc.query(counts,new MapSqlParameterSource("admin",admin).addValue("userId",userId),
+                    (rs,n)->new Object[]{rs.getString(1),rs.getLong(2)});
+        }
         String source=totals(type,appTag);
         String sql = "select f.lifecycle_state, sum(f.n) from " + source
                 + "where f.lifecycle_state<>'WITHDRAWN' and " + dashboardFilterPredicate(false) + " group by f.lifecycle_state";
@@ -464,7 +513,7 @@ public class FindingReadRepository {
 
     private FindingRowDto mapFindingRow(ResultSet rs) throws SQLException { return mapFindingRow(rs,false); }
 
-    private FindingRowDto mapFindingRow(ResultSet rs,boolean export) throws SQLException {
+    private FindingRowDto mapFindingRow(ResultSet rs,boolean includeWorkflow) throws SQLException {
         String rawSourceValues = textValue(rs.getObject("source_values"));
         Map<String, String> sourceMap = parseSourceValues(rawSourceValues);
         Timestamp updatedAt = rs.getTimestamp("updated_at");
@@ -500,11 +549,11 @@ public class FindingReadRepository {
                 rs.getString("cm6"),
                 rs.getString("plan_application_owner_1"),
                 rs.getString("plan_application_owner_2"),
-                export ? rs.getString("current_action") : null,
-                export ? rs.getObject("selected_date",LocalDate.class) : null,
-                export ? rs.getString("comment_text") : null,
-                export ? rs.getString("author") : null,
-                export && rs.getTimestamp("commented")!=null ? rs.getTimestamp("commented").toInstant() : null,
+                includeWorkflow ? rs.getString("current_action") : null,
+                includeWorkflow ? rs.getObject("selected_date",LocalDate.class) : null,
+                includeWorkflow ? rs.getString("comment_text") : null,
+                includeWorkflow ? rs.getString("author") : null,
+                includeWorkflow && rs.getTimestamp("commented")!=null ? rs.getTimestamp("commented").toInstant() : null,
                 sourceMap,
                 rs.getString("asset"),
                 rs.getString("public_facing_application")

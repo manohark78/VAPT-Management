@@ -45,6 +45,7 @@ public class FindingArchivalService {
         for (ReportType type : ReportType.values()) {
             String prefix = type.name();
             String batches = "import_" + prefix + "_batch";
+            boolean refresh = false;
             for (String tableType : ARCHIVABLE_TABLES) {
                 String table = prefix + "_" + tableType;
                 String archive = table + "_archive";
@@ -58,12 +59,21 @@ public class FindingArchivalService {
                 String protectedRowsForDelete = "reconciliation".equals(tableType)
                         ? " and event_type<>'REOPENED' and not exists (select 1 from " + prefix + "_rca rca"
                                 + " where rca.reopen_event_id = " + table + ".id)" : "";
+                // Statement triggers also fire on empty INSERT/DELETE. Keep idle archive runs
+                // from discarding all read models until the next publication.
+                if (!Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from " + table
+                        + " source_rows where " + batchPredicate + protectedRows + ")", Boolean.class, cutoffTimestamp))) {
+                    movedByTable.put(table, 0L);
+                    continue;
+                }
                 int moved = jdbc.update("insert into " + archive + " select source_rows.*, current_timestamp from "
                         + table + " source_rows where " + batchPredicate + protectedRows, cutoffTimestamp);
                 jdbc.update("delete from " + table + " where " + batchPredicate + protectedRowsForDelete, cutoffTimestamp);
                 movedByTable.put(table, (long) moved);
                 total += moved;
+                refresh |= !tableType.equals("finding_change");
             }
+            if (refresh) jdbc.queryForList("select refresh_dashboard_models(?)",prefix);
         }
         log.info("operation=finding.archival event=completed status=SUCCESS cutoff={} retentionDays={} rowsArchived={} tables={}",
                 cutoff, Math.max(1, retentionDays), total, movedByTable);

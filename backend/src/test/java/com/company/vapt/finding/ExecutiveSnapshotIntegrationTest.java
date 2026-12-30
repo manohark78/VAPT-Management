@@ -128,6 +128,46 @@ class ExecutiveSnapshotIntegrationTest {
         assertEquals(7,workspace.data("internal-va",auth,0,25,"observedAt","desc",null,null,null,null,null,null,null,"10.20.0.1").totalElements());
     }
 
+    @Autowired com.company.vapt.finding.repository.ReconciliationTrendRepository trends;
+    @Autowired com.company.vapt.finding.service.FindingArchivalService archival;
+
+    @Test
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    void browseModelsFollowScopeChangesAndFallBackAfterInvalidation() {
+        Long viewer=jdbc.queryForObject("""
+                insert into app_user(email,password_hash,full_name,role,created_at,updated_at)
+                values ('viewer@test.invalid','unused','Viewer','USER',now(),now()) returning id
+                """,Long.class);
+        UUID batch=publish("internal_va",first);
+        for(int i=1;i<=3;i++) {
+            UUID id=finding("internal_va",batch,"OPEN",null);
+            jdbc.update("update internal_va_finding set ip_address=?,app_tag=?,owner_email=?,cm5=? where id=?",
+                    "10.0.0."+i,"tag"+i,i<3?"viewer@test.invalid":null,i==1?"Viewer":null,id);
+            jdbc.update("insert into internal_va_batch_presence(finding_id,batch_id,classification) values(?,?,'NEW')",id,batch);
+        }
+        var type=com.company.vapt.report.domain.ReportType.internal_va;
+        var ids=java.util.List.of(batch);
+        var live=trends.findByBatches(type,ids,false,viewer);
+        assertEquals(2,live.get(batch).openFindings());
+        jdbc.queryForList("select refresh_dashboard_models('internal_va')");
+        assertEquals(3,jdbc.queryForObject("select sum(n) from internal_va_trend_buckets",Integer.class));
+        assertEquals(live,trends.findByBatches(type,ids,false,viewer));
+        archival.archiveOldSnapshots();
+        archival.archiveOldSnapshots();
+        assertEquals(3,jdbc.queryForObject("select count(*) from internal_va_batch_presence_archive",Integer.class));
+        assertEquals(3,jdbc.queryForObject("select sum(n) from internal_va_trend_buckets",Integer.class));
+        assertEquals(live,trends.findByBatches(type,ids,false,viewer));
+        assertEquals(3,trends.findByBatches(type,ids,true,viewer).get(batch).newFindings());
+        assertEquals(java.util.List.of("tag1","tag2"),reads.filterOptions("internal_va",false,viewer).get("appTags"));
+        jdbc.update("insert into user_scope(user_id,application_name,created_at) values(?,'Portal',now())",viewer);
+        assertEquals(3,trends.findByBatches(type,ids,false,viewer).get(batch).openFindings());
+        assertEquals(3,reads.filterOptions("internal_va",false,viewer).get("appTags").size());
+        jdbc.update("delete from user_scope where user_id=?",viewer);
+        jdbc.update("update internal_va_finding set owner_email=null,cm5=null");
+        assertTrue(trends.findByBatches(type,ids,false,viewer).isEmpty());
+        assertTrue(reads.filterOptions("internal_va",false,viewer).get("appTags").isEmpty());
+    }
+
     private final LocalDate first=LocalDate.of(2022,2,1);
     private UUID publish(String section,LocalDate day) {
         UUID id=UUID.randomUUID();
@@ -144,6 +184,31 @@ class ExecutiveSnapshotIntegrationTest {
                 id,id.toString(),batch,batch,state,exposed);
         return id;
     }
+    @Test @WithMockUser(username="manohar.kaloni@transunion.com",roles="ADMIN")
+    void dataPageReturnsLatestActiveWorkflowWithoutExpandingHistory() {
+        UUID id=finding("internal_va",publish("internal_va",first),"OPEN",null);
+        jdbc.update("""
+            insert into internal_va_remediation_action(id,finding_id,action_type,selected_date,actor_user_id,created_at)
+            values(gen_random_uuid(),?,'FALSE_POSITIVE_RAISED',null,'1',now()-interval '2 days'),
+                  (gen_random_uuid(),?,'ALREADY_REMEDIATED',null,'1',now()-interval '1 day'),
+                  (gen_random_uuid(),?,'REMEDIATION_DATE',?,'1',now())
+            """,id,id,id,first.plusDays(10));
+        jdbc.update("""
+            insert into internal_va_comment(id,finding_id,ip_address,application_name,app_tag,comment_text,
+                    actor_user_id,created_at,updated_at,deleted,version)
+            select gen_random_uuid(),?,'10.0.0.1','Portal','tag','comment '||i,'1',
+                   now()+i*interval '1 second',now(),i=3,0 from generate_series(1,3) i
+            """,id);
+        var auth=SecurityContextHolder.getContext().getAuthentication();
+        var rows=workspace.data("internal-va",auth,0,25,"observedAt","desc",null,null,null,null,null,null,null,null).content();
+        assertEquals(1,rows.size());
+        var row=rows.getFirst();
+        assertEquals("REMEDIATED",row.remediationAction());
+        assertEquals(first.plusDays(10),row.remediationDate());
+        assertEquals("comment 2",row.latestCommentText());
+        assertNotNull(row.latestCommentCreatedAt());
+    }
+
     @Test @WithMockUser(roles="USER")
     void deniesAggregateAccess() {
         assertThrows(AccessDeniedException.class,()->ppt.overview(null,null));

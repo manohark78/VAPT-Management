@@ -1,6 +1,6 @@
 # PostgreSQL index register
 
-Updated from the clean PostgreSQL 18.7 V25 inventory for migrations V26 and V27. The 520 public-schema indexes across 153 indexed tables include 129 primary keys, 106 other unique indexes and 285 ordinary indexes. By access method there are 514 B-trees and six GIN indexes.
+Updated from the clean PostgreSQL 18.7 V25 inventory through migration V29. The 520 public-schema indexes across 153 indexed tables include 129 primary keys, 106 other unique indexes and 285 ordinary indexes. By access method there are 514 B-trees and six GIN indexes.
 
 The secondary identity index excludes nulls (UID in AppSec, Record Id elsewhere). The primary identity remains a full unique B-tree.
 
@@ -55,7 +55,7 @@ See [every physical index and its SQL](postgresql-indexes.csv) or the [architect
 | `idx_{s}_app_lower` | 6 | INDEX | Match application names case-insensitively. |
 | `idx_{s}_batch_active` | 6 | INDEX | Find the active report and its completion time. |
 | `idx_{s}_batch_created` | 6 | INDEX | List imports by creation time. |
-| `idx_{s}_batch_presence_archive_batch` | 6 | INDEX | Retrieve archived presence by batch. |
+| `idx_{s}_presence_archive_page` | 6 | INDEX | Retrieve archived presence by batch and finding for Data pages. |
 | `idx_{s}_batch_presence_archive_time` | 6 | INDEX | Select archived presence by archive time. |
 | `idx_{s}_batch_report_timeline` | 6 | INDEX | Retrieve report versions by status, date, completion time and ID. |
 | `idx_{s}_batch_stage_batch` | 6 | INDEX | Load the stage history of a batch. |
