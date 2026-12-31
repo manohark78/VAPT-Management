@@ -96,7 +96,7 @@ public class PowerPointExportService {
             Map<ReportType,Report> reports=snapshot.reports();
             String cutoff=TimezoneUtils.convertUtcToIst(snapshot.overview().asOf());
             lifecycle(deck,snapshot.overview());
-            accountability(deck,snapshot.overview());
+            accountability(deck,snapshot);
             Report internal=reports.get(ReportType.internal_va);
             internalOverview(deck,internal,cutoff);
             for(String group:ASSETS) asset(deck,internal,group,cutoff);
@@ -106,7 +106,7 @@ public class PowerPointExportService {
                 summary(deck,reports.get(t),t.getDisplayName(),cutoff);
             summary(deck,reports.get(ReportType.appsec_findings_pt),"AppSec PT",cutoff);
             for(Report r:reports.values()) if(r.type!=ReportType.appsec_findings_pt) details(deck,r,cutoff);
-            gaps(deck,snapshot.overview());
+            gaps(deck,snapshot);
             deck.write(output);
             output.flush();
             String batches=reports.values().stream().filter(r->r.batch!=null).map(r->r.type+"="+r.batch.id()).collect(java.util.stream.Collectors.joining(","));
@@ -168,7 +168,7 @@ public class PowerPointExportService {
         if(report.batch==null)return;
         Counts c=report.current;
         List<String[]> rows=new java.util.ArrayList<>();
-        for(Owner o:c.allOwners()) rows.add(new String[]{o.name(),formatNum(o.open()),formatNum(o.open()-o.unanswered()),
+        for(Owner o:c.allOwners()) rows.add(new String[]{displayOwner(o),formatNum(o.open()),formatNum(o.open()-o.unanswered()),
                 formatNum(o.unanswered()),formatNum(o.missed()),formatNum(o.out())});
         if(c.missingOwner>0) rows.add(new String[]{"Unidentified",formatNum(c.missingOwner),
                 formatNum(c.missingOwner-c.unmappedUnanswered),formatNum(c.unmappedUnanswered),formatNum(c.unmappedMissed),formatNum(c.unmappedOut)});
@@ -181,7 +181,8 @@ public class PowerPointExportService {
         }
     }
 
-    private void accountability(XMLSlideShow deck,Overview o) {
+    private void accountability(XMLSlideShow deck,Snapshot snapshot) {
+        Overview o=snapshot.overview();
         XSLFSlide slide=newStyledSlide(deck,"Accountability across reports",asOf(o));
         drawCard(slide,30,90,442,378);
         drawCard(slide,486,90,444,378);
@@ -190,7 +191,7 @@ public class PowerPointExportService {
                 new String[]{s.name(),formatNum(s.open()),formatNum(s.unanswered()),rate(s.open()-s.unanswered(),s.open())}).toArray(String[][]::new);
         drawTable(slide,42,145,418,271,new String[]{"Report","Open","No response","Response"},rows);
         text(slide,498,104,417,22,"Top five owners with outstanding updates",13,true,SLATE_DARK);
-        String[][] gaps=o.owners().stream().map(a->new String[]{truncate(a.name(),24),formatNum(a.unanswered()),
+        String[][] gaps=o.owners().stream().map(a->new String[]{truncate(snapshot.displayName(a),24),formatNum(a.unanswered()),
                 formatNum(a.reportsWithoutResponse()),formatNum(a.missed())}).toArray(String[][]::new);
         if(gaps.length>0) drawTable(slide,498,145,419,240,new String[]{"Owner","No response","Reports","Missed"},gaps);
         else text(slide,498,145,400,28,"No mapped owner gaps in the published data.",10,false,MUTED);
@@ -198,15 +199,38 @@ public class PowerPointExportService {
         text(slide,34,483,895,37,"A response is a date, validation request or false-positive action since the latest reopening. Missing mappings appear on the final slide.",10,false,MUTED);
     }
 
-    private void gaps(XMLSlideShow deck,Overview o) {
-        XSLFSlide slide=newStyledSlide(deck,"Unidentified mappings on open findings",asOf(o));
-        drawCard(slide,30,92,900,365);
-        String[][] rows=o.sections().stream().map(s->s.batch()==null?new String[]{s.name(),"—","—","—","—","—","—"}:
-                new String[]{s.name(),date(s.batch()),formatNum(s.unidentified()),formatNum(s.missingOwner()),
-                        formatNum(s.missingCm5()),formatNum(s.missingCm6()),formatNum(s.missingApplication())}).toArray(String[][]::new);
-        drawTable(slide,45,120,870,Math.min(300,42*(rows.length+1)),
-                new String[]{"Report","Scan date","Any gap","Owner email","CM5","CM6","Application"},rows);
-        text(slide,42,462,872,52,"Any gap counts each open finding once. Other columns overlap. AppSec uses the primary owner's email mapping. A dash means no published scan.",11,false,MUTED);
+    private static String displayOwner(Owner owner) {
+        return owner.name().contains("@") ? "Name unavailable" : owner.name();
+    }
+
+    private void gaps(XMLSlideShow deck,Snapshot snapshot) {
+        List<String[]> rows=new java.util.ArrayList<>();
+        long total=0;
+        for (Report report:snapshot.reports().values()) {
+            if(report.batch==null) continue;
+            long mapped=report.gaps.values().stream().mapToLong(Long::longValue).sum();
+            if(mapped!=report.current.unidentified) throw new IllegalStateException("Mapping breakdown does not balance");
+            total+=mapped;
+            report.gaps.forEach((gap,count)->rows.add(new String[]{report.type.getDisplayName(),
+                    gap.application(),gap.owner(),gap.cm5(),gap.cm6(),formatNum(count)}));
+        }
+        int perPage=8;
+        int pages=Math.max(1,(rows.size()+perPage-1)/perPage);
+        for(int page=0;page<pages;page++) {
+            XSLFSlide slide=newStyledSlide(deck,"Unidentified mappings on open findings",asOf(snapshot.overview()));
+            if(rows.isEmpty()) {
+                text(slide,40,150,880,80,snapshot.reports().values().stream().noneMatch(r->r.batch!=null)
+                        ? "No published reports at this cutoff." : "No gaps in the published reports.",15,true,SLATE_DARK);
+                return;
+            }
+            int start=page*perPage,end=Math.min(rows.size(),start+perPage);
+            drawTable(slide,30,95,900,39*(end-start+1),
+                    new String[]{"Report","Application","Owner","CM5","CM6","Open findings"},
+                    rows.subList(start,end).toArray(String[][]::new));
+            text(slide,36,461,888,46,formatNum(total)+" open findings with missing mappings across published reports. "
+                    +"Each row groups findings with the same mapping. AppSec uses Primary Owner.   "
+                    +(page+1)+" / "+pages,10,true,SLATE_DARK);
+        }
     }
 
     private void internalOverview(XMLSlideShow deck,Report r,String cutoff) {
@@ -287,7 +311,7 @@ public class PowerPointExportService {
         text(slide,648,210,271,24,"Top five owners by open findings",11,true,SLATE_DARK);
         addBarChart(slide,40,241,271,187,"severity",c.severity);
         addBarChart(slide,344,241,271,187,"response",c.status);
-        String[][] ownerRows=c.leaders().stream().map(o->new String[]{truncate(o.name(),22),formatNum(o.open()),formatNum(o.out()),formatNum(o.unanswered())}).toArray(String[][]::new);
+        String[][] ownerRows=c.leaders().stream().map(o->new String[]{truncate(displayOwner(o),22),formatNum(o.open()),formatNum(o.out()),formatNum(o.unanswered())}).toArray(String[][]::new);
         if(ownerRows.length==0) text(slide,648,253,271,44,"No mapped owners.",10,false,MUTED);
         else drawTable(slide,647,243,274,175,new String[]{"Owner","Open","Out","No reply"},ownerRows);
         String extra=formatNum(c.missed)+" missed dates.";
@@ -333,9 +357,10 @@ public class PowerPointExportService {
         table.setAnchor(new Rectangle2D.Double(x, y, w, h));
         double first = "Owner".equals(headers[0]) ? (w<300?0.42:0.39)*w : "Report".equals(headers[0]) ? (w<500?0.39:0.265)*w : 0.23*w;
         double colW = (w-first)/(headers.length-1);
+        boolean mappingTable=headers.length==6 && "Application".equals(headers[1]);
         for(int r=0;r<=rows.length;r++) table.setRowHeight(r,h/(rows.length+1));
         for (int c = 0; c < headers.length; c++) {
-            table.setColumnWidth(c,c==0?first:colW);
+            table.setColumnWidth(c,mappingTable ? new double[]{155,185,170,145,145,100}[c] : (c==0?first:colW));
             XSLFTableCell cell = table.getCell(0, c);
             cell.setFillColor(TEAL);
             setCellText(cell, headers[c], w<300?7:9, true, Color.WHITE, c == 0 ? TextParagraph.TextAlign.LEFT : TextParagraph.TextAlign.CENTER);

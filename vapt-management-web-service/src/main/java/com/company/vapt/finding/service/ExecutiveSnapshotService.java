@@ -38,11 +38,23 @@ public class ExecutiveSnapshotService {
                           Long open, Long closed, Long unanswered, Long missed, Long unidentified, Long missingOwner, Long missingCm5, Long missingCm6, Long missingApplication,
                           Map<String,Long> severity) {}
     public record Owner(String name, long open, long unanswered, long missed, long out, int reportsWithoutResponse) {}
-    public record Snapshot(Overview overview, Map<ReportType,Report> reports) {}
+    public record Snapshot(Overview overview, Map<ReportType,Report> reports) {
+        String displayName(Owner owner) {
+            return reports.values().stream().map(r->r.current.owners.get(owner.name()))
+                    .filter(Objects::nonNull).map(stats->stats.displayName).filter(Objects::nonNull)
+                    .min(String::compareTo).orElse("Name unavailable");
+        }
+    }
     private static final class OwnerStats {
         long open, unanswered, missed, out;
         int reports;
-        Owner owner(String name) { return new Owner(name,open,unanswered,missed,out,reports); }
+        String displayName;
+        void remember(String candidate) {
+            // Keep grouping by email. Resolve inconsistent spellings deterministically.
+            if(candidate!=null && !UNKNOWN.equals(candidate) && (displayName==null || candidate.compareTo(displayName)<0))
+                displayName=candidate;
+        }
+        Owner owner(String email) { return new Owner(displayName==null?email:displayName,open,unanswered,missed,out,reports); }
     }
 
     static final class Counts {
@@ -67,10 +79,10 @@ public class ExecutiveSnapshotService {
                 if(row.missed) unmappedMissed+=count;
                 if(row.sla==1) unmappedOut+=count;
             }
-            if(row.cm5Missing) missingCm5+=count;
-            if(row.cm6Missing) missingCm6+=count;
-            if(row.appMissing) missingApplication+=count;
-            if(row.owner.equals(UNKNOWN) || row.cm5Missing || row.cm6Missing || row.appMissing) unidentified+=count;
+            if(UNKNOWN.equals(row.cm5)) missingCm5+=count;
+            if(UNKNOWN.equals(row.cm6)) missingCm6+=count;
+            if(UNKNOWN.equals(row.application)) missingApplication+=count;
+            if(row.hasGap()) unidentified+=count;
             if(row.sla == 0) within+=count;
             if(row.sla == 1) out+=count;
             byEnvironment.computeIfAbsent(row.environment,k->new long[3])[row.sla]+=count;
@@ -79,6 +91,7 @@ public class ExecutiveSnapshotService {
             status.merge(row.status,count,Long::sum);
             if(!row.owner.equals(UNKNOWN)) {
                 OwnerStats owner = owners.computeIfAbsent(row.owner,k->new OwnerStats());
+                owner.remember(row.displayName);
                 owner.open+=count;
                 if(row.noResponse) owner.unanswered+=count;
                 if(row.missed) owner.missed+=count;
@@ -86,7 +99,10 @@ public class ExecutiveSnapshotService {
             }
         }
     }
+    record MappingGap(String application,String owner,String cm5,String cm6) {}
     static final class Report {
+        final Map<MappingGap,Long> gaps = new TreeMap<>(Comparator.comparing(MappingGap::application)
+                .thenComparing(MappingGap::owner).thenComparing(MappingGap::cm5).thenComparing(MappingGap::cm6));
         final ReportType type;
         final Batch batch, baseline;
         final Counts current = new Counts(), previous = new Counts();
@@ -173,6 +189,7 @@ public class ExecutiveSnapshotService {
             }
             report.current.owners.forEach((key,value)->{
                 OwnerStats total = totals.computeIfAbsent(key,k->new OwnerStats());
+                // Keep overview identities stable. Only the deck resolves them to names.
                 total.open+=value.open;
                 total.unanswered+=value.unanswered;
                 total.missed+=value.missed;
@@ -189,9 +206,27 @@ public class ExecutiveSnapshotService {
         return value.trim();
     }
 
-    private record Row(String owner, boolean cm5Missing, boolean cm6Missing, boolean appMissing,
+    private static String person(String value) {
+        String name=clean(value);
+        return name.chars().anyMatch(Character::isLetter) ? name : UNKNOWN;
+    }
+    private static String ownerName(String value) {
+        String name=person(value);
+        return name.contains("@") ? UNKNOWN : name;
+    }
+
+    private record Row(String owner, String displayName, String cm5, String cm6, String application,
                        String severity, String environment, String group, String status, boolean noResponse,
-                       boolean missed, int sla) {}
+                       boolean missed, int sla) {
+        boolean hasGap() {
+            return UNKNOWN.equals(owner)||UNKNOWN.equals(cm5)||UNKNOWN.equals(cm6)||UNKNOWN.equals(application);
+        }
+        MappingGap gap() {
+            String label=UNKNOWN.equals(displayName) ? (UNKNOWN.equals(owner)?UNKNOWN:"Name unavailable") : displayName;
+            if(UNKNOWN.equals(owner) && !UNKNOWN.equals(displayName)) label+=" (email missing)";
+            return new MappingGap(application,label,cm5,cm6);
+        }
+    }
     private static String responseStatus(String action,boolean missed) {
         return switch(action==null?"":action) {
             case "FALSE_POSITIVE_RAISED" -> "FP requested";
@@ -202,7 +237,7 @@ public class ExecutiveSnapshotService {
         };
     }
 
-    private static Row row(ResultSet r,LocalDate date,Instant at) throws SQLException {
+    private static Row row(ResultSet r,LocalDate date,Instant at,ReportType type) throws SQLException {
         String owner = clean(r.getString("owner_email"));
         if(!owner.contains("@")) owner=UNKNOWN;
         else owner=owner.toLowerCase(Locale.ROOT);
@@ -221,16 +256,18 @@ public class ExecutiveSnapshotService {
             case "OUT OF SLA","OOS","OUTSIDE SLA" -> 1;
             default -> 2;
         };
-        if(dueAt!=null) {
-            try { sla=OffsetDateTime.parse(dueAt.replace(' ','T')).toInstant().isBefore(at)?1:0; }
+        if(sla==2 && dueAt!=null) {
+            try { sla=OffsetDateTime.parse(dueAt.replace(' ','T').replaceFirst("([+-][0-9]{2})$","$1:00")).toInstant().isBefore(at)?1:0; }
             catch(DateTimeException ignored) { /* Never guess an offset for a legacy timestamp. */ }
         }
-        return new Row(owner, UNKNOWN.equals(clean(r.getString("cm5"))), UNKNOWN.equals(clean(r.getString("cm6"))),
-                UNKNOWN.equals(clean(r.getString("application_name"))),severity,clean(r.getString("environment")),
+        String name=ownerName(r.getString(type==ReportType.appsec_findings_pt?"primary_owner":"owned_by"));
+        if(UNKNOWN.equals(name) && type==ReportType.appsec_findings_pt) name=ownerName(r.getString("owned_by"));
+        return new Row(owner,name,person(r.getString("cm5")),person(r.getString("cm6")),
+                clean(r.getString("application_name")),severity,clean(r.getString("environment")),
                 group,status,"No response".equals(status),missed,sla);
     }
 
-    private static final List<String> DIMENSIONS=List.of("owner_email","cm5","cm6","application_name","environment",
+    private static final List<String> DIMENSIONS=List.of("owner_email","owned_by","primary_owner","cm5","cm6","application_name","environment",
             "asset","sla_due_at","compliance_status","severity","risk_rating");
 
     private void scan(Report report,Instant at,boolean prior,boolean historical,Set<UUID> cohort,ReportExportService.Filters filters,Instant base) {
@@ -332,7 +369,8 @@ public class ExecutiveSnapshotService {
                 total.remaining+=retained;
                 return;
             }
-            Row row=row(rs,day,at);
+            Row row=row(rs,day,at,report.type);
+            if (!prior && row.hasGap()) report.gaps.merge(row.gap(),count,Long::sum);
             total.record(row,count,retained);
             if(report.type==ReportType.internal_va)
                 (prior?report.priorGroups:report.groups).computeIfAbsent(row.group,k->new Counts()).record(row,count,retained);
@@ -364,14 +402,14 @@ public class ExecutiveSnapshotService {
         MapSqlParameterSource params=new MapSqlParameterSource("at",Timestamp.from(at));
         Counts totals=report.current;
         String sql="""
-            select *,null::text as environment,null::text as asset,
+            select *,null::text as environment,null::text as asset,null::text as primary_owner,null::text as owned_by,
                    null::text as action_type,null::date as selected_date
             from %s_overview_totals where published
             """.formatted(s);
         jdbc.query(sql,params,(RowCallbackHandler) r->{
             long weight=r.getLong("weight"), baseline=r.getLong("prior_open");
             report.previous.open+=baseline;
-            if("OPEN".equals(r.getString("lifecycle_state"))) totals.record(row(r,day,at),weight,baseline);
+            if("OPEN".equals(r.getString("lifecycle_state"))) totals.record(row(r,day,at,report.type),weight,baseline);
             else totals.closed+=weight;
         });
         if(totals.open+totals.closed==0) return false;

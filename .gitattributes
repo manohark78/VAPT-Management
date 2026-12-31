@@ -1,0 +1,14 @@
+# Store and check out text consistently, including generated web assets.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary
+*.pptx binary
+*.xlsx binary
+*.xls binary
+*.jar binary
+*.pdf binary

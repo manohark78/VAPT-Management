@@ -51,7 +51,7 @@ public class ReportExportService {
             List<String> columns=dataColumns(section);
             int fixedColumns=columns.size();
             Set<String> known=new HashSet<>(columns);
-            known.addAll(List.of("Display Name","AppTag","AppTags","AppTags/Findings",
+            known.addAll(List.of("Due date (UTC)","Due Date (UTC)","Due Date","Due date","Display Name","AppTag","AppTags","AppTags/Findings",
                     "IP or Url","Pen test number","Detailed Finding Description","Title","Severity","Hostname"));
             List<Integer> sheetRows=new ArrayList<>();
             int sheetNumber=1;
@@ -122,11 +122,11 @@ public class ReportExportService {
             return columns;
         }
         List<String> source= new ArrayList<>("internal_va".equals(section)
-                ? List.of("Display name","Type","Risk Score","Risk Rating","Compliance Status","Date Created (UTC)",
+                ? List.of("Display name","Type","Risk Score","Risk Rating","Compliance Status","Date Created (UTC)","Due date (UTC)",
                     "Targets","IP Address","Results","UID","Asset","Environment","Tu_AppName","AppTags/Findings",
                     "OwnedBy","Email","CM4","CM5","CM6","First found (UTC)","Last found (UTC)","Reintroduced date",
                     "Public Facing Application","Application ID","Plan Application Owner 1","Plan Application Owner 2")
-                : List.of("Display name","Type","Risk Score","Risk Rating","Compliance Status","Date Created (UTC)",
+                : List.of("Display name","Type","Risk Score","Risk Rating","Compliance Status","Date Created (UTC)","Due date (UTC)",
                     "Targets","IP Address","Results","UID","Environment","Tu_AppName","AppTags","OwnedBy","Email",
                     "CM4","CM5","CM6","First found (UTC)","Last found (UTC)","Reintroduced date",
                     "Public Facing Application","Application ID","Plan Application Owner 1","Plan Application Owner 2"));
@@ -144,6 +144,7 @@ public class ReportExportService {
         values.put("Risk Rating",source.getOrDefault("Risk Rating",finding.riskRating()));
         values.put("Compliance Status",source.getOrDefault("Compliance Status",finding.complianceStatus()));
         values.put("Date Created (UTC)",source.get("Date Created (UTC)"));
+        values.put("Due date (UTC)",source.getOrDefault("Due date (UTC)",source.getOrDefault("Due Date (UTC)",source.getOrDefault("Due Date",source.get("Due date")))));
         values.put("Targets",source.getOrDefault("Targets",finding.targets()));
         values.put("IP Address",fallback(finding.ipAddress(),"Unidentified"));
         values.put("Results",source.getOrDefault("Results",finding.results()));

@@ -38,21 +38,23 @@ class ReportSourceExportTest {
 
     @Test void newColumnAfterStreamingWindowIsInHeaderAndData() throws Exception {
         var existing = finding(Map.of("UID","F-1","AppTag","Application"));
-        var last = finding(Map.of("UID","F-2","Scanner Ref","=late"));
+        var last = finding(Map.of("UID","F-2","Scanner Ref","=late","Due date (UTC)","2027-02-01"));
         try (var workbook = export(Stream.concat(Stream.generate(() -> existing).limit(105),Stream.of(last)))) {
             var data = workbook.getSheet("Data");
             assertEquals(107,data.getPhysicalNumberOfRows());
-            assertEquals("Scanner Ref",data.getRow(0).getCell(31).getStringCellValue());
-            assertNull(data.getRow(1).getCell(31));
-            assertEquals("'=late",data.getRow(106).getCell(31).getStringCellValue());
-            assertEquals("A1:AF107",data.getCTWorksheet().getAutoFilter().getRef());
+            assertEquals("Due date (UTC)",data.getRow(0).getCell(8).getStringCellValue());
+            assertEquals("2027-02-01",data.getRow(106).getCell(8).getStringCellValue());
+            assertEquals("Scanner Ref",data.getRow(0).getCell(32).getStringCellValue());
+            assertNull(data.getRow(1).getCell(32));
+            assertEquals("'=late",data.getRow(106).getCell(32).getStringCellValue());
+            assertEquals("A1:AG107",data.getCTWorksheet().getAutoFilter().getRef());
         }
     }
 
     @Test void standardWorkbookKeepsExistingHeaderAndEmptyExportIsValid() throws Exception {
         try (var workbook = export(Stream.empty())) {
             var header = workbook.getSheet("Data").getRow(0);
-            assertEquals(31,header.getLastCellNum());
+            assertEquals(32,header.getLastCellNum());
             assertEquals("IP Address",header.getCell(0).getStringCellValue());
         }
     }

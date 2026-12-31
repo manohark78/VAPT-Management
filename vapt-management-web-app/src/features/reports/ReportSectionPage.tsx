@@ -237,6 +237,7 @@ function outputValue(finding: Finding, column: string): string {
         Severity: source.Severity || finding.severity,
         'Detailed Finding Description': source['Detailed Finding Description'],
         'Date Created (UTC)': source['Date Created (UTC)'],
+        'Due date (UTC)': source['Due date (UTC)'] ?? source['Due Date (UTC)'] ?? source['Due Date'],
         'First found (UTC)': source['First found (UTC)'],
         'Last found (UTC)': source['Last found (UTC)'],
         'Reintroduced date': source['Reintroduced date'],

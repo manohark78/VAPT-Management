@@ -209,7 +209,7 @@ class ImportControllerIntegrationTest {
     // Helper: build a valid CSV multipart file
     // ---------------------------------------------------------------------------
     private MockMultipartFile csvFile(String paramName) {
-        byte[] content = ("UID,Targets,Display Name,Risk Rating,Hostname,Severity\n001,server1,Finding-"+UUID.randomUUID()+",High,server1,HIGH\n002,server2,Finding-"+UUID.randomUUID()+",Medium,server2,MEDIUM\n").getBytes();
+        byte[] content = ("UID,Targets,Display Name,Risk Rating,Hostname,Severity,Due date (UTC)\n001,server1,Finding-"+UUID.randomUUID()+",High,server1,HIGH,2027-03-04 16:25:00\n002,server2,Finding-"+UUID.randomUUID()+",Medium,server2,MEDIUM,\n").getBytes();
         return new MockMultipartFile(paramName, "findings.csv", "text/csv", content);
     }
 
@@ -364,6 +364,9 @@ class ImportControllerIntegrationTest {
         assertEquals(uploadMetricBefore + 1, metricCount("import.upload", "UPLOAD", "SUCCESS"));
         assertEquals(apiMetricBefore + 1, metricCount("api.request", "HTTP", "SUCCESS"));
         assertEquals(0, reportImportRecordRepository.countByImportBatchId(batchId));
+        assertEquals(java.time.Instant.parse("2027-03-04T16:25:00Z"),jdbc.queryForObject(
+                "select sla_due_at from gcp_va_finding where uid='001'",java.sql.Timestamp.class).toInstant());
+        assertNull(jdbc.queryForObject("select sla_due_at from gcp_va_finding where uid='002'",java.sql.Timestamp.class));
         assertEquals(2, jdbc.queryForObject("select count(*) from gcp_va_finding where uid in ('001','002')", Integer.class));
         assertTrue(importBatchStageRepository.findByBatchIdOrderByIdAsc(batchId).stream()
                 .anyMatch(stage -> "ENRICHING".equals(stage.getStage()) && stage.getStatus().name().equals("COMPLETED")));

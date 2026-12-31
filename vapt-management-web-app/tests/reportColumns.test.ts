@@ -4,13 +4,13 @@ import { APPSEC_COLUMNS, GENERAL_COLUMNS, INTERNAL_COLUMNS, reportColumnsForSect
 
 test('final output columns retain the exact approved order and counts', () => {
   assert.deepEqual(INTERNAL_COLUMNS, [
-    'Display name', 'Type', 'Risk Score', 'Risk Rating', 'Compliance Status', 'Date Created (UTC)', 'Targets',
+    'Display name', 'Type', 'Risk Score', 'Risk Rating', 'Compliance Status', 'Date Created (UTC)', 'Due date (UTC)', 'Targets',
     'IP Address', 'Results', 'UID', 'Asset', 'Environment', 'Tu_AppName', 'AppTags/Findings', 'OwnedBy', 'Email',
     'CM4', 'CM5', 'CM6', 'First found (UTC)', 'Last found (UTC)', 'Reintroduced date',
     'Public Facing Application', 'Application ID', 'Plan Application Owner 1', 'Plan Application Owner 2',
   ]);
   assert.deepEqual(GENERAL_COLUMNS, [
-    'Display name', 'Type', 'Risk Score', 'Risk Rating', 'Compliance Status', 'Date Created (UTC)', 'Targets',
+    'Display name', 'Type', 'Risk Score', 'Risk Rating', 'Compliance Status', 'Date Created (UTC)', 'Due date (UTC)', 'Targets',
     'IP Address', 'Results', 'UID', 'Environment', 'Tu_AppName', 'AppTags', 'OwnedBy', 'Email', 'CM4', 'CM5', 'CM6',
     'First found (UTC)', 'Last found (UTC)', 'Reintroduced date', 'Public Facing Application', 'Application ID',
     'Plan Application Owner 1', 'Plan Application Owner 2',
@@ -18,8 +18,8 @@ test('final output columns retain the exact approved order and counts', () => {
   assert.deepEqual(APPSEC_COLUMNS, [
     'Record Id', 'Primary Owner', 'Email', 'Title', 'Severity', 'Detailed Finding Description', 'CM4', 'CM5', 'CM6',
   ]);
-  assert.equal(INTERNAL_COLUMNS.length, 26);
-  assert.equal(GENERAL_COLUMNS.length, 25);
+  assert.equal(INTERNAL_COLUMNS.length, 27);
+  assert.equal(GENERAL_COLUMNS.length, 26);
   assert.equal(APPSEC_COLUMNS.length, 9);
 });
 

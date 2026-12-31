@@ -320,10 +320,9 @@ public class FindingReconciliationWorker {
             Map<String, Object> ownerEmailMapping = enriched.get("ownerEmailMapping") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
             Map<String, Object> inventory = enriched.get("applicationInventory") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
             String rating = fields.get("Risk Rating");
-            // No approved source date is defined for SLA calculations yet. Persist no fabricated due date.
-            Instant dueAt = null;
             String asset = string(enriched.get("asset"));
             boolean appsecReport = ReportType.appsec_findings_pt.name().equals(source.getImportBatch().getReportSection().getId());
+            Instant dueAt = appsecReport ? null : ReportDueDate.parse(fields.get("Due date (UTC)"));
             String publicFacing = appsecReport ? fields.get("Public Facing Application")
                     : string(server.get("Public Facing Application"));
             if (publicFacing == null && !appsecReport)

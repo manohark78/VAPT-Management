@@ -61,6 +61,8 @@ public class ReportFileParser {
             Map.entry("compliance status", "Compliance Status"),
             Map.entry("date created (utc)", "Date Created (UTC)"),
             Map.entry("date created", "Date Created (UTC)"),
+            Map.entry("due date (utc)", "Due date (UTC)"),
+            Map.entry("due date", "Due date (UTC)"),
             Map.entry("first found (utc)", "First found (UTC)"),
             Map.entry("first found", "First found (UTC)"),
             Map.entry("last found (utc)", "Last found (UTC)"),
@@ -289,8 +291,18 @@ public class ReportFileParser {
                 InputStream sheet = dataSheets.next();
                 try (sheet) {
                     if (index == candidate.sheetIndex()) {
-                        parseSheetXml(sheet, styles, sharedStrings, formatter,
-                                new DataHandler(candidate.headerRow(), header, rowStarted, rowConsumer));
+                        DataHandler data = new DataHandler(candidate.headerRow(), header, rowStarted, rowConsumer);
+                        if (sectionId != ReportType.appsec_findings_pt && header.columns().contains("Due date (UTC)")) {
+                            try (InputStream info=workbookReader.getWorkbookData()) {
+                                var props=XMLHelper.newDocumentBuilder().parse(info).getElementsByTagNameNS("*","workbookPr");
+                                if(props.getLength()>0) {
+                                    String flag=((org.w3c.dom.Element)props.item(0)).getAttribute("date1904");
+                                    data.use1904="1".equals(flag) || "true".equalsIgnoreCase(flag);
+                                }
+                            }
+                            formatter=data.dates;
+                        }
+                        parseSheetXml(sheet, styles, sharedStrings, formatter, data);
                         return;
                     }
                 }
@@ -343,6 +355,8 @@ public class ReportFileParser {
         Map<String, String> fields = new LinkedHashMap<>();
         for (int i = 0; i < header.columns().size(); i++) {
             String canonical = header.columns().get(i);
+            if (header.sectionId()==ReportType.appsec_findings_pt && canonical!=null
+                    && ("Due date (UTC)".equalsIgnoreCase(canonical) || "Due date".equalsIgnoreCase(canonical))) continue;
             if (canonical != null) fields.put(canonical, valueAt(values, i));
         }
         String displayName = fields.get("Display Name") != null ? fields.get("Display Name") : fields.get("Display name");
@@ -381,6 +395,8 @@ public class ReportFileParser {
             if (!seen.add(key.isEmpty() ? original.toLowerCase(Locale.ROOT) : key))
                 throw new ImportProcessingException("VALIDATING", "DUPLICATE_HEADER", "The report header contains duplicate column names.");
             String canonical = canonicalField(sectionId, key);
+            if (sectionId == ReportType.appsec_findings_pt && "Due date (UTC)".equals(canonicalField(ReportType.internal_va, key)))
+                canonical = "Due date (UTC)";
             if (canonical == null) {
                 canonical = RESERVED_FIELDS.contains(key) ? "Source: " + original : original;
             }
@@ -471,6 +487,24 @@ public class ReportFileParser {
         }
     }
 
+    // Excel display formats can hide the year, time or day/month order. Keep the
+    // underlying date for this column only, without changing formatting of other cells.
+    private static String excelDate(double serial, boolean use1904) {
+        var value=org.apache.poi.ss.usermodel.DateUtil.getLocalDateTime(serial,use1904);
+        if(value==null) return null;
+        return value.toLocalTime().equals(java.time.LocalTime.MIDNIGHT)
+                ? value.toLocalDate().toString() : value.toString();
+    }
+
+    private static final class ScannerFormatter extends DataFormatter {
+        Double date;
+        ScannerFormatter() { super(Locale.ROOT); }
+        @Override public String formatRawCellContents(double value,int index,String format) {
+            date=org.apache.poi.ss.usermodel.DateUtil.isADateFormat(index,format) ? value : null;
+            return super.formatRawCellContents(value,index,format);
+        }
+    }
+
     private final class DataHandler implements XSSFSheetXMLHandler.SheetContentsHandler {
         private final int headerRow;
         private final Header header;
@@ -479,6 +513,9 @@ public class ReportFileParser {
         private final List<String> row = new ArrayList<>();
 
         private long rowsRead;
+
+        private final ScannerFormatter dates=new ScannerFormatter();
+        private boolean use1904;
 
         private DataHandler(int headerRow, Header header, Runnable rowStarted,
                             Consumer<ReportRecordPersistenceService.SourceRow> rowConsumer) {
@@ -494,6 +531,11 @@ public class ReportFileParser {
             int column = cellReference == null ? row.size() : new CellReference(cellReference).getCol();
             if (column >= MAX_COLUMNS) throw new ImportProcessingException("STAGING", "TOO_MANY_COLUMNS", "A worksheet row contains too many columns.");
             while (row.size() <= column) row.add("");
+            if (dates.date!=null && column<header.columns().size() && "Due date (UTC)".equals(header.columns().get(column))) {
+                String iso=excelDate(dates.date,use1904);
+                if(iso!=null) formattedValue=iso;
+            }
+            dates.date=null;
             row.set(column, formattedValue == null ? "" : formattedValue);
         }
 
@@ -513,9 +555,9 @@ public class ReportFileParser {
         private final Runnable rowStarted;
         private final Consumer<ReportRecordPersistenceService.SourceRow> rowConsumer;
         private final List<SheetHeader> headers = new ArrayList<>();
-        private final DataFormatter formatter = new DataFormatter(Locale.ROOT);
         private FormatTrackingHSSFListener formatting;
         private SSTRecord sharedStrings;
+        private boolean use1904;
         private int sheetIndex = -1;
         private int currentRowNumber = -1;
         private long rowsRead;
@@ -537,6 +579,7 @@ public class ReportFileParser {
 
         @Override
         public void processRecord(org.apache.poi.hssf.record.Record record) {
+            if(record instanceof DateWindow1904Record window) use1904=window.getWindowing()==1;
             if (record instanceof SSTRecord sst) {
                 sharedStrings = sst;
                 return;
@@ -580,10 +623,12 @@ public class ReportFileParser {
                 pendingFormulaColumn = -1;
             } else if (record instanceof MulRKRecord multiple) {
                 for (int index = 0; index < multiple.getNumColumns(); index++) {
-                    int formatIndex = multiple.getXFAt(index);
-                    put(multiple.getRow(), multiple.getFirstColumn() + index,
-                            formatter.formatRawCellContents(multiple.getRKNumberAt(index), formatIndex,
-                                    formatting.getFormatString(formatIndex)));
+                    NumberRecord cell = new NumberRecord();
+                    cell.setRow(multiple.getRow());
+                    cell.setColumn((short)(multiple.getFirstColumn() + index));
+                    cell.setXFIndex(multiple.getXFAt(index));
+                    cell.setValue(multiple.getRKNumberAt(index));
+                    put(cell, formatting.formatNumberDateCell(cell));
                 }
             } else if (record instanceof MulBlankRecord multipleBlank) {
                 for (int index = 0; index < multipleBlank.getNumColumns(); index++) {
@@ -595,6 +640,16 @@ public class ReportFileParser {
         }
 
         private void put(CellValueRecordInterface cell, String value) {
+            int col=cell.getColumn();
+            if(header!=null && sectionId!=ReportType.appsec_findings_pt && col<header.columns().size()
+                    && "Due date (UTC)".equals(header.columns().get(col))
+                    && (cell instanceof NumberRecord || cell instanceof RKRecord || cell instanceof FormulaRecord)
+                    && org.apache.poi.ss.usermodel.DateUtil.isADateFormat(formatting.getFormatIndex(cell),formatting.getFormatString(cell))) {
+                double serial=cell instanceof NumberRecord n ? n.getValue()
+                        : cell instanceof RKRecord rk ? rk.getRKNumber() : ((FormulaRecord)cell).getValue();
+                String iso=excelDate(serial,use1904);
+                if(iso!=null) value=iso;
+            }
             put(cell.getRow(), cell.getColumn(), value);
         }
 

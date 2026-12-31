@@ -278,6 +278,40 @@ class ExecutiveSnapshotIntegrationTest {
             assertTrue(text(deck,0).contains("INCOMPLETE"));
         }
     }
+    @Test @WithMockUser(username="manohar.kaloni@transunion.com",roles="ADMIN")
+    void deckMapsNamesAndGapsToTheirOwnColumnsAtTheSelectedCutoff() throws Exception {
+        UUID batch=publish("internal_va",first);
+        for(int i=0;i<10;i++) {
+            UUID id=finding("internal_va",batch,"OPEN",null);
+            jdbc.update("update internal_va_finding set owned_by='Alice Owner',application_name=?,cm5='Maya Lead',cm6=null where id=?",
+                    "Application "+i,id);
+        }
+        UUID app=finding("appsec_findings_pt",publish("appsec_findings_pt",first),"OPEN",null);
+        jdbc.update("update appsec_findings_pt_finding set owner_email='b@company.test',primary_owner='Bob Primary',"
+                +"owned_by='Wrong Owner',cm5='98765',cm6='Chris Head',application_name='Payment API' where id=?",app);
+        var bytes=new ByteArrayOutputStream();
+        ppt.writeExecutiveDeck(SecurityContextHolder.getContext().getAuthentication(),null,first,bytes);
+        try(var deck=new XMLSlideShow(new ByteArrayInputStream(bytes.toByteArray()))) {
+            int gapRows=0,owners=0;
+            for(var slide:deck.getSlides()) for(var shape:slide.getShapes()) if(shape instanceof XSLFTable table) {
+                var header=table.getRows().getFirst().getCells().stream().map(XSLFTextShape::getText).toList();
+                for(var line:table.getRows().subList(1,table.getRows().size())) {
+                    var cells=line.getCells().stream().map(XSLFTextShape::getText).toList();
+                    assertFalse(cells.stream().anyMatch(x->x.contains("@")||x.contains("Wrong Owner")),cells.toString());
+                    if(header.getFirst().equals("Owner") && cells.getFirst().equals("Alice Owner")) owners++;
+                    if(!header.contains("CM5")) continue;
+                    assertEquals(java.util.List.of("Report","Application","Owner","CM5","CM6","Open findings"),header);
+                    if(cells.get(1).equals("Payment API"))
+                        assertEquals(java.util.List.of("Bob Primary","Unidentified","Chris Head","1"),cells.subList(2,6));
+                    else assertEquals(java.util.List.of("Alice Owner","Maya Lead","Unidentified","1"),cells.subList(2,6));
+                    gapRows++;
+                }
+            }
+            assertTrue(owners>0);
+            assertEquals(11,gapRows);
+        }
+    }
+
     private String text(XMLSlideShow deck,int index) {
         return deck.getSlides().get(index).getShapes().stream().filter(XSLFTextShape.class::isInstance)
                 .map(s->((XSLFTextShape)s).getText()).collect(java.util.stream.Collectors.joining(" "));

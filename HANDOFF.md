@@ -1,5 +1,15 @@
 # Implementation Handoff Document
 
+## December 30 — Scanner deadlines and executive PowerPoint
+
+- All five non-AppSec imports accept the optional Due date (UTC) column in CSV, XLS and XLSX. Data and Excel show the source deadline after Date Created (UTC). AppSec skips it. No migration or historical backfill runs.
+- Recognized dates populate sla_due_at. Date-only deadlines run through the UTC day. Unparseable text stays available in Data and Excel. Explicit scanner compliance takes precedence in executive SLA totals. Owner remediation dates remain independent.
+- PowerPoint shows Owned By or AppSec Primary Owner. Email remains the identity for access, grouping and the overview API. A missing display name is labelled Name unavailable. Numeric-only CM values are treated as unidentified.
+- The final slides group open findings with incomplete mappings by report, application, owner, CM5 and CM6. The last column counts findings. Each page has up to eight rows.
+- Offline verification passed 69 backend and 12 frontend tests plus the frontend build. Apache POI readback on an isolated copy of saved data found 17 slides, 185,000 open findings, 35,093 with gaps, 10 named owners plus one unidentified row and zero email cells.
+- Microsoft PowerPoint 16 opened and rendered all 17 slides. No table-cell overflow detected. Visual checks confirmed names and the final mapping columns. Only Internal VA had published data. The five other sections showed their no-report state.
+- Repository .gitattributes keeps text at LF, except Windows batch files at CRLF. No global Git settings changed.
+
 ## December 30 — Module paths and PostgreSQL port
 
 The service is now in `vapt-management-web-service` and the React app in `vapt-management-web-app`. The root launcher `start-vapt.ps1` uses the renamed service directory, displays its location, and defaults to embedded PostgreSQL on 5434. The web port remains 8080. External databases use the configured JDBC URL. Existing checkouts should follow the README upgrade instructions to move ignored data. No database files are committed.
